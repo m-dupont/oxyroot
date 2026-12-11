@@ -376,6 +376,14 @@ impl Unmarshaler for TBranch {
             self.offset = r.read_i32()?;
             trace!(";TBranch.unmarshal.{_beg}.offset: {}", self.offset);
             self.max_baskets = r.read_i32()?;
+
+            if self.write_basket as usize >= self.max_baskets as usize {
+                return Err(crate::rbytes::Error::Misc(format!(
+                    ";TBranch.unmarshal.{}: write_basket ({}) >= max_baskets ({})",
+                    _beg, self.write_basket, self.max_baskets
+                )));
+            }
+
             self.split_level = r.read_i32()?;
             trace!(
                 ";TBranch.unmarshal.{_beg}.split_level: {}",
@@ -481,6 +489,13 @@ impl Unmarshaler for TBranch {
             self.entry_number = r.read_i32()? as i64;
             self.offset = r.read_i32()?;
             self.max_baskets = r.read_i32()?;
+
+            if self.write_basket as usize >= self.max_baskets as usize {
+                return Err(crate::rbytes::Error::Misc(format!(
+                    ";TBranch.unmarshal.{}: write_basket ({}) >= max_baskets ({})",
+                    _beg, self.write_basket, self.max_baskets
+                )));
+            }
 
             if hdr.vers > 6 {
                 self.split_level = r.read_i32()?;
@@ -638,7 +653,10 @@ impl Unmarshaler for TBranch {
             // todo!();
             // r.read_object(&mut self.named)?;
         } else {
-            unimplemented!()
+            return Err(crate::rbytes::Error::Misc(format!(
+                "not yet implemented: TBranch.unmarshal unsupported version {}",
+                hdr.vers
+            )));
         }
 
         if self.split_level == 0 && !self.branches.is_empty() {
@@ -712,7 +730,9 @@ impl Marshaler for TBranch {
             let branches = WriterObjArray::new();
             //unimplemented!("self.branches.len() > 0");
             if !self.branches.is_empty() {
-                unimplemented!("!self.branches.is_empty()");
+                return Err(crate::rbytes::Error::Misc(
+                    "not yet implemented: TBranch::marshal with sub-branches".to_string(),
+                ));
             }
 
             w.write_object(&branches)?;
@@ -732,7 +752,9 @@ impl Marshaler for TBranch {
         {
             let baskets = WriterObjArray::new();
             if !self.baskets.is_empty() {
-                unimplemented!("!self.baskets.is_empty()");
+                return Err(crate::rbytes::Error::Misc(
+                    "not yet implemented: TBranch::marshal with baskets".to_string(),
+                ));
             }
             // for b in self.baskets.iter() {
             //     panic!(";TBranch.marshal.do_basket:{:?}", b);
@@ -809,5 +831,69 @@ factory_fn_register_impl!(TBranch, "TBranch");
 impl RVersioner for TBranch {
     fn rversion(&self) -> i16 {
         rvers::BRANCH
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Truncated or malformed input to `TBranch::unmarshal` must return
+    /// `Err`, never panic.
+    #[test]
+    fn tbranch_unmarshal_truncated_returns_error() {
+        // empty buffer: read_header fails with Err
+        let mut r = RBuffer::new(&[], 0);
+        let err = TBranch::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // a few bytes only: the TNamed sub-object read must fail with Err
+        let buf = [0_u8; 8];
+        let mut r = RBuffer::new(&buf, 0);
+        let err = TBranch::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `TBranch::marshal` with sub-branches used to hit `unimplemented!()`:
+    /// it must now return `Err`.
+    #[test]
+    fn tbranch_marshal_with_branches_returns_error() {
+        let mut branch = TBranch::default();
+        // any Branch variant is enough to make `branches` non-empty
+        branch
+            .branches
+            .push(Branch::Base(TBranch::new("sub".to_string())));
+
+        let mut w = WBuffer::new(0);
+        let err = branch.marshal(&mut w).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `TBranch::marshal` with baskets used to hit `unimplemented!()`: it must
+    /// now return `Err`.
+    #[test]
+    fn tbranch_marshal_with_baskets_returns_error() {
+        let mut branch = TBranch::default();
+        // write_basket must stay within the (empty) basket arrays to reach the
+        // baskets guard: default write_basket is 0 and basket_bytes is empty,
+        // so the slices below would panic; instead set write_basket = 0 and
+        // provide a basket so the guard fires before any slicing.
+        branch.baskets.push(Basket::default());
+
+        let mut w = WBuffer::new(0);
+        let err = branch.marshal(&mut w).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
     }
 }

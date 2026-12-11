@@ -39,9 +39,10 @@ impl Marshaler for Leaf {
             // Leaf::L(_) => {}
             Leaf::O(i) => i.marshal(w),
             Leaf::C(i) => i.marshal(w),
-            _ => {
-                todo!("Implement Leaf::marshal for {:?}", self)
-            }
+            _ => Err(crate::rbytes::Error::Misc(format!(
+                "not yet implemented: Leaf::marshal for {:?}",
+                self
+            ))),
         }
     }
 }
@@ -186,9 +187,9 @@ impl Leaf {
         value: &impl Marshaler,
     ) -> crate::rbytes::Result<i64> {
         match self {
-            Leaf::Base(_) => {
-                todo!()
-            }
+            Leaf::Base(_) => Err(crate::rbytes::Error::Misc(
+                "not yet implemented: Leaf::write_to_buffer for TLeaf (Base)".to_string(),
+            )),
             Leaf::Element(l) => l.write_to_buffer(w, value),
             Leaf::I(_) => w.write_object(value),
             Leaf::S(_) => w.write_object(value),
@@ -334,13 +335,21 @@ impl Unmarshaler for TLeaf {
             None => {}
             Some(p) => {
                 if p.class() == "TLeafElement" {
-                    let _p = p.downcast::<LeafElement>().unwrap();
+                    let _p = p.downcast::<LeafElement>().map_err(|_| {
+                        crate::rbytes::Error::Misc(
+                            "not yet implemented: TLeaf.unmarshal pointer is not a TLeafElement"
+                                .to_string(),
+                        )
+                    })?;
 
                     //  todo!("");
 
                     self.count = Some(LeafCount {});
                 } else {
-                    todo!("can not read ptr:{}", p.class())
+                    return Err(crate::rbytes::Error::Misc(format!(
+                        "can not read ptr:{}",
+                        p.class()
+                    )));
                 }
             }
         };
@@ -388,7 +397,10 @@ impl Marshaler for TLeaf {
                 w.write_object_nil()?;
             }
             Some(c) => {
-                todo!(";TLeaf.marshal.count:{:?}", c);
+                return Err(crate::rbytes::Error::Misc(format!(
+                    ";TLeaf.marshal.count:{:?}",
+                    c
+                )));
             }
         }
         trace!(";TLeaf.marshal.buf.value:{:?}", &w.p()[len..]);
@@ -657,3 +669,75 @@ impl RVersioner for LeafElement {
 }
 
 factory_all_for_register_impl!(LeafElement, "TLeafElement");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Truncated or malformed input to `TLeaf::unmarshal` must return `Err`,
+    /// never panic.
+    #[test]
+    fn tleaf_unmarshal_truncated_returns_error() {
+        // empty buffer: read_header fails with Err
+        let mut r = RBuffer::new(&[], 0);
+        let err = TLeaf::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // a few bytes only: the TNamed sub-object read must fail with Err
+        let buf = [0_u8; 8];
+        let mut r = RBuffer::new(&buf, 0);
+        let err = TLeaf::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `TLeaf::marshal` with a `count` set used to hit `todo!()`: it must now
+    /// return `Err`.
+    #[test]
+    fn tleaf_marshal_with_count_returns_error() {
+        let tleaf = TLeaf {
+            count: Some(LeafCount {}),
+            ..Default::default()
+        };
+
+        let mut w = WBuffer::new(0);
+        let err = tleaf.marshal(&mut w).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(err.to_string().contains("count"), "unexpected error: {err}");
+    }
+
+    /// `Leaf::marshal` for `Leaf::Base` used to hit `todo!()`: it must now
+    /// return `Err`.
+    #[test]
+    fn leaf_marshal_base_returns_error() {
+        let leaf = Leaf::Base(TLeaf::default());
+        let mut w = WBuffer::new(0);
+        let err = leaf.marshal(&mut w).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `Leaf::write_to_buffer` for `Leaf::Base` used to hit `todo!()`: it must
+    /// now return `Err`.
+    #[test]
+    fn leaf_write_to_buffer_base_returns_error() {
+        let mut leaf = Leaf::Base(TLeaf::default());
+        let value = 42i32;
+        let mut w = WBuffer::new(0);
+        let err = leaf.write_to_buffer(&mut w, &value).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+}

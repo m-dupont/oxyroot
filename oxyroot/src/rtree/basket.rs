@@ -187,7 +187,10 @@ impl Unmarshaler for Basket {
         self.nev_size = r.read_i32()?;
 
         if self.nev_size < 0 {
-            unimplemented!();
+            return Err(Error::Misc(format!(
+                "not yet implemented: Basket.unmarshal negative nev_size ({})",
+                self.nev_size
+            )));
         }
 
         self.nev_buf = r.read_i32()?;
@@ -234,16 +237,25 @@ impl Unmarshaler for Basket {
                     self.offsets.push(r.read_i32()?);
                 }
                 if 20 < flag && flag < 40 {
-                    unimplemented!();
+                    return Err(Error::Misc(format!(
+                        "not yet implemented: Basket.unmarshal flag {} (20 < flag < 40)",
+                        flag
+                    )));
                 }
             }
             if flag > 40 {
-                unimplemented!();
+                return Err(Error::Misc(format!(
+                    "not yet implemented: Basket.unmarshal flag {} (> 40 without generated offsets)",
+                    flag
+                )));
             }
         } else if must_gen_offsets {
             self.offsets.clear();
             if flag <= 40 {
-                panic!(";Basket.unmarshal.{}.flag: {} <= 40", _beg, flag);
+                return Err(Error::Misc(format!(
+                    ";Basket.unmarshal.{}.flag: {} <= 40",
+                    _beg, flag
+                )));
             }
         }
 
@@ -292,3 +304,121 @@ impl Unmarshaler for Basket {
 }
 
 factory_fn_register_impl!(Basket, "TBasket");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Marshal a default `Key` into a `WBuffer` and return its bytes.
+    fn default_key_bytes() -> Vec<u8> {
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        w.write_object(&crate::riofs::Key::default()).unwrap();
+        w.buffer()
+    }
+
+    /// Build a TBasket serialization: TKey, vers(i16), buf_size(i32),
+    /// nev_size(i32), nev_buf(i32), last(i32), flag(u8), then optional
+    /// trailing bytes (e.g. the compressed buffer payload).
+    fn basket_bytes(vers: i16, fields: (i32, i32, i32, i32, u8), tail: &[u8]) -> Vec<u8> {
+        let mut buf = default_key_bytes();
+        buf.extend_from_slice(&vers.to_be_bytes());
+        buf.extend_from_slice(&fields.0.to_be_bytes()); // buf_size
+        buf.extend_from_slice(&fields.1.to_be_bytes()); // nev_size
+        buf.extend_from_slice(&fields.2.to_be_bytes()); // nev_buf
+        buf.extend_from_slice(&fields.3.to_be_bytes()); // last
+        buf.push(fields.4); // flag
+        buf.extend_from_slice(tail);
+        buf
+    }
+
+    /// Truncated or malformed input must return `Err`, never panic.
+    #[test]
+    fn basket_unmarshal_truncated_or_malformed_returns_error() {
+        // empty buffer: the inner TKey read must fail with Err
+        let mut r = RBuffer::new(&[], 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // TKey cut off mid-way (only half of the mandatory fields present)
+        let key = default_key_bytes();
+        let mut r = RBuffer::new(&key[..key.len() / 2], 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // valid TKey but nothing after it: vers read hits end of buffer
+        let mut r = RBuffer::new(&key, 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// Negative `nev_size` used to hit `unimplemented!()`: must now be an Err.
+    #[test]
+    fn basket_unmarshal_negative_nev_size_returns_error() {
+        // (buf_size, nev_size, nev_buf, last, flag)
+        let buf = basket_bytes(3, (100, -1, 0, 0, 0), &[]);
+        let mut r = RBuffer::new(&buf, 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("nev_size"),
+            "unexpected error message: {err}"
+        );
+    }
+
+    /// `flag >= 80` (generated offsets) with a resulting flag <= 40 used to
+    /// `panic!("...flag: {} <= 40")`: must now be an Err.
+    #[test]
+    fn basket_unmarshal_generated_offsets_flag_le_40_returns_error() {
+        // flag = 90 -> must_gen_offsets = true, flag becomes 10 (<= 40)
+        let buf = basket_bytes(3, (100, 10, 2, 50, 90), &[]);
+        let mut r = RBuffer::new(&buf, 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(err.to_string().contains("flag"), "unexpected error: {err}");
+    }
+
+    /// `flag > 40` without generated offsets used to hit `unimplemented!()`.
+    #[test]
+    fn basket_unmarshal_flag_gt_40_returns_error() {
+        // flag = 45: not >= 80, != 0, 45 % 10 = 5 != 2 -> offset-reading path,
+        // nev_buf = 0 so no offsets are read, then flag > 40 guard fires.
+        let buf = basket_bytes(3, (100, 10, 0, 0, 45), &[]);
+        let mut r = RBuffer::new(&buf, 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `20 < flag < 40` used to hit `unimplemented!()`.
+    #[test]
+    fn basket_unmarshal_flag_20_to_40_returns_error() {
+        // flag = 30, nev_buf = 1 -> one offset is read, then the guard fires.
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&1i32.to_be_bytes()); // n = 1 offset
+        tail.extend_from_slice(&0i32.to_be_bytes()); // the offset itself
+        let buf = basket_bytes(3, (100, 10, 1, 0, 30), &tail);
+        let mut r = RBuffer::new(&buf, 0);
+        let err = Basket::default().unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+}

@@ -454,6 +454,13 @@ impl Unmarshaler for TBranchElement {
         );
         r.read_object(&mut self.branch)?;
 
+        if self.branch.write_basket as usize >= self.branch.max_baskets as usize {
+            return Err(crate::rbytes::Error::Misc(format!(
+                ";TBranchElement.unmarshal.{beg}: write_basket ({}) >= max_baskets ({})",
+                self.branch.write_basket, self.branch.max_baskets
+            )));
+        }
+
         self.class_name = r.read_string()?.to_string();
         trace!(";TBranchElement.unmarshal.class_name:{:?}", self.class_name);
 
@@ -540,6 +547,112 @@ impl Marshaler for TBranchElement {
 impl RVersioner for TBranchElement {
     fn rversion(&self) -> i16 {
         crate::rvers::BRANCH_ELEMENT
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Truncated or malformed input to `TBranchElement::unmarshal` must
+    /// return `Err`, never panic.
+    #[test]
+    fn tbranch_element_unmarshal_truncated_returns_error() {
+        // empty buffer: read_header fails with Err
+        let mut r = RBuffer::new(&[], 0);
+        let mut tbe = TBranchElement::new("TObject".to_string(), TBranch::default());
+        let err = tbe.unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // a few bytes only: the inner TBranch read must fail with Err
+        let buf = [0_u8; 8];
+        let mut r = RBuffer::new(&buf, 0);
+        let err = TBranchElement::new("TObject".to_string(), TBranch::default())
+            .unmarshal(&mut r)
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// A malformed inner TBranch declaring `write_basket >= max_baskets`
+    /// (which used to cause out-of-range slice indexing panics in the
+    /// basket-array reads) must return `Err` instead of panicking.
+    #[test]
+    fn tbranch_element_unmarshal_invalid_basket_counts_returns_error() {
+        // Hand-craft a minimal TBranch (vers 10) with max_baskets = 0 and
+        // write_basket = 0 so that `write_basket >= max_baskets` holds, then
+        // wrap it in a TBranchElement payload.
+        //
+        // Layout mirrors TBranch::unmarshal (hdr.vers == 10 path):
+        // header, TNamed, AttFill, compress, basket_size, entry_offset_len,
+        // write_basket, entry_number(i64), offset, max_baskets, split_level,
+        // entries, tot_bytes, zip_bytes, then the object arrays.
+        fn object_bytes() -> Vec<u8> {
+            // rbase::Object: skip_version("") reads u16 (0 -> accepted since
+            // class is empty), then id (u32) + bits (u32, no
+            // K_IS_REFERENCED bit set).
+            let mut v = Vec::new();
+            v.extend_from_slice(&0u16.to_be_bytes()); // version placeholder
+            v.extend_from_slice(&0u32.to_be_bytes()); // id
+            v.extend_from_slice(&0x0300_0000u32.to_be_bytes()); // bits
+            v
+        }
+
+        let mut payload = Vec::new();
+        // TBranchElement::unmarshal starts with its own header (bcnt + vers),
+        // then reads the inner TBranch (which has its own header, vers = 10).
+        // TBranchElement header: bcnt with kByteCountMask set + vers = 10
+        payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        payload.extend_from_slice(&10u16.to_be_bytes());
+        // inner TBranch header: bcnt with kByteCountMask set + vers = 10
+        payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        payload.extend_from_slice(&10u16.to_be_bytes());
+        // TNamed: header (bcnt=0 + vers=1) + Object + name + title
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.extend_from_slice(&object_bytes());
+        payload.push(0u8); // name string len = 0
+        payload.push(0u8); // title string len = 0
+                           // AttFill: header (bcnt=0 + vers=1) + color(i16) + style(i16)
+        payload.extend_from_slice(&0u32.to_be_bytes());
+        payload.extend_from_slice(&1u16.to_be_bytes());
+        payload.extend_from_slice(&0i16.to_be_bytes()); // color
+        payload.extend_from_slice(&1i16.to_be_bytes()); // style
+                                                        // scalars
+        payload.extend_from_slice(&0i32.to_be_bytes()); // compress
+        payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
+        payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
+        payload.extend_from_slice(&0i32.to_be_bytes()); // write_basket = 0
+        payload.extend_from_slice(&0i64.to_be_bytes()); // entry_number (i64, vers >= 10)
+                                                        // vers == 10 < 13: iobits skipped
+        payload.extend_from_slice(&0i32.to_be_bytes()); // offset
+        payload.extend_from_slice(&0i32.to_be_bytes()); // max_baskets = 0
+        payload.extend_from_slice(&0i32.to_be_bytes()); // split_level
+        payload.extend_from_slice(&0i64.to_be_bytes()); // entries
+                                                        // vers == 10 < 11: first_entry skipped
+        payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
+        payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
+
+        // TBranchElement payload: TBranch + class_name(string)
+        payload.push(0u8); // empty class_name
+
+        let mut r = RBuffer::new(&payload, 0);
+        let err = TBranchElement::new("TObject".to_string(), TBranch::default())
+            .unmarshal(&mut r)
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("write_basket"),
+            "unexpected error: {err}"
+        );
     }
 }
 
