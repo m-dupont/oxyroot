@@ -29,5 +29,7 @@ mod tests {
         // reads back the `value_type` / `compression` fields.
         temp.write_root_macro().unwrap();
         temp.write_raw_macro("dummy macro content").unwrap();
+
+        std::fs::remove_dir_all(&outdir).unwrap();
     }
 }
