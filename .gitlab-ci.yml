@@ -1,6 +1,6 @@
 stages:
-  - test_full
   - build
+  - test_full
   - test
 
 build_rust-latest:
