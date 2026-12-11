@@ -18,6 +18,17 @@ jobs:
         run: cargo b --bin oxyroot-ls
       - name: Build oxyroot-dump
         run: cargo b --bin oxyroot-dump
+  lint:
+    name: Format and Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Install rustfmt and clippy
+        run: rustup component add rustfmt clippy
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (all targets, all features, warnings denied)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
   test_with_root:
     name: Test with ROOT
     runs-on: ubuntu-latest

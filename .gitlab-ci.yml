@@ -19,6 +19,14 @@ build rust-nightly:
     - cargo b --bin oxyroot-ls
   allow_failure: true
 
+lint:
+  stage: build
+  image: rust:latest
+  script:
+    - rustup component add rustfmt clippy
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets --all-features -- -D warnings
+
 test_rust-latest:
   stage: test
   image: rust:latest
