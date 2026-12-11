@@ -98,8 +98,8 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
         // header (R__unzip_header: *srcsize = HDRSIZE + src[3..6]), and the
         // remaining source must hold the whole block (R__unzip:
         // "ibufcnt + HDRSIZE != *srcsize" -> discrepancy in source length).
-        let srcsz = HEADER_SIZE
-            + (hdr[3] as usize | (hdr[4] as usize) << 8 | (hdr[5] as usize) << 16);
+        let srcsz =
+            HEADER_SIZE + (hdr[3] as usize | (hdr[4] as usize) << 8 | (hdr[5] as usize) << 16);
         let tgtsz = hdr[6] as usize | (hdr[7] as usize) << 8 | (hdr[8] as usize) << 16;
 
         if src.len() < srcsz {
