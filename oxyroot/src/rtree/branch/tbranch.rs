@@ -143,8 +143,8 @@ impl TBranch {
 
         trace!(
             "get_baskets_buffer: (start = {:?}, len = {:?}, chunk_size = {:?})",
-            &self.basket_seek,
-            &self.basket_bytes,
+            self.basket_seek,
+            self.basket_bytes,
             size_leaves
         );
 
@@ -672,7 +672,7 @@ impl Marshaler for TBranch {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(";TBranch.marshal.hdr.vers:{:?}", hdr.vers);
         trace!(";TBranch.marshal.buf.value:{:?}", &w.p()[len..]);
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
 
         w.write_object(&self.named)?;
 
@@ -682,7 +682,7 @@ impl Marshaler for TBranch {
 
         w.write_i32(self.compress)?;
         w.write_i32(self.basket_size)?;
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
         w.write_i32(self.entry_offset_len)?;
         trace!(
             ";TBranch.marshal.entry_offset_len:{:?}",
@@ -705,7 +705,7 @@ impl Marshaler for TBranch {
         w.write_i64(self.zip_bytes)?;
 
         trace!(";TBranch.marshal.tot_bytes:{:?}", self.tot_bytes);
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
         trace!(";TBranch.marshal.buf.value:{:?}", &w.p()[len..]);
         trace!(";TBranch.marshal.buf.pos.before_branches:{:?}", w.pos());
         {
@@ -717,7 +717,7 @@ impl Marshaler for TBranch {
 
             w.write_object(&branches)?;
         }
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
         trace!(";TBranch.marshal.buf.pos.before_leaves:{:?}", w.pos());
         {
             let mut leaves = WriterObjArray::new();
@@ -762,7 +762,7 @@ impl Marshaler for TBranch {
             ";TBranch.marshal.buf.pos.after_sli_basket_bytes:{:?}",
             w.pos()
         );
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
         {
             let sli = &self.basket_entry[0..(self.write_basket + 1) as usize];
             trace!(";TBranch.marshal.sli.basket_entry.value:{:?}", sli);
@@ -774,7 +774,7 @@ impl Marshaler for TBranch {
                 w.write_array_i64(&v)?;
             }
         }
-        trace!(";TBranch.marshal.buf.len:{:?}", &w.p()[len..].len());
+        trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
         trace!(
             ";TBranch.marshal.buf.pos.after_sli_basket_entry:{:?}",
             w.pos()

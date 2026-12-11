@@ -49,7 +49,7 @@ impl Debug for Box<dyn FactoryItemWrite> {
             .finish()
     }
 }
-impl<'a> Debug for &'a dyn FactoryItemWrite {
+impl Debug for &dyn FactoryItemWrite {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Box<dyn FactoryItemWrite>")
             .field("class", &self.class())
@@ -171,16 +171,16 @@ impl<'a> Factory<'a> {
 
 pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     use crate::rcont::list::ReaderList;
-    use crate::rcont::tmap::TMap;
     use crate::rcont::objarray::ReaderObjArray;
-    use crate::rdict::StreamerInfo;
+    use crate::rcont::tmap::TMap;
     use crate::rdict::streamers::streamer_types::StreamerBase;
-    use crate::rdict::streamers::streamer_types::StreamerString;
+    use crate::rdict::streamers::streamer_types::StreamerBasicPointer;
     use crate::rdict::streamers::streamer_types::StreamerBasicType;
     use crate::rdict::streamers::streamer_types::StreamerObject;
-    use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
     use crate::rdict::streamers::streamer_types::StreamerObjectAny;
-    use crate::rdict::streamers::streamer_types::StreamerBasicPointer;
+    use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
+    use crate::rdict::streamers::streamer_types::StreamerString;
+    use crate::rdict::StreamerInfo;
 
     let mut f = Factory::new();
     // f.add(LIST::make_factory_name(), LIST::make_factory_builder());
@@ -215,7 +215,6 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     crate::rtree::leaf::LeafC::register(&mut f);
     crate::rtree::leaf::LeafElement::register(&mut f);
     crate::rtree::basket::Basket::register(&mut f);
-
 
     f
 });
@@ -285,7 +284,6 @@ mod tests {
         if let Ok(v) = FACTORY.get_as_boxtyped::<ReaderList>("TList") {
             assert_eq!(v.class(), "TList");
             assert_eq!(v.name(), "TList");
-        } else {
         }
     }
 
@@ -303,7 +301,6 @@ mod tests {
         if let Ok(v) = (*FACTORY.get_as_box("TList").unwrap()).downcast_ref::<ReaderList>() {
             assert_eq!(v.class(), "TList");
             assert_eq!(v.name(), "TList");
-        } else {
         }
     }
 }

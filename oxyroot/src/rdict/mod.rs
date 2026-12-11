@@ -345,13 +345,13 @@ impl Marshaler for StreamerInfo {
         trace!(
             ";StreamerInfo.marshal.a{}.before_array.buf.len:{:?}",
             beg,
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         w.write_object_any(&self.elems, self.id)?;
         trace!(
             ";StreamerInfo.marshal.a{}.after_array.buf.len:{:?}",
             beg,
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)
@@ -653,7 +653,7 @@ impl Marshaler for StreamerElement {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerElement.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerElement.marshal.a{beg}.buf.value:{:?}",
@@ -662,7 +662,7 @@ impl Marshaler for StreamerElement {
         w.write_object(&self.named)?;
         trace!(
             ";StreamerElement.marshal.a{beg}.buf.len_after_named:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerElement.marshal.a{beg}.buf.value:{:?}",
@@ -700,7 +700,7 @@ impl Marshaler for StreamerElement {
 
         trace!(
             ";StreamerElement.marshal.a{beg}.buf.len_end:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         w.set_header(hdr)
     }

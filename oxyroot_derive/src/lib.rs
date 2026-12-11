@@ -101,8 +101,8 @@ struct OptionByField {
 ///  }
 /// ```
 ///
-/// - By using attribute `#[oxyroot(branch_prefix = "...")]` directly on the struct, it is possible to
-/// globally (i.e. for all fields) prefix all branch names:
+/// - By using attribute `#[oxyroot(branch_prefix = "...")]` directly on the struct, it is
+///   globally (i.e. for all fields) prefix all branch names:
 /// ```no_run
 /// use oxyroot::ReadFromTree;
 ///
@@ -115,7 +115,7 @@ struct OptionByField {
 /// ```
 ///
 /// - By using attribute `#[oxyroot(branch_prefix = "...")]` on a field, it is possible to
-/// locally prefix branch name:
+///   locally prefix branch name:
 /// ```no_run
 /// use oxyroot::ReadFromTree;
 ///
@@ -128,7 +128,7 @@ struct OptionByField {
 /// ```
 ///
 /// - By using attribute `#[oxyroot(absolute_name = "...")]` on a field, it is possible to
-/// precisely set the branch name, even in a nested struct:
+///   precisely set the branch name, even in a nested struct:
 /// ```no_run
 /// use oxyroot::ReadFromTree;
 ///
@@ -292,10 +292,10 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
 
     let ok = if slicable {
         quote!(
-            Ok(#iterator_name_sliced::new(tree, branch_name)?)
+            #iterator_name_sliced::new(tree, branch_name)
         )
     } else {
-        quote!(Ok(#iterator_name::new(tree, branch_name)?))
+        quote!(#iterator_name::new(tree, branch_name))
     };
 
     let expanded = quote!(
@@ -324,7 +324,7 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                     }
 
 
-                   Ok(#iterator_name::new(tree, branch_name)?)
+                   #iterator_name::new(tree, branch_name)
                 }
 
 
@@ -787,7 +787,7 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                         current: current.clone(),
                     };
 
-                    let sender = Sender { channel: channel };
+                    let sender = Sender { channel };
                     let receiver = Receiver {
                         channel: Channel {
                             current: current.clone(),
@@ -801,8 +801,7 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
 
                     fn next(&mut self) -> Option<Self::Item> {
                         let mut current = self.channel.current.borrow_mut();
-                        let ret = current.take();
-                        ret
+                        current.take()
                     }
                 }
 

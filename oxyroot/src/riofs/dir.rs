@@ -282,7 +282,7 @@ impl TDirectoryFile {
 
         let buf = buf.buffer();
         trace!(";TDirectoryFile.write_header.buf.len:{:?}", buf.len());
-        trace!(";TDirectoryFile.write_header.buf.value:{:?}", &buf);
+        trace!(";TDirectoryFile.write_header.buf.value:{:?}", buf);
         let wstart = self.seek_dir as u64 + self.n_bytes_name as u64;
         trace!(";TDirectoryFile.write_header.buf.wstart:{:?}", wstart);
 

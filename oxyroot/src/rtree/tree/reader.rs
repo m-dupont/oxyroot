@@ -99,7 +99,6 @@ impl ReaderTree {
     ///         .as_iter::<String>()
     ///         .collect::<Vec<_>>();
     /// ```
-
     pub fn show(&self) {
         // const TYPE_NAME_SIZE:usize = 30;
         println!(

@@ -148,7 +148,7 @@ impl ElementStrings {
     }
 
     pub(crate) fn name(&self) -> &str {
-        &self.f_name
+        self.f_name
     }
 }
 
@@ -165,12 +165,15 @@ pub(crate) struct ClassStrings {
 impl ClassStrings {
     pub(crate) fn rvers(&self) -> i32 {
         let rvers = self.fClassVersion;
-        let rvers = if rvers < 0 { 1 } else { rvers };
-        rvers
+        if rvers < 0 {
+            1
+        } else {
+            rvers
+        }
     }
 
     pub fn name(&self) -> &str {
-        &self.fName
+        self.fName
     }
 }
 

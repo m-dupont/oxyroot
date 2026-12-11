@@ -74,7 +74,7 @@ where
 
     let si = DBSTREAMER
         .get(typename, vers)
-        .expect(&format!("can not extract streamer for '{}'", typename));
+        .unwrap_or_else(|| panic!("can not extract streamer for '{}'", typename));
 
     trace!(";streamer_info_from.si: {:?}", si);
 

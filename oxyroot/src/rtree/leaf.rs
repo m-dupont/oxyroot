@@ -113,7 +113,7 @@ impl Leaf {
                 let tleaf = tleaf
                     .with_len(nelems)
                     .with_etype(etype)
-                    .with_title(format!("{}[{}]", &b.named.name, nelems));
+                    .with_title(format!("{}[{}]", b.named.name, nelems));
                 make_leaf(tleaf, &t)
             }
             MarshallerKind::Slice { .. } => {
@@ -320,10 +320,7 @@ impl Unmarshaler for TLeaf {
 
         r.read_object(&mut self.named)?;
 
-        self.shape = match leaf_dim(self.title()) {
-            None => Vec::new(),
-            Some(v) => v,
-        };
+        self.shape = leaf_dim(self.title()).unwrap_or_default();
 
         self.len = r.read_i32()?;
         self.etype = r.read_i32()?;

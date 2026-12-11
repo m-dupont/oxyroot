@@ -6,14 +6,14 @@ in Go and  [uproot](https://github.com/scikit-hep/uproot5) written in Python.
 
 To read from a branch and write to a branch, the API is iterator based :
 - by branch:
-    - [`as_iter`](enum.Branch.html#method.as_iter) to read from a branch. The type to read is provided as a type parameter.
+  - [`as_iter`](enum.Branch.html#method.as_iter) to read from a branch. The type to read is provided as a type parameter.
     This type has to implement `Unmarshaler` trait.
-    - [`new_branch`](type.WriterTree.html#method.new_branch) from [`WriterTree`](type.WriterTree.html) to write to a branch. The method
+  - [`new_branch`](type.WriterTree.html#method.new_branch) from [`WriterTree`](type.WriterTree.html) to write to a branch. The method
     [`write`](type.WriterTree.html#method.write) from [`WriterTree`](crate::WriterTree) is used
     to write the data to the file by exhausting provided iterators. The type to write has to implement
     [`Marshaler`](crate::Marshaler) trait. The type is deduced from the iterator.
 - by Tree, by creating struct from several branches, thanks to the [`ReadFromTree`](trait.ReadFromTree.html) and [`WriteToTree`](trait.WriteToTree.html) traits. These traits
-can be automatically derived with the `derive` feature which provides macros [`ReadFromTree`](derive.ReadFromTree.html) and [`WriteToTree`](derive.WriteToTree.html).
+  can be automatically derived with the `derive` feature which provides macros [`ReadFromTree`](derive.ReadFromTree.html) and [`WriteToTree`](derive.WriteToTree.html).
 
 # Example: Iter over a branch tree containing `i32` values
 

@@ -217,11 +217,11 @@ impl WBuffer {
         );
         trace!(
             ";WBuffer.write_object_any.a{beg}.buf.len:{:?}",
-            &self.p()[len..].len()
+            self.p()[len..].len()
         );
         trace!(
             ";WBuffer.write_object_any.a{beg}.buf.total_len:{:?}",
-            &self.p().len()
+            self.p().len()
         );
         Ok(self.pos() - beg)
     }

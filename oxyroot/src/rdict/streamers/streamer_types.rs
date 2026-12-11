@@ -97,7 +97,7 @@ impl Marshaler for StreamerBase {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerBase.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(";StreamerBase.marshal.a{beg}.buf.pos_element:{:?}", w.pos());
         w.write_object(&self.element)?;
@@ -105,7 +105,7 @@ impl Marshaler for StreamerBase {
         trace!(";StreamerBase.marshal.a{beg}.buf.value:{:?}", &w.p()[len..]);
         trace!(
             ";StreamerBase.marshal.a{beg}.buf.len:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)
@@ -144,7 +144,7 @@ impl Marshaler for StreamerString {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerString.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerString.marshal.a{beg}.buf.pos_element:{:?}",
@@ -241,7 +241,7 @@ impl Marshaler for StreamerBasicType {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerBasicType.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerBasicType.marshal.a{beg}.buf.pos_element:{:?}",
@@ -254,7 +254,7 @@ impl Marshaler for StreamerBasicType {
         );
         trace!(
             ";StreamerBasicType.marshal.a{beg}.buf.len:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)
@@ -292,7 +292,7 @@ impl Marshaler for StreamerObject {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerObject.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerObject.marshal.a{beg}.buf.pos_element:{:?}",
@@ -335,7 +335,7 @@ impl Marshaler for StreamerObjectPointer {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerObjectPointer.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerObjectPointer.marshal.a{beg}.buf.pos_element:{:?}",
@@ -378,7 +378,7 @@ impl Marshaler for StreamerObjectAny {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerObjectAny.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerObjectAny.marshal.a{beg}.buf.pos_element:{:?}",
@@ -392,7 +392,7 @@ impl Marshaler for StreamerObjectAny {
         );
         trace!(
             ";StreamerObjectAny.marshal.a{beg}.buf.len:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)
@@ -424,7 +424,7 @@ impl Marshaler for StreamerBasicPointer {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerBasicPointer.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(
             ";StreamerBasicPointer.marshal.a{beg}.buf.pos_element:{:?}",
@@ -440,7 +440,7 @@ impl Marshaler for StreamerBasicPointer {
         );
         trace!(
             ";StreamerBasicPointer.marshal.a{beg}.buf.len:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)
@@ -500,7 +500,7 @@ impl Marshaler for StreamerSTL {
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         trace!(
             ";StreamerSTL.marshal.a{beg}.buf.len_after_hdr:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
         trace!(";StreamerSTL.marshal.a{beg}.buf.pos_element:{:?}", w.pos());
         w.write_object(&self.element)?;
@@ -512,7 +512,7 @@ impl Marshaler for StreamerSTL {
         trace!(";StreamerSTL.marshal.a{beg}.buf.value:{:?}", &w.p()[len..]);
         trace!(
             ";StreamerSTL.marshal.a{beg}.buf.len:{:?}",
-            &w.p()[len..].len()
+            w.p()[len..].len()
         );
 
         w.set_header(hdr)

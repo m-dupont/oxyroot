@@ -46,13 +46,13 @@ impl<T> WBranch<T>
 where
     T: Marshaler + 'static,
 {
-    pub(crate) fn new<U: 'static>(
+    pub(crate) fn new<U>(
         name: &str,
         it: impl Iterator<Item = T> + 'static,
         tree: &mut WriterTree,
     ) -> Self
     where
-        U: Marshaler,
+        U: Marshaler + 'static,
     {
         trace!(";WBranch.new.name:{:?}", name);
         trace!(";WBranch.new.code:{:?}", U::root_code());
@@ -69,7 +69,7 @@ where
 
         let leaf = Leaf::new::<U>(&tbanch);
         trace!("WBranch.new.leaf:{:?}", leaf);
-        trace!(";WBranch.new.title:{:?}", &tbanch.named.title);
+        trace!(";WBranch.new.title:{:?}", tbanch.named.title);
 
         let branch = match U::kind() {
             MarshallerKind::Primitive => Branch::Base(tbanch),

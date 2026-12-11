@@ -8,11 +8,10 @@ use crate::rtree::tree::tio_features::TioFeatures;
 use crate::{rbase, rvers, Marshaler, Named, Object, RootFile};
 use log::trace;
 
+/*
 /// Write only Rust equivalent of [`TTree`](https://root.cern/doc/master/classTTree.html)
 ///
 /// Mainly used to create [crate::Branch] with name with a provider of data.
-///
-/**
 ```
 use oxyroot::RootFile;
 use oxyroot::WriterTree;

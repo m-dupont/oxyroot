@@ -324,7 +324,7 @@ impl Key {
             key.rvers += 1000;
         }
 
-        trace!(";KEY.new_key_for_basket_internal.key:{:?}", &key);
+        trace!(";KEY.new_key_for_basket_internal.key:{:?}", key);
         key
     }
 
@@ -554,8 +554,10 @@ mod tests {
     /// an Err instead of panicking.
     #[test]
     fn key_marshal_negative_n_bytes_returns_error() {
-        let mut key = Key::default();
-        key.n_bytes = -1;
+        let key = Key {
+            n_bytes: -1,
+            ..Default::default()
+        };
 
         let mut w = WBuffer::new(0);
         let err = key.marshal(&mut w).unwrap_err();

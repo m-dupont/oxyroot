@@ -30,7 +30,7 @@ impl<'a> Rbuff<'a> {
     /// Returns an `Err(Error::Misc)` instead of panicking when fewer
     /// than `n` bytes remain in the buffer (truncated/malformed input).
     fn check_extract_n(&self, n: usize) -> Result<()> {
-        if self.c.checked_add(n).map_or(true, |end| end > self.p.len()) {
+        if self.c.checked_add(n).is_none_or(|end| end > self.p.len()) {
             return Err(Error::Misc(format!(
                 "rbuffer: unexpected end of buffer: requested {} bytes at offset {}, only {} available",
                 n,
@@ -524,7 +524,9 @@ impl<'a> RBuffer<'a> {
         if self.pos() != expected_end {
             return Err(Misc(format!(
                 "header byte count mismatch for {}: expected pos {}, got {}",
-                hdr._name, expected_end, self.pos()
+                hdr._name,
+                expected_end,
+                self.pos()
             )));
         }
 
@@ -621,7 +623,10 @@ mod tests {
         };
         r.skip(10)?;
         let err = r.check_header(&hdr).unwrap_err();
-        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
         Ok(())
     }
 
@@ -738,17 +743,26 @@ mod tests {
         // read_i32 needs 4 bytes but only 3 are available.
         let mut r = RBuffer::new(&buf, 0);
         let err = r.read_i32().unwrap_err();
-        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
 
         // read_array_u8 for more bytes than available.
         let mut r = RBuffer::new(&buf, 0);
         let err = r.read_array_u8(10).unwrap_err();
-        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
 
         // read_string with a length byte declaring more bytes than available.
         let mut r = RBuffer::new(&[200, b'h', b'i'], 0);
         let err = r.read_string().unwrap_err();
-        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
 
         // Exactly-at-boundary reads still succeed.
         let mut r = RBuffer::new(&buf, 0);
