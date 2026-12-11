@@ -126,11 +126,11 @@ fn write_bool_branch() -> Result<()> {
     let mut f = oxyroot::RootFile::open(out_file)?;
     let tree = f.get_tree("mytree")?;
     assert_eq!(tree.entries(), n.into());
-    let mut b = tree.branch(ty).unwrap().as_iter::<bool>()?;
+    let b = tree.branch(ty).unwrap().as_iter::<bool>()?;
 
     let it = (0..n).map(|x| x.is_even());
 
-    for (i, (r, w)) in b.zip(it).enumerate() {
+    for (_i, (r, w)) in b.zip(it).enumerate() {
         assert_eq!(r, w);
     }
     Ok(())

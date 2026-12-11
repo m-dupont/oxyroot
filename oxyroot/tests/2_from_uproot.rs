@@ -248,12 +248,9 @@ fn open_tree_with_vector_parse() -> Result<()> {
         .enumerate()
         .for_each(|(i, val)| {
             assert_eq!(val.len(), i % 10);
-            val.iter()
-                .enumerate()
-                .map(|(j, v)| {
-                    assert_eq!(*v, (i - i % 10 + j) as i32);
-                })
-                .for_each(drop);
+            for (j, v) in val.iter().enumerate() {
+                assert_eq!(*v, (i - i % 10 + j) as i32);
+            }
         });
     Ok(())
 }
@@ -608,7 +605,9 @@ fn tree_with_array() -> Result<()> {
         .enumerate()
         .for_each(|(i, buf)| {
             // trace!("buf = {:?}", buf);
-            buf.map(|v| assert_eq!(v, i as i16));
+            for v in buf {
+                assert_eq!(v, i as i16);
+            }
         });
 
     tree.branch("ArrayI16[10]")
@@ -617,7 +616,9 @@ fn tree_with_array() -> Result<()> {
         .enumerate()
         .for_each(|(i, buf)| {
             // trace!("buf = {:?}", buf);
-            buf.map(|v| assert_eq!(v, i as i16));
+            for v in buf {
+                assert_eq!(v, i as i16);
+            }
         });
 
     Ok(())

@@ -22,7 +22,11 @@ fn main() -> anyhow::Result<()> {
     let v = TwoPoints::from_tree(&mut tree)?.collect::<Vec<_>>();
     println!("{:?}", v.len());
     for (i, vv) in v.iter().enumerate() {
-        println!("{i} -> {:?}", vv);
+        // Fields are read here so the compiler sees them as used (the derive
+        // macro only generates construction code for them).
+        let p1 = &vv.p1;
+        let p2 = &vv.p2;
+        println!("{i} -> p1 = ({}, {}) p2 = ({}, {})", p1.x, p1.y, p2.x, p2.y);
     }
 
     Ok(())

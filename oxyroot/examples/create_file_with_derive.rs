@@ -1,17 +1,16 @@
 use oxyroot::WriteToTree;
 use oxyroot::{RootFile, WriterTree};
 use std::cell::RefCell;
-use std::mem;
 use std::rc::Rc;
 // use std::sync::mpsc::Receiver;
 
 use oxyroot::rtree::StateCallBack;
-use std::sync::{Arc, Mutex};
 
 #[derive(Debug)]
 struct MyStruct {
     a: i32,
-    b: i16,
+    // Kept for symmetry with the ROOT example; only `a` is written as a branch.
+    _b: i16,
 }
 
 struct Channel<T> {
@@ -58,17 +57,11 @@ impl<T> Iterator for Receiver<T> {
     }
 }
 
-struct OwnIterator {
-    // it: Box<dyn Iterator<Item = MyStruct>>,
-    b: Option<i16>,
-    current: Option<MyStruct>,
-}
-
 impl WriteToTree for MyStruct {
     fn to_branch_tree(
         mut it: impl Iterator<Item = Self> + 'static,
         tree: &mut WriterTree,
-        branch_name: Option<&str>,
+        _branch_name: Option<&str>,
     ) -> oxyroot::Result<()> {
         let (send_a, recv_a) = make_channel();
 
@@ -84,7 +77,7 @@ impl WriteToTree for MyStruct {
                         Some(a) => {
                             println!("a = {:?}", a);
 
-                            let MyStruct { a, b } = a;
+                            let MyStruct { a, .. } = a;
                             send_a.send(Some(a));
                         }
                     };
@@ -108,9 +101,9 @@ fn main() -> anyhow::Result<()> {
     let mut tree = oxyroot::WriterTree::new("tree");
 
     let structs = vec![
-        MyStruct { a: 1, b: 2 },
-        MyStruct { a: 3, b: 4 },
-        MyStruct { a: 5, b: 6 },
+        MyStruct { a: 1, _b: 2 },
+        MyStruct { a: 3, _b: 4 },
+        MyStruct { a: 5, _b: 6 },
     ];
 
     let it_structs = structs.into_iter();
@@ -118,11 +111,11 @@ fn main() -> anyhow::Result<()> {
     MyStruct::to_tree(it_structs, &mut tree)?;
     // ito.register_callback(&mut tree);
 
-    let it = (0..10);
+    let it = 0..10;
 
-    let func = |s: StateCallBack| {
-        println!("s = {:?}", s);
-    };
+    // let func = |s: StateCallBack| {
+    //     println!("s = {:?}", s);
+    // };
     // tree.add_callback(func);
 
     tree.new_branch("it", it);

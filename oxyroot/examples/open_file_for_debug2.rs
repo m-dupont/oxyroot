@@ -1,5 +1,5 @@
 use env_logger::{Builder, Target, WriteStyle};
-use oxyroot::{RootFile, Slice};
+use oxyroot::RootFile;
 use std::io::Write;
 
 fn main() {
@@ -19,14 +19,14 @@ fn main() {
         .init();
 
     let file = "/tmp/a.root";
-    let mut tree = RootFile::open(file).unwrap().get_tree("tree").unwrap();
-    let mut Photon_E = tree
+    let tree = RootFile::open(file).unwrap().get_tree("tree").unwrap();
+    let photon_e = tree
         .branch("vector_int32")
         .unwrap()
         .as_iter::<Vec<i32>>()
         .unwrap();
-    let v = Photon_E.collect::<Vec<_>>();
+    let v = photon_e.collect::<Vec<_>>();
     println!("{:?}", v.len());
     println!("{:?}", v);
-    // assert_eq!(Photon_E.count(), 2421);
+    // assert_eq!(photon_e.count(), 2421);
 }

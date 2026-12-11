@@ -112,7 +112,7 @@ struct ZipperDumperItem<'a> {
 }
 
 impl<'a> ZipperDumperItem<'a> {
-    pub fn new(branch: &'a Branch) -> Option<ZipperDumperItem> {
+    pub fn new(branch: &'a Branch) -> Option<ZipperDumperItem<'a>> {
         // define heare to have branch in scope
 
         macro_rules! make_box_branch_for_sized_slice {

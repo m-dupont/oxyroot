@@ -3,15 +3,18 @@ use chrono::Local;
 use env_logger::{Builder, Target, WriteStyle};
 use log::{error, trace, LevelFilter};
 use oxyroot::RootFile;
-use oxyroot::Unmarshaler;
-use oxyroot::{RBuffer, Slice};
-use std::collections::{HashMap, HashSet};
-use std::fmt::Debug;
 use std::io::Write;
-use std::mem;
-use std::time::{Duration, Instant};
 
-fn open_HZZ_root() -> Result<()> {
+// Note: the demo functions below (open_HZZ_root, open_small_evnt_tree_fullsplit_root,
+// tree_with_jagged_array, tree_with_stl_containers, tree_open_huge, huge,
+// tree_with_stl_containers_tmp) are commented out and not called from main().
+// They use HashMap/HashSet, mem and Instant; those imports are only needed by
+// the commented-out code.
+// use std::collections::{HashMap, HashSet};
+// use std::mem;
+// use std::time::Instant;
+
+/* fn open_HZZ_root() -> Result<()> {
     let s = "examples/from_uproot/data/HZZ.root";
 
     // RootFile::open("old.root").unwrap();
@@ -58,6 +61,7 @@ fn open_HZZ_root() -> Result<()> {
     Ok(())
 }
 
+*/
 fn open_simple_root() -> Result<()> {
     let s = "examples/from_uproot/data/simple.root";
 
@@ -113,6 +117,7 @@ fn open_simple_root() -> Result<()> {
 
     Ok(())
 }
+/*
 
 fn open_small_evnt_tree_fullsplit_root() -> Result<()> {
     let s = "examples/from_uproot/data/small-evnt-tree-fullsplit.root";
@@ -1347,6 +1352,7 @@ fn tree_with_stl_containers_tmp() -> Result<()> {
 
     Ok(())
 }
+*/
 
 fn main() {
     let _stylish_logger = Builder::new()

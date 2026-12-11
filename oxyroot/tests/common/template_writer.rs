@@ -1,12 +1,11 @@
 use anyhow::Result;
-use log::{trace, warn};
+use log::trace;
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::{fs, path};
 
 pub struct TemplateWriter {
     out_dir: path::PathBuf,
-    out_root_path: String,
     value_type: String,
     compression: i32,
 }
@@ -15,7 +14,6 @@ impl Default for TemplateWriter {
     fn default() -> Self {
         TemplateWriter {
             out_dir: "/tmp/rust_test".into(),
-            out_root_path: "o.root".into(),
             value_type: "int".into(),
             compression: 207,
         }
@@ -45,7 +43,6 @@ impl TemplateWriter {
     }
 
     pub fn with_compression(mut self, value_t: i32) -> Result<TemplateWriter> {
-        let value_t = value_t;
         self.compression = value_t;
         trace!("compression = {:?}", self.compression);
         Ok(self)

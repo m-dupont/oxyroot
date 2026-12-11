@@ -45,7 +45,7 @@ fn read_int_struct(split_level: i32) -> Result<()> {
     struct Sd {
         a: i32,
         b: i32,
-    };
+    }
 
     let parse = |r: &mut RBuffer| Sd {
         a: r.read_i32().unwrap(),

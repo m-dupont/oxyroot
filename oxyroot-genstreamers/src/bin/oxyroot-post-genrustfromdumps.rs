@@ -17,12 +17,10 @@ static RE: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, Deserialize)]
 struct ElementTitles {
     title: String,
-    name: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct StreamerInfoTitles {
-    name: String,
     title: String,
     elements: Option<HashMap<String, ElementTitles>>,
 }
@@ -33,27 +31,41 @@ struct StreamerInfosTitles {
     data: HashMap<String, StreamerInfoTitles>,
 }
 
+// Field names are snake_case Rust identifiers mirroring the ROOT streamer
+// field names (`fSize`, `fType`, ...) documented in the comments below.
 #[derive(Debug, Default)]
 pub(crate) struct ElementStrings {
     pub(crate) class: String,
     pub(crate) f_name: String,
-    pub(crate) fTitle: String,
-    pub(crate) fSize: i32,
-    pub(crate) fType: i32,
-    pub(crate) fTypeName: String,
-    pub(crate) fBaseVersion: Option<i32>,
-    pub(crate) fCountName: Option<String>,
-    pub(crate) fCountClass: Option<String>,
-    pub(crate) fCountVersion: Option<i32>,
-    pub(crate) fSTLtype: Option<i32>,
+    /// ROOT field `fTitle`
+    pub(crate) f_title: String,
+    /// ROOT field `fSize`
+    pub(crate) f_size: i32,
+    /// ROOT field `fType`
+    pub(crate) f_type: i32,
+    /// ROOT field `fTypeName`
+    pub(crate) f_type_name: String,
+    /// ROOT field `fBaseVersion`
+    pub(crate) f_base_version: Option<i32>,
+    /// ROOT field `fCountName`
+    pub(crate) f_count_name: Option<String>,
+    /// ROOT field `fCountClass`
+    pub(crate) f_count_class: Option<String>,
+    /// ROOT field `fCountVersion`
+    pub(crate) f_count_version: Option<i32>,
+    /// ROOT field `fSTLtype`
+    pub(crate) f_stltype: Option<i32>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct ClassStrings {
     pub(crate) class: String,
-    pub(crate) fName: String,
-    pub(crate) fCheckSum: u32,
-    pub(crate) fClassVersion: i32,
+    /// ROOT field `fName`
+    pub(crate) f_name: String,
+    /// ROOT field `fCheckSum`
+    pub(crate) f_check_sum: u32,
+    /// ROOT field `fClassVersion`
+    pub(crate) f_class_version: i32,
 }
 
 fn generate_class_strings(elements_lines: Vec<&str>) -> ClassStrings {
@@ -64,7 +76,7 @@ fn generate_class_strings(elements_lines: Vec<&str>) -> ClassStrings {
     let r = RE.captures(header).unwrap();
     assert_eq!(r.len(), 3);
     element.class = r["class"].to_string();
-    element.fName = r["name"].to_string();
+    element.f_name = r["name"].to_string();
 
     for line in elements_lines.iter().skip(1) {
         let line = line.split_ascii_whitespace().collect::<Vec<_>>();
@@ -72,11 +84,11 @@ fn generate_class_strings(elements_lines: Vec<&str>) -> ClassStrings {
         let value = line[1];
         if key == "fCheckSum" {
             let value = value.parse::<u32>().unwrap();
-            element.fCheckSum = value;
+            element.f_check_sum = value;
         }
         if key == "fClassVersion" {
             let value = value.parse::<i32>().unwrap();
-            element.fClassVersion = value;
+            element.f_class_version = value;
         }
     }
     // println!("element = {:?}", element);
@@ -87,7 +99,6 @@ enum WhatIAmReading {
     Header,
     StreamerInfo,
     Elements,
-    Trailer,
 }
 
 #[derive(Debug, Default)]
@@ -117,29 +128,29 @@ fn generate_elements_strings(lines: Vec<Vec<&str>>) -> Vec<ElementStrings> {
 
             match *key {
                 "fSize" => {
-                    element.fSize = value.parse::<_>().unwrap();
+                    element.f_size = value.parse::<_>().unwrap();
                 }
                 "fType" => {
-                    element.fType = value.parse::<_>().unwrap();
+                    element.f_type = value.parse::<_>().unwrap();
                 }
                 "fTypeName" => {
-                    element.fTypeName = value.to_string();
+                    element.f_type_name = value.to_string();
                 }
                 "fCountVersion" => {
-                    element.fCountVersion = Some(value.parse::<_>().unwrap());
+                    element.f_count_version = Some(value.parse::<_>().unwrap());
                 }
                 "fCountName" => {
-                    element.fCountName = Some(value.to_string());
+                    element.f_count_name = Some(value.to_string());
                 }
                 "fCountClass" => {
-                    element.fCountClass = Some(value.to_string());
+                    element.f_count_class = Some(value.to_string());
                 }
 
                 "fBaseVersion" => {
-                    element.fBaseVersion = Some(value.parse::<_>().unwrap());
+                    element.f_base_version = Some(value.parse::<_>().unwrap());
                 }
                 "fSTLtype" => {
-                    element.fSTLtype = Some(value.parse::<_>().unwrap());
+                    element.f_stltype = Some(value.parse::<_>().unwrap());
                 }
                 _ => {}
             }
@@ -162,7 +173,6 @@ fn generate_class(dump: &str) -> anyhow::Result<Vec<ClassStreamerStrings>> {
     struct CurrentClass<'a> {
         get_streamer_info: Vec<&'a str>,
         get_elements: Vec<Vec<&'a str>>,
-        current_class_name_point_virgule: &'a str,
     }
 
     let mut current_class = CurrentClass::default();
@@ -190,7 +200,6 @@ fn generate_class(dump: &str) -> anyhow::Result<Vec<ClassStreamerStrings>> {
                     assert_eq!(current_class_name_point_virgule, l);
                     WhatIAmReading::Header
                 }
-                WhatIAmReading::Trailer => return Err(anyhow::bail!("unexpected line: {}", line)),
             };
             continue;
         }
@@ -228,7 +237,6 @@ fn generate_class(dump: &str) -> anyhow::Result<Vec<ClassStreamerStrings>> {
 
                 // get_elements.push(line);
             }
-            WhatIAmReading::Trailer => {}
         }
     }
 
@@ -243,7 +251,7 @@ fn generate_class(dump: &str) -> anyhow::Result<Vec<ClassStreamerStrings>> {
             class: generate_class_strings(current_class.get_streamer_info),
             elements: generate_elements_strings(current_class.get_elements),
         };
-        trace!(";generate_class.c.class.name:{:?}", c.class.fName);
+        trace!(";generate_class.c.class.name:{:?}", c.class.f_name);
 
         // assert_eq!(
         //     c.class.f_name,
@@ -273,11 +281,11 @@ fn main() {
 
     for class_str in classes_str {
         let class = &class_str.class;
-        println!(";populate_db.class_name:{}", class.fName);
+        println!(";populate_db.class_name:{}", class.f_name);
 
-        write!(populate_db, r#"// Streamer {}"#, class_str.class.fName).unwrap();
+        write!(populate_db, r#"// Streamer {}"#, class_str.class.f_name).unwrap();
 
-        let stitle = infos_titles.data.get(&class.fName).unwrap();
+        let stitle = infos_titles.data.get(&class.f_name).unwrap();
 
         write!(
             populate_db,
@@ -291,7 +299,7 @@ fn main() {
     }};
 
     "#,
-            class.class, stitle.title, class.fName, class.fCheckSum, class.fClassVersion
+            class.class, stitle.title, class.f_name, class.f_check_sum, class.f_class_version
         )
         .unwrap();
 
@@ -336,49 +344,49 @@ fn main() {
                 element_str.class,
                 element_str.f_name,
                 etitle.title.replace("\"", "\\\""),
-                element_str.fSize,
-                element_str.fType,
-                element_str.fTypeName,
+                element_str.f_size,
+                element_str.f_type,
+                element_str.f_type_name,
             )
             .unwrap();
 
-            if let Some(fBaseVersion) = element_str.fBaseVersion {
+            if let Some(f_base_version) = element_str.f_base_version {
                 writeln!(
                     populate_db,
                     "element_str.fBaseVersion = Some({});",
-                    fBaseVersion
+                    f_base_version
                 )
                 .unwrap();
             }
 
-            if let Some(fCountName) = element_str.fCountName {
+            if let Some(f_count_name) = element_str.f_count_name {
                 writeln!(
                     populate_db,
                     "element_str.fCountName = Some(\"{}\");",
-                    fCountName
+                    f_count_name
                 )
                 .unwrap();
             }
-            if let Some(fCountClass) = element_str.fCountClass {
+            if let Some(f_count_class) = element_str.f_count_class {
                 writeln!(
                     populate_db,
                     "element_str.fCountClass = Some(\"{}\");",
-                    fCountClass
+                    f_count_class
                 )
                 .unwrap();
             }
 
-            if let Some(fCountVersion) = element_str.fCountVersion {
+            if let Some(f_count_version) = element_str.f_count_version {
                 writeln!(
                     populate_db,
                     "element_str.fCountVersion = Some({});",
-                    fCountVersion
+                    f_count_version
                 )
                 .unwrap();
             }
 
-            if let Some(fSTLtype) = element_str.fSTLtype {
-                writeln!(populate_db, "element_str.fSTLtype = Some({});", fSTLtype).unwrap();
+            if let Some(f_stltype) = element_str.f_stltype {
+                writeln!(populate_db, "element_str.fSTLtype = Some({});", f_stltype).unwrap();
             }
 
             write!(
@@ -401,7 +409,7 @@ fn main() {
             streamer_info.elems.push(streamer);
 
             "#,
-                element_str.fTitle.replace("\"", "\\\"")
+                element_str.f_title.replace("\"", "\\\"")
             )
             .unwrap();
         }

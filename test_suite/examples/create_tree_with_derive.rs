@@ -35,7 +35,9 @@ fn main() -> anyhow::Result<()> {
     let file = "/tmp/a.root";
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in RStruct::from_tree(&tree)?.zip(gent_it()) {
-        println!("r: {t:?}, w = {tt:?}")
+        // Fields are read here so the compiler sees them as used (the derive
+        // macro only generates construction code for them).
+        println!("r: aw = {}, bw = {}, w = {tt:?}", t.ar, t.bw)
     }
 
     Ok(())

@@ -4,26 +4,39 @@ use std::fs;
 use std::io::Write;
 use std::str::from_utf8;
 
+// Field names follow the ROOT JSON keys (`fSize`, `fType`, ...) which are not
+// snake_case; `#[serde(rename)]` maps them to snake_case Rust identifiers so
+// the non_snake_case lint does not fire.
 #[derive(Debug, Deserialize)]
 struct Element {
     title: String,
-    fSize: i32,
-    fType: i32,
-    fTypeName: String,
+    #[serde(rename = "fSize")]
+    f_size: i32,
+    #[serde(rename = "fType")]
+    f_type: i32,
+    #[serde(rename = "fTypeName")]
+    f_type_name: String,
     class: String,
     name: String,
-    fBaseVersion: Option<i32>,
-    fCountName: Option<String>,
-    fCountClass: Option<String>,
-    fCountVersion: Option<i32>,
-    fSTLtype: Option<i32>,
+    #[serde(rename = "fBaseVersion")]
+    f_base_version: Option<i32>,
+    #[serde(rename = "fCountName")]
+    f_count_name: Option<String>,
+    #[serde(rename = "fCountClass")]
+    f_count_class: Option<String>,
+    #[serde(rename = "fCountVersion")]
+    f_count_version: Option<i32>,
+    #[serde(rename = "fSTLtype")]
+    f_stltype: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
 struct StreamerInfo {
     name: String,
-    fClassVersion: i32,
-    fCheckSum: u32,
+    #[serde(rename = "fClassVersion")]
+    f_class_version: i32,
+    #[serde(rename = "fCheckSum")]
+    f_check_sum: u32,
     class: String,
     elements: Option<HashMap<String, Element>>,
 }
@@ -58,7 +71,7 @@ fn main() {
     }};
 
         "#,
-            streamer.class, streamer.name, streamer.fCheckSum, streamer.fClassVersion
+            streamer.class, streamer.name, streamer.f_check_sum, streamer.f_class_version
         )
         .unwrap();
 
@@ -96,49 +109,49 @@ fn main() {
                     element.class,
                     element.name,
                     element.title.replace("\"", "\\\""),
-                    element.fSize,
-                    element.fType,
-                    element.fTypeName,
+                    element.f_size,
+                    element.f_type,
+                    element.f_type_name,
                 )
                 .unwrap();
 
-                if let Some(fBaseVersion) = element.fBaseVersion {
+                if let Some(f_base_version) = element.f_base_version {
                     writeln!(
                         populate_db,
                         "element_str.fBaseVersion = Some({});",
-                        fBaseVersion
+                        f_base_version
                     )
                     .unwrap();
                 }
 
-                if let Some(fCountName) = element.fCountName {
+                if let Some(f_count_name) = element.f_count_name {
                     writeln!(
                         populate_db,
                         "element_str.fCountName = Some(\"{}\".to_string());",
-                        fCountName
+                        f_count_name
                     )
                     .unwrap();
                 }
-                if let Some(fCountClass) = element.fCountClass {
+                if let Some(f_count_class) = element.f_count_class {
                     writeln!(
                         populate_db,
                         "element_str.fCountClass = Some(\"{}\".to_string());",
-                        fCountClass
+                        f_count_class
                     )
                     .unwrap();
                 }
 
-                if let Some(fCountVersion) = element.fCountVersion {
+                if let Some(f_count_version) = element.f_count_version {
                     writeln!(
                         populate_db,
                         "element_str.fCountVersion = Some({});",
-                        fCountVersion
+                        f_count_version
                     )
                     .unwrap();
                 }
 
-                if let Some(fSTLtype) = element.fSTLtype {
-                    writeln!(populate_db, "element_str.fSTLtype = Some({});", fSTLtype).unwrap();
+                if let Some(f_stltype) = element.f_stltype {
+                    writeln!(populate_db, "element_str.fSTLtype = Some({});", f_stltype).unwrap();
                 }
 
                 write!(
