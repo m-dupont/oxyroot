@@ -86,7 +86,7 @@ impl RootFileReader {
     }
 
     pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
-        let mut reader = self.reader.as_ref().expect("ERROR").borrow_mut();
+        let mut reader = self.reader.as_ref().ok_or(Error::FileIsNotOpened)?.borrow_mut();
         reader.seek(SeekFrom::Start(start))?;
         let mut buf = vec![0; len as usize];
         reader.read_exact(&mut buf)?;
@@ -932,13 +932,14 @@ impl RootFileStreamerInfoContext {
     }
 
     pub(crate) fn push(&mut self, info: StreamerInfo) {
-        let v = Rc::get_mut(&mut self.list).expect("Do not panic ! ");
-        v.push(info);
+        // `StreamerInfo` implements `Clone`, so clone-on-write is safe when
+        // another clone of this context shares the `Rc` (no panic, no aliasing).
+        Rc::make_mut(&mut self.list).push(info);
     }
 
     fn extend(&mut self, infos: Vec<StreamerInfo>) {
-        let v = Rc::get_mut(&mut self.list).expect("Do not panic ! ");
-        v.extend(infos);
+        // See `push`: `Rc::make_mut` clones the inner `Vec` when shared.
+        Rc::make_mut(&mut self.list).extend(infos);
     }
 
     pub(crate) fn list(&self) -> &Rc<Vec<StreamerInfo>> {
@@ -975,7 +976,40 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 
 #[cfg(test)]
 mod tests {
-    use super::RootFileReader;
+    use super::{RootFileReader, RootFileStreamerInfoContext};
+    use crate::rdict::StreamerInfo;
+
+    /// Pushing into a `RootFileStreamerInfoContext` that has clones must not
+    /// panic: `Rc::make_mut` clones the shared inner `Vec` instead of
+    /// failing on `Rc::get_mut`.
+    #[test]
+    fn streamer_info_context_push_with_clone_does_not_panic() {
+        let mut ctx = RootFileStreamerInfoContext::new();
+        let mut cloned = ctx.clone();
+
+        // Push on the clone while the original still shares the `Rc`.
+        cloned.push(StreamerInfo::new("A", 0, 1));
+        assert_eq!(cloned.list().len(), 1);
+        // The original must be unaffected (copy-on-write).
+        assert_eq!(ctx.list().len(), 0);
+
+        // Push on the original while the clone exists too.
+        ctx.push(StreamerInfo::new("B", 0, 1));
+        assert_eq!(ctx.list().len(), 1);
+        assert_eq!(cloned.list().len(), 1);
+    }
+
+    /// Reading from an uninitialized (default) `RootFileReader` must return
+    /// an Err instead of panicking on `.expect("ERROR")`.
+    #[test]
+    fn root_file_reader_default_read_at_returns_error() {
+        let mut reader = RootFileReader::default();
+        let err = reader.read_at(0, 4).unwrap_err();
+        assert!(
+            matches!(err, crate::riofs::Error::FileIsNotOpened),
+            "expected FileIsNotOpened, got {err:?}"
+        );
+    }
 
     /// Regression test for FD exhaustion (`TooManyOpenFiles`): cloning a
     /// `RootFileReader` must share the underlying `BufReader<File>` handle via
