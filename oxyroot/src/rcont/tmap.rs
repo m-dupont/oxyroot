@@ -47,7 +47,7 @@ impl Object for TMap {
 impl traits::Named for TMap {
     fn name(&self) -> &'_ str {
         match &self.name {
-            None => "TList",
+            None => "TMap",
             Some(s) => s,
         }
     }
