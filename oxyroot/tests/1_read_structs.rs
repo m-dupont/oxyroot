@@ -61,7 +61,7 @@ fn read_int_struct(split_level: i32) -> Result<()> {
         assert_eq!(sd.b, i * 13);
     }
 
-    while let Some(sd) = b.next() {
+    for sd in b {
         assert_eq!(sd.b, sd.a * 13);
     }
 

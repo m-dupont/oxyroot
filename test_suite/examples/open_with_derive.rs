@@ -16,10 +16,10 @@ struct TwoPoints {
 
 fn main() -> anyhow::Result<()> {
     let file = "test_suite/create_root_files_with_root/t04_04_write_twopoints.root";
-    let mut tree = RootFile::open(file).unwrap().get_tree("myTree")?;
+    let tree = RootFile::open(file).unwrap().get_tree("myTree")?;
     // let mut Photon_E = tree.branch("branch1.").unwrap().as_iter::<String>()?;
 
-    let v = TwoPoints::from_tree(&mut tree)?.collect::<Vec<_>>();
+    let v = TwoPoints::from_tree(&tree)?.collect::<Vec<_>>();
     println!("{:?}", v.len());
     for (i, vv) in v.iter().enumerate() {
         // Fields are read here so the compiler sees them as used (the derive

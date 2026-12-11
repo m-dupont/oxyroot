@@ -3,7 +3,7 @@ use oxyroot::{RootFile, WriterTree};
 use std::io::Write;
 
 fn main() {
-    let _stylish_logger = Builder::new()
+    Builder::new()
         .parse_default_env()
         // .filter(None, LevelFilter::Trace)
         .write_style(WriteStyle::Always)
@@ -20,7 +20,7 @@ fn main() {
 
     let n = 10;
     fn make_string(n: i32) -> Vec<i32> {
-        (0..n).map(|x| x).collect()
+        (0..n).collect()
     }
 
     println!("make_string(0) = {:?}", make_string(0));
@@ -38,7 +38,7 @@ fn main() {
         let file = "/tmp/g.root";
         let mut f = RootFile::create(file).unwrap();
         let mut tree = WriterTree::new("tree");
-        let it = (0..n).map(|x| make_string(x));
+        let it = (0..n).map(make_string);
         //
         tree.new_branch("a", 10..10 + n);
         tree.new_branch("b", it);

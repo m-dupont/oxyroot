@@ -598,7 +598,7 @@ fn tree_with_array() -> Result<()> {
     tree.branch("ArrayI16[10]")
         .unwrap()
         .get_basket(|r| {
-            let mut buf = [0 as i16; 10];
+            let mut buf = [0_i16; 10];
             r.read_array_i16_into(&mut buf).unwrap();
             buf
         })
@@ -640,14 +640,11 @@ where
         .enumerate()
         .for_each(|(i, val)| {
             assert_eq!(val.len(), i % 10);
-            val.iter()
-                .enumerate()
-                .map(|(_j, v)| {
-                    let calcul = i as u8;
-                    let calcul = T::try_from(calcul).unwrap();
-                    assert_eq!(*v, calcul);
-                })
-                .for_each(drop);
+            val.iter().for_each(|v| {
+                let calcul = i as u8;
+                let calcul = T::try_from(calcul).unwrap();
+                assert_eq!(*v, calcul);
+            });
         });
     Ok(())
 }
@@ -692,7 +689,7 @@ fn open_tree_with_vector_f64() -> Result<()> {
     open_tree_with_vector_primitive::<f64>("StlVecF64")
 }
 
-const SAMPLE_PATH: [&'static str; 4] = [
+const SAMPLE_PATH: [&str; 4] = [
     "tests_data/from_uproot/sample-6.10.05-uncompressed.root",
     "tests_data/from_uproot/sample-6.10.05-zlib.root",
     "tests_data/from_uproot/sample-6.10.05-lzma.root",

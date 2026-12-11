@@ -1355,7 +1355,7 @@ fn tree_with_stl_containers_tmp() -> Result<()> {
 */
 
 fn main() {
-    let _stylish_logger = Builder::new()
+    Builder::new()
         .filter(None, LevelFilter::Debug)
         .write_style(WriteStyle::Always)
         .format(|buf, record| {

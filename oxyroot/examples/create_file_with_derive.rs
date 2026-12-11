@@ -38,7 +38,7 @@ fn make_channel<T>() -> (Sender<T>, Receiver<T>) {
         current: current.clone(),
     };
 
-    let sender = Sender { channel: channel };
+    let sender = Sender { channel };
     let receiver = Receiver {
         channel: Channel {
             current: current.clone(),
@@ -52,8 +52,7 @@ impl<T> Iterator for Receiver<T> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut current = self.channel.current.borrow_mut();
-        let ret = current.take();
-        ret
+        current.take()
     }
 }
 

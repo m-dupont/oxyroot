@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Result};
 use num::Integer;
-use oxyroot;
 use std::any::type_name;
 use std::fmt::Debug;
 use std::fs;
@@ -404,7 +403,7 @@ fn write_bool_branch() -> Result<()> {
 
     let it = (0..n).map(|x| x.is_even());
 
-    for (_i, (r, w)) in b.zip(it).enumerate() {
+    for (r, w) in b.zip(it) {
         assert_eq!(r, w);
     }
     Ok(())
@@ -435,7 +434,7 @@ fn write_string_branch() -> Result<()> {
 
     let it = (0..n).map(|x| format!("string{}", x));
 
-    for (_i, (r, w)) in b.zip(it).enumerate() {
+    for (r, w) in b.zip(it) {
         assert_eq!(r, w);
     }
     Ok(())
@@ -458,7 +457,7 @@ fn write_variable_lenght_string_branch() -> Result<()> {
     }
 
     {
-        let it = (0..n).map(|x| make_string(x));
+        let it = (0..n).map(make_string);
         let mut f = oxyroot::RootFile::create(&out_file)?;
         let mut tree = oxyroot::WriterTree::new("mytree");
 
@@ -472,9 +471,9 @@ fn write_variable_lenght_string_branch() -> Result<()> {
     assert_eq!(tree.entries(), n.into());
     let b = tree.branch(ty).unwrap().as_iter::<String>()?;
 
-    let it = (0..n).map(|x| make_string(x));
+    let it = (0..n).map(make_string);
 
-    for (_i, (r, w)) in b.zip(it).enumerate() {
+    for (r, w) in b.zip(it) {
         assert_eq!(r, w);
     }
     Ok(())
@@ -493,7 +492,7 @@ fn write_array_branch() -> Result<()> {
     }
 
     {
-        let it = (0..n).map(|x| make_string(x));
+        let it = (0..n).map(make_string);
         let mut f = oxyroot::RootFile::create(&out_file)?;
         let mut tree = oxyroot::WriterTree::new("mytree");
         tree.new_branch(ty, it);
@@ -506,9 +505,9 @@ fn write_array_branch() -> Result<()> {
     assert_eq!(tree.entries(), n.into());
     let b = tree.branch(ty).unwrap().as_iter::<[i32; 5]>()?;
 
-    let it = (0..n).map(|x| make_string(x));
+    let it = (0..n).map(make_string);
 
-    for (_i, (r, w)) in b.zip(it).enumerate() {
+    for (r, w) in b.zip(it) {
         assert_eq!(r, w);
     }
     Ok(())

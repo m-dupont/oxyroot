@@ -13,10 +13,7 @@ fn read_i32_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_i32().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_i32().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -38,10 +35,7 @@ fn read_u32_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_u32().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_u32().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -63,10 +57,7 @@ fn read_i16_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_i16().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_i16().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -88,10 +79,7 @@ fn read_u16_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_u16().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_u16().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -113,10 +101,7 @@ fn read_i8_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_i8().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_i8().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -138,10 +123,7 @@ fn read_i64_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_i64().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_i64().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -163,10 +145,7 @@ fn read_u64_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_u64().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_u64().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -189,10 +168,7 @@ fn read_f32_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_f32().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_f32().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);
@@ -214,10 +190,7 @@ fn read_f64_branch() -> Result<()> {
     temp.write_root_macro()?;
     temp.execute_macro()?;
 
-    let parse = |r: &mut RBuffer| {
-        let val = r.read_f64().unwrap();
-        val
-    };
+    let parse = |r: &mut RBuffer| r.read_f64().unwrap();
 
     let tree = temp.tree()?;
     let mut b = tree.branch("v_i").unwrap().get_basket(parse);

@@ -11,7 +11,7 @@ struct MyDetectorData {
 }
 
 fn main() -> anyhow::Result<()> {
-    let _stylish_logger = Builder::new()
+    Builder::new()
         .parse_default_env()
         // .filter(None, LevelFilter::Trace)
         .write_style(WriteStyle::Always)
@@ -29,10 +29,10 @@ fn main() -> anyhow::Result<()> {
     let _file =
         "/home/mdupont/Documents/DocumentsSync_data/repositories/customTTreeExample/testFile.root";
     let file = "oxyroot/tests/7_userinfo/tree_with_user_info_with_map.root";
-    let mut tree = RootFile::open(file).unwrap().get_tree("tree")?;
+    let tree = RootFile::open(file).unwrap().get_tree("tree")?;
     // let mut Photon_E = tree.branch("branch1.").unwrap().as_iter::<String>()?;
 
-    let v = MyDetectorData::from_tree(&mut tree)?.collect::<Vec<_>>();
+    let v = MyDetectorData::from_tree(&tree)?.collect::<Vec<_>>();
     println!("{:?}", v.len());
     println!("{:?}", v);
 
