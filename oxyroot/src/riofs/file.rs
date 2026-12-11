@@ -2,6 +2,7 @@ use crate::rdict::streamers::db::streamer_info;
 use crate::riofs::consts;
 use crate::rtree::tree::reader::ReaderTree;
 use crate::utils::is_cxx_builtin;
+use std::cell::RefCell;
 use std::fmt::{Debug, Display, Formatter};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
@@ -57,10 +58,10 @@ impl RootFileHeader {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub(crate) struct RootFileReader {
     path: PathBuf,
-    reader: Option<BufReader<File>>,
+    reader: Option<Rc<RefCell<BufReader<File>>>>,
 }
 
 impl Display for RootFileReader {
@@ -79,25 +80,17 @@ impl RootFileReader {
         let buf_reader = BufReader::new(f);
         let reader = Self {
             path: path.as_ref().to_path_buf(),
-            reader: Some(buf_reader),
+            reader: Some(Rc::new(RefCell::new(buf_reader))),
         };
         Ok(reader)
     }
 
     pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
-        self.reader
-            .as_mut()
-            .expect("ERROR")
-            .seek(SeekFrom::Start(start))?;
+        let mut reader = self.reader.as_ref().expect("ERROR").borrow_mut();
+        reader.seek(SeekFrom::Start(start))?;
         let mut buf = vec![0; len as usize];
-        self.reader.as_mut().expect("ERROR").read_exact(&mut buf)?;
+        reader.read_exact(&mut buf)?;
         Ok(buf)
-    }
-}
-
-impl Clone for RootFileReader {
-    fn clone(&self) -> Self {
-        RootFileReader::new(&self.path).unwrap()
     }
 }
 
@@ -977,5 +970,42 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RootFileReader;
+
+    /// Regression test for FD exhaustion (`TooManyOpenFiles`): cloning a
+    /// `RootFileReader` must share the underlying `BufReader<File>` handle via
+    /// `Rc<RefCell<..>>` instead of opening a new OS file handle per clone.
+    #[test]
+    fn root_file_reader_clone_shares_fd() {
+        // Path relative to the oxyroot crate directory (CWD for `cargo test -p oxyroot --lib`).
+        let mut reader =
+            RootFileReader::new("examples/from_uproot/data/simple.root").expect("open test file");
+
+        // Sanity: a ROOT file starts with the magic bytes b"root".
+        let magic = reader.read_at(0, 4).expect("read_at(0, 4)");
+        assert_eq!(&magic, b"root");
+
+        // Clone 2048 times: with a per-clone `File::open` this would exceed a
+        // typical `ulimit -n` of 1024 and raise `TooManyOpenFiles`.
+        let clones: Vec<RootFileReader> = (0..2048).map(|_| reader.clone()).collect();
+        assert_eq!(clones.len(), 2048);
+
+        // One original + 2048 clones must all share the very same `BufReader`.
+        assert_eq!(
+            std::rc::Rc::strong_count(reader.reader.as_ref().unwrap()),
+            2049
+        );
+
+        // Clones must still be able to read valid data.
+        let first_magic = clones[0].clone().read_at(0, 4).expect("first clone read");
+        assert_eq!(&first_magic, b"root");
+
+        let last_magic = clones[2047].clone().read_at(0, 4).expect("last clone read");
+        assert_eq!(&last_magic, b"root");
     }
 }
