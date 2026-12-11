@@ -7,4 +7,4 @@ edition = { workspace = true }
 
 [dependencies]
 oxyroot = { path = "../oxyroot", features = ["derive"] }
-anyhow = "1"
+anyhow.workspace = true

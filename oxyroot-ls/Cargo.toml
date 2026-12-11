@@ -12,6 +12,6 @@ readme = "readme.md"
 
 [dependencies]
 oxyroot = { path = "../oxyroot", version = "0.1" }
-clap = { version = "4.5", features = ["derive"] }
-env_logger = { version = "0.11" }
-anyhow = { version = "1.0" }
+clap.workspace = true
+env_logger.workspace = true
+anyhow.workspace = true
