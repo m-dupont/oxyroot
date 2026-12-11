@@ -49,8 +49,6 @@ impl DbStreamer {
     }
 }
 
-static DUMP: &str = include_str!("dump_from_root.txt");
-
 pub static DBSTREAMER: LazyLock<DbStreamer> = LazyLock::new(|| {
     let mut db = DbStreamer::new();
 

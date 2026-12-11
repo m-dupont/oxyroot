@@ -2,7 +2,6 @@ mod attfill;
 mod attline;
 mod attmarker;
 mod consts;
-mod error;
 pub(crate) mod named;
 mod object;
 mod objstring;

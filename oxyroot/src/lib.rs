@@ -183,7 +183,6 @@ oxyroot can iterate over  branch which contains :
 extern crate core;
 
 mod error;
-mod gen_factory;
 pub mod rbase;
 
 mod rbytes;

@@ -228,7 +228,7 @@ mod tests {
     use crate::rtypes::factory::{Factory, FactoryItemRead, FACTORY};
 
     #[test]
-    fn gen_factory_all_steps() {
+    fn factory_add_and_get() {
         let mut factory = Factory::new();
         let f = || {
             let v: ReaderList = ReaderList::new();
@@ -252,10 +252,13 @@ mod tests {
 
         assert!(vec.is_ok());
 
+        let vec = boxf.downcast_ref::<ReaderList>();
+        assert!(vec.is_ok());
+        assert_eq!(vec.unwrap().class(), "TList");
+
         let vec = boxf.downcast::<ReaderList>();
         assert!(vec.is_ok());
-
-        let vec = vec.unwrap();
+        assert_eq!(vec.unwrap().class(), "TList");
 
         // let component: dyn FactoryItem = *vec;
         // let vec = component.downcast_ref::<LIST>();
