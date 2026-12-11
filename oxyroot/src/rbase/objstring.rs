@@ -11,9 +11,9 @@ pub struct TObjString {
     str: String,
 }
 
-impl ToString for TObjString {
-    fn to_string(&self) -> String {
-        self.str.clone()
+impl std::fmt::Display for TObjString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.str)
     }
 }
 

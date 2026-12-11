@@ -29,7 +29,15 @@ use crate::utils::is_core_type;
 use crate::{rvers, Object};
 use log::{debug, trace};
 use regex::Regex;
+use std::sync::OnceLock;
 use uuid::Uuid;
+
+/// Pre-compiled regex for extracting the element type name from a
+/// `vector<...>` template type name. Compiled once, reused across calls.
+fn vector_type_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"vector<([A-Za-z_0123456789]+)>").unwrap())
+}
 
 const HEADER_LEN: u64 = 64;
 const HEADER_EXTRA_LEN: u64 = 12;
@@ -86,7 +94,11 @@ impl RootFileReader {
     }
 
     pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
-        let mut reader = self.reader.as_ref().ok_or(Error::FileIsNotOpened)?.borrow_mut();
+        let mut reader = self
+            .reader
+            .as_ref()
+            .ok_or(Error::FileIsNotOpened)?
+            .borrow_mut();
         reader.seek(SeekFrom::Start(start))?;
         let mut buf = vec![0; len as usize];
         reader.read_exact(&mut buf)?;
@@ -775,8 +787,7 @@ impl RootFile {
                         match &stl.vtype {
                             ESTLType::STLvector => {
                                 let etn = se.item_type_name();
-                                let reg = Regex::new(r"vector<([A-Za-z_0123456789]+)>").unwrap();
-                                let cap = reg.captures(etn).unwrap();
+                                let cap = vector_type_regex().captures(etn).unwrap();
                                 let etn = &cap[1];
 
                                 // trace!(";StreamerInfo.visit.se.etn:{} {}", etn, depth);
@@ -956,7 +967,7 @@ impl RootFileStreamerInfoContext {
 
 impl StreamerInfoContext for RootFileStreamerInfoContext {
     fn streamer_info(&self, name: &str, _version: i32) -> Option<&StreamerInfo> {
-        if self.list.len() == 0 {
+        if self.list.is_empty() {
             return None;
         }
 
