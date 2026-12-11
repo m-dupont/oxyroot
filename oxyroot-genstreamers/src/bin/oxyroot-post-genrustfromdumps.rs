@@ -1,4 +1,3 @@
-use lazy_static::lazy_static;
 use log::trace;
 use regex::Regex;
 use serde::Deserialize;
@@ -6,14 +5,14 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::str::from_utf8;
+use std::sync::LazyLock;
 
-lazy_static! {
-    static ref RE: Regex = Regex::new(
-        r"==> Dumping object at: 0x[a-z0-9]+, name=(?<name>[A-Za-z0-9_:]+), class=(?<class>[A-Za-z0-9]+)"
+static RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"==> Dumping object at: 0x[a-z0-9]+, name=(?<name>[A-Za-z0-9_:]+), class=(?<class>[A-Za-z0-9]+)",
     )
-    .unwrap();
-
-}
+    .unwrap()
+});
 
 #[derive(Debug, Deserialize)]
 struct ElementTitles {

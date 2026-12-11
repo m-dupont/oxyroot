@@ -12,10 +12,10 @@ use crate::rtree::streamer_type;
 use crate::rtree::streamer_type::{_from_leaftype_to_str, clean_type_name};
 use crate::{factory_fn_register_impl, Marshaler, RBuffer, Unmarshaler};
 use itertools::izip;
-use lazy_static::lazy_static;
 use log::trace;
 use regex::Regex;
 use std::iter::once;
+use std::sync::LazyLock;
 
 #[derive(Default, Debug)]
 pub struct TBranchElement {
@@ -128,11 +128,10 @@ impl TBranchElement {
         } else if self.branch.leaves.len() == 1 {
             let leave = self.branch.leaves.first().unwrap();
             trace!("leave = {:?}", leave);
-            lazy_static! {
-                static ref RE_TITLE_HAS_DIMS: Regex =
-                    Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap();
-                static ref RE_ITEM_DIM_PATTERN: Regex = Regex::new(r"\[([1-9][0-9]*)\]").unwrap();
-            }
+            static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
+            static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").unwrap());
 
             let m = RE_TITLE_HAS_DIMS.captures(leave.title());
             trace!("RE_TITLE_HAS_DIMS = {:?}", m);
@@ -200,9 +199,8 @@ impl TBranchElement {
     }
 
     fn clean_name(&self) -> &str {
-        lazy_static! {
-            static ref RE: Regex = Regex::new(r"(.*\.)*([^\.\[\]]*)(\[.*\])*").unwrap();
-        }
+        static RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(.*\.)*([^\.\[\]]*)(\[.*\])*").unwrap());
 
         RE.captures(self.name()).unwrap().get(2).unwrap().as_str()
     }

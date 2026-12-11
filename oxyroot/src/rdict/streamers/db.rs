@@ -4,10 +4,10 @@ use crate::rdict::StreamerInfo;
 use crate::riofs::dir::TDirectoryFile;
 use crate::root::traits::Named;
 use crate::rtypes::factory::FactoryItemWrite;
-use lazy_static::lazy_static;
 use log::trace;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicUsize;
+use std::sync::LazyLock;
 
 #[derive(Debug)]
 pub struct DbStreamer {
@@ -51,16 +51,15 @@ impl DbStreamer {
 
 static DUMP: &str = include_str!("dump_from_root.txt");
 
-lazy_static! {
-    pub static ref DBSTREAMER: DbStreamer = {
-        let mut db = DbStreamer::new();
+pub static DBSTREAMER: LazyLock<DbStreamer> = LazyLock::new(|| {
+    let mut db = DbStreamer::new();
 
-        populate_db(&mut db).unwrap();
+    populate_db(&mut db).unwrap();
 
-        db
-    };
-    pub static ref ID: AtomicUsize = AtomicUsize::new(0);
-}
+    db
+});
+
+pub static ID: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn streamer_info_from<T>(obj: &T, _dir: &mut TDirectoryFile) -> Result<StreamerInfo>
 where

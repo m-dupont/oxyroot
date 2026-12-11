@@ -1,10 +1,10 @@
 use crate::rbytes::{RVersioner, Unmarshaler};
-use lazy_static::lazy_static;
 use log::trace;
 // use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Debug;
+use std::sync::LazyLock;
 
 // use crate::as_any::{AsAny, Downcast};
 
@@ -169,59 +169,56 @@ impl<'a> Factory<'a> {
     }
 }
 
-lazy_static! {
+pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
+    use crate::rcont::list::ReaderList;
+    use crate::rcont::tmap::TMap;
+    use crate::rcont::objarray::ReaderObjArray;
+    use crate::rdict::StreamerInfo;
+    use crate::rdict::streamers::streamer_types::StreamerBase;
+    use crate::rdict::streamers::streamer_types::StreamerString;
+    use crate::rdict::streamers::streamer_types::StreamerBasicType;
+    use crate::rdict::streamers::streamer_types::StreamerObject;
+    use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
+    use crate::rdict::streamers::streamer_types::StreamerObjectAny;
+    use crate::rdict::streamers::streamer_types::StreamerBasicPointer;
 
-    pub static ref FACTORY: Factory<'static> = {
-        use crate::rcont::list::ReaderList;
-        use crate::rcont::tmap::TMap;
-        use crate::rcont::objarray::ReaderObjArray;
-        use crate::rdict::StreamerInfo;
-        use crate::rdict::streamers::streamer_types::StreamerBase;
-        use crate::rdict::streamers::streamer_types::StreamerString;
-        use crate::rdict::streamers::streamer_types::StreamerBasicType;
-        use crate::rdict::streamers::streamer_types::StreamerObject;
-        use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
-        use crate::rdict::streamers::streamer_types::StreamerObjectAny;
-        use crate::rdict::streamers::streamer_types::StreamerBasicPointer;
-
-        let mut f = Factory::new();
-        // f.add(LIST::make_factory_name(), LIST::make_factory_builder());
-        ReaderList::register(&mut f);
-        TMap::register(&mut f);
-        ReaderObjArray::register(&mut f);
-        StreamerInfo::register(&mut f);
-        StreamerBase::register(&mut f);
-        StreamerString::register(&mut f);
-        StreamerBasicType::register(&mut f);
-        StreamerObject::register(&mut f);
-        StreamerObjectPointer::register(&mut f);
-        StreamerObjectAny::register(&mut f);
-        StreamerBasicPointer::register(&mut f);
-        crate::rdict::streamers::streamer_types::StreamerSTL::register(&mut f);
-        crate::rdict::streamers::streamer_types::StreamerSTLstring::register(&mut f);
-        crate::rbase::TObjString::register(&mut f);
-        crate::rbase::AttLine::register(&mut f);
-        crate::rbase::AttFill::register(&mut f);
-        crate::rbase::AttMarker::register(&mut f);
-        crate::rtree::tree::ReaderTree::register(&mut f);
-        crate::rtree::branch::TBranch::register(&mut f);
-        crate::rtree::branch::TBranchElement::register(&mut f);
-        crate::rtree::leaf::TLeaf::register(&mut f);
-        crate::rtree::leaf::LeafI::register(&mut f);
-        crate::rtree::leaf::LeafF::register(&mut f);
-        crate::rtree::leaf::LeafD::register(&mut f);
-        crate::rtree::leaf::LeafB::register(&mut f);
-        crate::rtree::leaf::LeafL::register(&mut f);
-        crate::rtree::leaf::LeafO::register(&mut f);
-        crate::rtree::leaf::LeafS::register(&mut f);
-        crate::rtree::leaf::LeafC::register(&mut f);
-        crate::rtree::leaf::LeafElement::register(&mut f);
-        crate::rtree::basket::Basket::register(&mut f);
+    let mut f = Factory::new();
+    // f.add(LIST::make_factory_name(), LIST::make_factory_builder());
+    ReaderList::register(&mut f);
+    TMap::register(&mut f);
+    ReaderObjArray::register(&mut f);
+    StreamerInfo::register(&mut f);
+    StreamerBase::register(&mut f);
+    StreamerString::register(&mut f);
+    StreamerBasicType::register(&mut f);
+    StreamerObject::register(&mut f);
+    StreamerObjectPointer::register(&mut f);
+    StreamerObjectAny::register(&mut f);
+    StreamerBasicPointer::register(&mut f);
+    crate::rdict::streamers::streamer_types::StreamerSTL::register(&mut f);
+    crate::rdict::streamers::streamer_types::StreamerSTLstring::register(&mut f);
+    crate::rbase::TObjString::register(&mut f);
+    crate::rbase::AttLine::register(&mut f);
+    crate::rbase::AttFill::register(&mut f);
+    crate::rbase::AttMarker::register(&mut f);
+    crate::rtree::tree::ReaderTree::register(&mut f);
+    crate::rtree::branch::TBranch::register(&mut f);
+    crate::rtree::branch::TBranchElement::register(&mut f);
+    crate::rtree::leaf::TLeaf::register(&mut f);
+    crate::rtree::leaf::LeafI::register(&mut f);
+    crate::rtree::leaf::LeafF::register(&mut f);
+    crate::rtree::leaf::LeafD::register(&mut f);
+    crate::rtree::leaf::LeafB::register(&mut f);
+    crate::rtree::leaf::LeafL::register(&mut f);
+    crate::rtree::leaf::LeafO::register(&mut f);
+    crate::rtree::leaf::LeafS::register(&mut f);
+    crate::rtree::leaf::LeafC::register(&mut f);
+    crate::rtree::leaf::LeafElement::register(&mut f);
+    crate::rtree::basket::Basket::register(&mut f);
 
 
-        f
-    };
-}
+    f
+});
 
 #[cfg(test)]
 mod tests {

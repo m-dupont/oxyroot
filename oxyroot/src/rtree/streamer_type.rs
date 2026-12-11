@@ -1,14 +1,12 @@
 use crate::rdict::Streamer;
 use crate::rmeta::{EReadWrite, Enum, EnumNamed};
-use lazy_static::lazy_static;
 use log::trace;
 use regex::Regex;
+use std::sync::LazyLock;
 
-lazy_static! {
-    static ref RE: Regex =
-        Regex::new(r"(\b([A-Za-z_0-9]+)(\s*::\s*[A-Za-z_][A-Za-z_0-9]*)*\b(\s*\*)*|<|>|,)")
-            .unwrap();
-}
+static RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(\b([A-Za-z_0-9]+)(\s*::\s*[A-Za-z_][A-Za-z_0-9]*)*\b(\s*\*)*|<|>|,)").unwrap()
+});
 
 pub fn parse_typename(typename: &str) -> i32 {
     let tokens = RE.captures(typename).unwrap();

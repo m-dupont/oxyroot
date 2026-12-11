@@ -11,9 +11,9 @@ use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::tio_features::TioFeatures;
 use crate::{factory_fn_register_impl, rbase, rvers, Branch, Marshaler, RBuffer, Unmarshaler};
 use itertools::izip;
-use lazy_static::lazy_static;
 use log::trace;
 use regex::Regex;
+use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_BASKET_SIZE: i32 = 32 * 1024;
 // pub(crate) const DEFAULT_SPLIT_LEVEL: i32 = 99;
@@ -286,11 +286,10 @@ impl TBranch {
             let leave = self.leaves.first().unwrap();
             trace!("leave = {:?}", leave);
 
-            lazy_static! {
-                static ref RE_TITLE_HAS_DIMS: Regex =
-                    Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap();
-                static ref RE_ITEM_DIM_PATTERN: Regex = Regex::new(r"\[([1-9][0-9]*)\]").unwrap();
-            }
+            static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
+            static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").unwrap());
 
             let m = RE_TITLE_HAS_DIMS.captures(leave.title());
             trace!("RE_TITLE_HAS_DIMS = {:?}", m);
