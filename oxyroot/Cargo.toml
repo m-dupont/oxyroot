@@ -23,17 +23,16 @@ num = "0.4"
 uuid = "1"
 chrono = "0.4"
 
-#flate2 = { version = "1.0.24", features = ["zlib-ng"], default-features = false }
 flate2 = { version = "1" }
 lazy_static = "1.4.0"
-trait-set = "0.3.0"
+trait-set = "0.5"
 downcast = "0.11.0"
 num-traits = "0.2"
-num-derive = "0.4"
+num-derive = "0.5"
 regex = "1"
 xz2 = "0.1"
 lz4 = "1"
-itertools = "0.12"
+itertools = "0.15"
 paste = "1.0"
 
 

@@ -13,9 +13,9 @@ proc-macro = true
 
 [dependencies]
 quote = "1"
-syn = { version = "2", features = ["extra-traits", "parsing"] }
+syn = { version = "3", features = ["extra-traits", "parsing"] }
 proc-macro2 = "1"
-darling = "0.20.8"
+darling = "0.24"
 
 [dev-dependencies]
 oxyroot = { path = "../oxyroot", features = ["derive"] }
