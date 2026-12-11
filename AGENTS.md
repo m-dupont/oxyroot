@@ -4,6 +4,10 @@
 `oxyroot` is a Rust workspace (6 crates: `oxyroot`, `oxyroot_derive`, `oxyroot-ls`, `oxyroot-dump`, `oxyroot-genstreamers`, `test_suite`) for reading and writing CERN `.root` binary files (inspired by `groot` and `uproot`)[cite: 1, 2].
 
 ## Build, Lint & Test Commands
+- Check formatting (no file modifications):
+  `cargo fmt --all -- --check`
+- Run Clippy on all targets and features with warnings denied:
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - Check all targets and features with warnings denied:
   `RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --all-features`
 - Run unit tests:
