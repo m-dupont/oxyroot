@@ -1,5 +1,6 @@
 use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag, kNullTag};
 use crate::rbytes::rbuffer::RBufferRefsItem::Func;
+use crate::rbytes::Error;
 use crate::rbytes::Error::Misc;
 use crate::rbytes::Result;
 use crate::rbytes::{Header, StreamerInfoContext, Unmarshaler, UnmarshalerInto};
@@ -26,19 +27,36 @@ impl<'a> Rbuff<'a> {
     //     Ok(buf)
     // }
 
+    /// Returns an `Err(Error::Misc)` instead of panicking when fewer
+    /// than `n` bytes remain in the buffer (truncated/malformed input).
+    fn check_extract_n(&self, n: usize) -> Result<()> {
+        if self.c.checked_add(n).map_or(true, |end| end > self.p.len()) {
+            return Err(Error::Misc(format!(
+                "rbuffer: unexpected end of buffer: requested {} bytes at offset {}, only {} available",
+                n,
+                self.c,
+                self.p.len().saturating_sub(self.c)
+            )));
+        }
+        Ok(())
+    }
+
     fn extract_const_n<const N: usize>(&mut self) -> Result<&[u8]> {
+        self.check_extract_n(N)?;
         let buf = &self.p[self.c..(self.c + N)];
         self.c += N;
         Ok(buf)
     }
 
     fn extract_as_array<const N: usize>(&mut self) -> Result<[u8; N]> {
+        self.check_extract_n(N)?;
         let buf: [u8; N] = self.p[self.c..(self.c + N)].as_ref().try_into()?;
         self.c += N;
         Ok(buf)
     }
 
     fn extract_n(&mut self, n: usize) -> Result<&[u8]> {
+        self.check_extract_n(n)?;
         let buf = &self.p[self.c..(self.c + n)];
         self.c += n;
         Ok(buf)
@@ -408,9 +426,15 @@ impl<'a> RBuffer<'a> {
 
             // trace!(";rbuffer.ReadObjectAny.default.{}.uref: {}", tag64, uref);
 
-            let fct = self.refs.get(&uref);
-            assert!(fct.is_some());
-            let fct = fct.unwrap();
+            let fct = match self.refs.get(&uref) {
+                Some(fct) => fct,
+                None => {
+                    return Err(Misc(format!(
+                        "rbytes: unknown factory reference tag {}",
+                        uref
+                    )));
+                }
+            };
 
             // let fct = if let Func(fct) = fct {
             //     fct
@@ -703,5 +727,31 @@ mod tests {
         assert_eq!(refs.as_slice(), arr.as_slice());
 
         Ok(())
+    }
+
+    /// Reading fixed-width types from a truncated buffer must return `Err`,
+    /// not panic on out-of-range slice indexing.
+    #[test]
+    fn rbuffer_truncated_input_returns_error() {
+        let buf = [0_u8; 3];
+
+        // read_i32 needs 4 bytes but only 3 are available.
+        let mut r = RBuffer::new(&buf, 0);
+        let err = r.read_i32().unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+
+        // read_array_u8 for more bytes than available.
+        let mut r = RBuffer::new(&buf, 0);
+        let err = r.read_array_u8(10).unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+
+        // read_string with a length byte declaring more bytes than available.
+        let mut r = RBuffer::new(&[200, b'h', b'i'], 0);
+        let err = r.read_string().unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+
+        // Exactly-at-boundary reads still succeed.
+        let mut r = RBuffer::new(&buf, 0);
+        assert_eq!(r.read_u8().unwrap(), 0);
     }
 }

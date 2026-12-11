@@ -95,7 +95,10 @@ impl Unmarshaler for Key {
         let rvers = r.read_i16()?;
         trace!(";KEY.unmarshal.a{_beg}.rvers: {}", rvers);
         let obj_len = r.read_i32()?;
-        let datetime = DateTime::from_timestamp(r.read_u32()? as i64, 0).unwrap();
+        let timestamp = r.read_u32()? as i64;
+        let datetime = DateTime::from_timestamp(timestamp, 0).ok_or_else(|| {
+            crate::rbytes::Error::Misc(format!("KEY: invalid datetime timestamp {}", timestamp))
+        })?;
         let key_len = r.read_i16()? as i32;
         let cycle = r.read_i16()?;
 
@@ -147,8 +150,10 @@ impl Marshaler for Key {
         w.write_i32(self.n_bytes)?;
 
         if self.n_bytes < 0 {
-            panic!("n_bytes < 0");
-            // return Ok(w.pos() - beg);
+            return Err(crate::rbytes::Error::Misc(format!(
+                "KEY::marshal: n_bytes < 0 ({})",
+                self.n_bytes
+            )));
         }
 
         let rvers = if self.seek_key > kStartBigFile && self.rvers < 1000 {
@@ -476,7 +481,10 @@ impl Key {
 
     pub(crate) fn write_to_file(&self, w: &mut RootFileWriter) -> Result<()> {
         if self.left > 0 {
-            panic!("left > 0")
+            return Err(riofs::Error::CantLoadKeyPayload(format!(
+                "KEY::write_to_file: left > 0 ({})",
+                self.left
+            )));
         }
 
         let mut buf = WBuffer::new(0);
@@ -533,4 +541,39 @@ fn key_len_for(name: &str, title: &str, class: &str, f: &RootFile) -> i32 {
     }
 
     nbytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Key;
+    use crate::rbytes::rbuffer::RBuffer;
+    use crate::rbytes::wbuffer::WBuffer;
+    use crate::rbytes::{Marshaler, Unmarshaler};
+
+    /// A KEY with a negative n_bytes (GAP marker) must fail to marshal with
+    /// an Err instead of panicking.
+    #[test]
+    fn key_marshal_negative_n_bytes_returns_error() {
+        let mut key = Key::default();
+        key.n_bytes = -1;
+
+        let mut w = WBuffer::new(0);
+        let err = key.marshal(&mut w).unwrap_err();
+        assert!(matches!(err, crate::rbytes::Error::Misc(_)), "got {err:?}");
+    }
+
+    /// Unmarshaling a truncated KEY buffer must return an Err (the RBuffer
+    /// length check) instead of panicking on out-of-range slice indexing.
+    /// n_bytes = 6 forces the parse past rvers/obj_len into the 4-byte
+    /// datetime field, which is truncated.
+    #[test]
+    fn key_unmarshal_truncated_returns_error() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&6i32.to_be_bytes()); // n_bytes = 6
+        buf.extend_from_slice(&[0_u8; 4]); // rvers(2) + obj_len(2 of 4) bytes
+        let mut key = Key::default();
+        let mut r = RBuffer::new(&buf, 0);
+        let err = key.unmarshal(&mut r).unwrap_err();
+        assert!(matches!(err, crate::rbytes::Error::Misc(_)), "got {err:?}");
+    }
 }
