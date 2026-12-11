@@ -1,49 +1,88 @@
 stages:
+  - lint
   - build
-  - test_full
   - test
+  - test_full
 
-build_rust-latest:
-  stage: build
-  image: rust:latest
-  script:
-    - cargo build --verbose
-    - cargo b --bin oxyroot-ls
-    - cargo b --bin oxyroot-dump
+default:
+  interruptible: true
 
-build rust-nightly:
-  stage: build
-  image: rustlang/rust:nightly
-  script:
-    - cargo build --verbose
-    - cargo b --bin oxyroot-ls
-  allow_failure: true
+variables:
+  CARGO_HOME: $CI_PROJECT_DIR/.cargo
+  CARGO_TERM_COLOR: always
+
+.cargo_cache: &cargo_cache
+  cache:
+    key:
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo/bin/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
 
 lint:
-  stage: build
+  stage: lint
   image: rust:latest
+  <<: *cargo_cache
   script:
     - apt-get update && apt-get install -y --no-install-recommends cmake
     - rustup component add rustfmt clippy
     - cargo fmt --all -- --check
     - cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+build_rust-latest:
+  stage: build
+  image: rust:latest
+  <<: *cargo_cache
+  script:
+    - cargo build --verbose
+    - cargo build --bin oxyroot-ls --bin oxyroot-dump
+
+build_rust-nightly:
+  stage: build
+  image: rustlang/rust:nightly
+  <<: *cargo_cache
+  script:
+    - cargo build --verbose
+    - cargo build --bin oxyroot-ls --bin oxyroot-dump
+  allow_failure: true
+
 test_rust-latest:
   stage: test
   image: rust:latest
+  <<: *cargo_cache
   script:
+    - cargo test --workspace --lib
     - cargo test --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
 
 test_rust-nightly:
   stage: test
   image: rustlang/rust:nightly
+  <<: *cargo_cache
   script:
+    - cargo test --workspace --lib
     - cargo test --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
   allow_failure: true
 
-test_full:
+.test_full_template: &test_full_template
   stage: test_full
-  image: ${IMAGE}
+  <<: *cargo_cache
+  script:
+    - cat /etc/os-release
+    - gcc --version
+    - apt-get update && apt-get install -y --no-install-recommends cmake libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
+    - wget --no-verbose "$ROOT_VERSION" -O /tmp/root.tar.gz
+    - tar -xzf /tmp/root.tar.gz -C /opt
+    - rm -f /tmp/root.tar.gz
+    - source /opt/root/bin/thisroot.sh
+    - root --version
+    - cargo test --workspace --all-features -- --nocapture
+
+test_full:
+  <<: *test_full_template
+  image: rust:latest
   parallel:
     matrix:
       - ROOT_VERSION:
@@ -51,13 +90,10 @@ test_full:
           - "https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.28.12.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
-        IMAGE: [ "rust:latest", "rustlang/rust:nightly" ]
-  script:
-    - cat /etc/os-release
-    - gcc --version
-    - apt-get update && apt-get install -y libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
-    - wget --no-verbose $ROOT_VERSION -O /tmp/root.tar.gz
-    - tar -xzf /tmp/root.tar.gz -C /opt
-    - source /opt/root/bin/thisroot.sh
-    - root --version
-    - cargo test -- --nocapture
+
+test_full_nightly:
+  <<: *test_full_template
+  image: rustlang/rust:nightly
+  variables:
+    ROOT_VERSION: "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
+  allow_failure: true
