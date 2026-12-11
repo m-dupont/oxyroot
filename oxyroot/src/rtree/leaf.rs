@@ -370,7 +370,7 @@ impl Unmarshaler for TLeaf {
 
 impl Marshaler for TLeaf {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         trace!(";TLeaf.marshal.buf.pos:{:?}", w.pos());
         trace!(";TLeaf.marshal.etype:{:?}", self.etype);
         trace!(";TLeaf.marshal.offset:{:?}", self.offset);
@@ -466,7 +466,7 @@ impl Unmarshaler for LeafC {
 
 impl Marshaler for LeafC {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let _len = w.len() - 1;
+        let _len = w.len().saturating_sub(1);
         trace!(";T{}.marshal.buf.pos:{:?}", "LeafC", w.pos());
         trace!(";T{}.marshal.min:{:?}", "LeafC", self.min);
         trace!(";T{}.marshal.max:{:?}", "LeafC", self.max);
@@ -558,7 +558,7 @@ macro_rules! make_tleaf_variant {
 
         impl Marshaler for $struct_name {
             fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-                let _len = w.len() - 1;
+                let _len = w.len().saturating_sub(1);
                 trace!(";{}.marshal.buf.pos:{:?}", $root_name, w.pos());
                 trace!(";{}.marshal.min:{:?}", $root_name, self.min);
                 trace!(";{}.marshal.max:{:?}", $root_name, self.max);
@@ -643,7 +643,7 @@ impl Unmarshaler for LeafElement {
 
 impl Marshaler for LeafElement {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let _len = w.len() - 1;
+        let _len = w.len().saturating_sub(1);
         trace!(";LeafElement.marshal.buf.pos:{:?}", w.pos());
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
         w.write_object(&self.tleaf)?;

@@ -193,7 +193,7 @@ impl WBuffer {
         addr: usize,
     ) -> Result<i64> {
         let beg = self.pos();
-        let len = self.w.p.len() - 1;
+        let len = self.w.p.len().saturating_sub(1);
         trace!(
             ";WBuffer.write_object_any.a{beg}.buf.value:{:?}",
             &self.p()[len..]
@@ -236,7 +236,7 @@ impl WBuffer {
         obj: &dyn FactoryItemWrite,
         addr: usize,
     ) -> Result<i64> {
-        let len = self.w.p.len() - 1;
+        let len = self.w.p.len().saturating_sub(1);
         let class = obj.class();
         let start = self.pos();
         trace!(";WBuffer.write_class.begs:{:?}", beg);
@@ -353,5 +353,58 @@ impl WBuffer {
 
     pub fn pos(&self) -> i64 {
         self.w.c as i64 + self.offset as i64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WBuffer;
+    use crate::rbytes::{RVersioner, Result};
+    use crate::root::traits::{Named, Object};
+    use crate::Marshaler;
+
+    struct EmptyObj;
+
+    impl Object for EmptyObj {
+        fn class(&self) -> &'_ str {
+            "TEmptyObj"
+        }
+    }
+
+    impl Named for EmptyObj {
+        fn name(&self) -> &'_ str {
+            "empty"
+        }
+        fn title(&self) -> &'_ str {
+            ""
+        }
+    }
+
+    impl RVersioner for EmptyObj {
+        fn rversion(&self) -> i16 {
+            1
+        }
+    }
+
+    impl Marshaler for EmptyObj {
+        fn marshal(&self, _w: &mut WBuffer) -> Result<i64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn write_object_any_on_empty_buffer_does_not_underflow() {
+        // the trace-logging slice start used to be computed as `self.w.p.len() - 1`,
+        // which underflows (and panics in debug builds) on an empty buffer.
+        let mut w = WBuffer::new(0);
+        let obj = EmptyObj;
+        let _n = w.write_object_any(&obj, 0x1234);
+    }
+
+    #[test]
+    fn write_class_on_empty_buffer_does_not_underflow() {
+        let mut w = WBuffer::new(0);
+        let obj = EmptyObj;
+        let _bcnt = w.write_class(0, &obj, 0x5678);
     }
 }

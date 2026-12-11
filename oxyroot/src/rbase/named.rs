@@ -69,7 +69,7 @@ impl Unmarshaler for Named {
 
 impl Marshaler for Named {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";Named.marshal.a{beg}.beg:{}", beg);
         trace!(";Named.marshal.a{beg}.name:{}", self.name());

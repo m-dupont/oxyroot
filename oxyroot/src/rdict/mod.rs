@@ -174,7 +174,7 @@ impl RVersioner for Streamers {
 
 impl Marshaler for Streamers {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";Streamers.marshal.a{beg}.beg:{}", beg);
         trace!(";Streamers.marshal.a{beg}.arr.len:{}", self.list.len());
@@ -319,7 +319,7 @@ impl Unmarshaler for StreamerInfo {
 
 impl Marshaler for StreamerInfo {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerInfo.marshal.a{beg}.beg:{}", beg);
 
@@ -619,7 +619,7 @@ impl Unmarshaler for StreamerElement {
 
 impl Marshaler for StreamerElement {
     fn marshal(&self, w: &mut WBuffer) -> rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
 
         let etype_i32 = match self.etype {

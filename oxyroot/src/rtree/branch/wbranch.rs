@@ -232,7 +232,7 @@ where
     T: Marshaler,
 {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let _len = w.len() - 1;
+        let _len = w.len().saturating_sub(1);
         trace!(";WBranch.marshal.buf.pos:{:?}", w.pos());
         match &self.branch {
             Branch::Base(tb) => tb.marshal(w),

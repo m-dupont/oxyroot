@@ -655,7 +655,7 @@ impl Unmarshaler for TBranch {
 
 impl Marshaler for TBranch {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";TBranch.marshal.buf.pos:{:?}", w.pos());
         let mut b_max_baskets = self.write_basket + 1;

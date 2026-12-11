@@ -91,7 +91,7 @@ impl RVersioner for StreamerBase {
 
 impl Marshaler for StreamerBase {
     fn marshal(&self, w: &mut WBuffer) -> rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerBase.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -138,7 +138,7 @@ impl Unmarshaler for StreamerString {
 
 impl Marshaler for StreamerString {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerString.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -229,7 +229,7 @@ impl Unmarshaler for StreamerBasicType {
 
 impl Marshaler for StreamerBasicType {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerBasicType.marshal.a{}.beg:{}", beg, beg);
         trace!(";StreamerBasicType.marshal.a{}.class:{}", beg, self.class());
@@ -286,7 +286,7 @@ impl Unmarshaler for StreamerObject {
 
 impl Marshaler for StreamerObject {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerObject.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -329,7 +329,7 @@ impl Unmarshaler for StreamerObjectPointer {
 
 impl Marshaler for StreamerObjectPointer {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerObjectPointer.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -372,7 +372,7 @@ impl Unmarshaler for StreamerObjectAny {
 
 impl Marshaler for StreamerObjectAny {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerObjectAny.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -418,7 +418,7 @@ pub struct StreamerBasicPointer {
 
 impl Marshaler for StreamerBasicPointer {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerBasicPointer.marshal.a{}.beg:{}", beg, beg);
         let hdr = w.write_header(self.class(), Self::rversion(self))?;
@@ -481,7 +481,7 @@ pub struct StreamerSTL {
 
 impl Marshaler for StreamerSTL {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        let len = w.len() - 1;
+        let len = w.len().saturating_sub(1);
         let beg = w.pos();
         trace!(";StreamerSTL.marshal.a{}.beg:{}", beg, beg);
         trace!(";StreamerSTL.marshal.a{}.vtype:{:?}", beg, self.vtype);
