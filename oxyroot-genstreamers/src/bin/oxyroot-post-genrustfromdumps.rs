@@ -306,13 +306,13 @@ fn main() {
         write!(
             populate_db,
             r"
-        let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+        let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
         "
         )
         .unwrap();
 
-        // let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+        // let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
         for element_str in class_str.elements {
             write!(populate_db, r#"//\t element {}"#, element_str.f_name).unwrap();

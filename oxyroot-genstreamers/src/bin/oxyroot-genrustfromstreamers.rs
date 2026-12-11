@@ -78,7 +78,7 @@ fn main() {
         write!(
             populate_db,
             r"
-        let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+        let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
         "
         )

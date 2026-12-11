@@ -16,7 +16,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fNdivisions
     #[allow(unused_mut)]
@@ -382,7 +382,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 0,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     streamer_info.id = id_elements;
     db.insert(streamer_info);
@@ -396,7 +396,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fFillColor
     #[allow(unused_mut)]
@@ -474,7 +474,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fLineColor
     #[allow(unused_mut)]
@@ -584,7 +584,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fMarkerColor
     #[allow(unused_mut)]
@@ -694,7 +694,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fLeftMargin
     #[allow(unused_mut)]
@@ -1252,7 +1252,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fDatime
     #[allow(unused_mut)]
@@ -1298,7 +1298,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -1409,7 +1409,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fUniqueID
     #[allow(unused_mut)]
@@ -1487,7 +1487,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -1566,7 +1566,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -1613,7 +1613,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TProcessID
     #[allow(unused_mut)]
@@ -1724,7 +1724,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     streamer_info.id = id_elements;
     db.insert(streamer_info);
@@ -1738,7 +1738,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -1785,7 +1785,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     streamer_info.id = id_elements;
     db.insert(streamer_info);
@@ -1799,7 +1799,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fTimeLow
     #[allow(unused_mut)]
@@ -2005,7 +2005,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -2184,7 +2184,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fN
     #[allow(unused_mut)]
@@ -2230,7 +2230,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2312,7 +2312,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2394,7 +2394,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2476,7 +2476,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2558,7 +2558,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2640,7 +2640,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2722,7 +2722,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TArray
     #[allow(unused_mut)]
@@ -2804,7 +2804,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -2950,7 +2950,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -3061,7 +3061,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObjArray
     #[allow(unused_mut)]
@@ -3108,7 +3108,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 5,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TSeqCollection
     #[allow(unused_mut)]
@@ -3155,7 +3155,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 0,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TList
     #[allow(unused_mut)]
@@ -3202,7 +3202,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 0,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TCollection
     #[allow(unused_mut)]
@@ -3249,7 +3249,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TCollection
     #[allow(unused_mut)]
@@ -3328,7 +3328,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TSeqCollection
     #[allow(unused_mut)]
@@ -3439,7 +3439,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TSeqCollection
     #[allow(unused_mut)]
@@ -3617,7 +3617,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -3793,7 +3793,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 0,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TCollection
     #[allow(unused_mut)]
@@ -3840,7 +3840,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 9,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TVirtualStreamerInfo
     #[allow(unused_mut)]
@@ -3983,7 +3983,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -4222,7 +4222,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4301,7 +4301,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4348,7 +4348,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4491,7 +4491,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4634,7 +4634,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4681,7 +4681,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4728,7 +4728,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4775,7 +4775,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4822,7 +4822,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4869,7 +4869,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -4980,7 +4980,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerSTL
     #[allow(unused_mut)]
@@ -5027,7 +5027,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 0,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TStreamerElement
     #[allow(unused_mut)]
@@ -5074,7 +5074,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -5450,7 +5450,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 5,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -5593,7 +5593,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 5,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TDirectory
     #[allow(unused_mut)]
@@ -6024,7 +6024,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 8,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TDirectoryFile
     #[allow(unused_mut)]
@@ -6743,7 +6743,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -7174,7 +7174,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -7573,7 +7573,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -7684,7 +7684,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -7795,7 +7795,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TObject
     #[allow(unused_mut)]
@@ -7938,7 +7938,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: -1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fIOBits
     #[allow(unused_mut)]
@@ -7984,7 +7984,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 3,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TKey
     #[allow(unused_mut)]
@@ -8260,7 +8260,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 13,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -8989,7 +8989,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 10,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TBranch
     #[allow(unused_mut)]
@@ -9388,7 +9388,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TBranch
     #[allow(unused_mut)]
@@ -9467,7 +9467,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TBranch
     #[allow(unused_mut)]
@@ -9546,7 +9546,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 5,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TTree
     #[allow(unused_mut)]
@@ -9756,7 +9756,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -9995,7 +9995,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10106,7 +10106,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 4,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10185,7 +10185,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10296,7 +10296,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10407,7 +10407,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10518,7 +10518,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10629,7 +10629,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10740,7 +10740,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10851,7 +10851,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -10962,7 +10962,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -11073,7 +11073,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -11184,7 +11184,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -11295,7 +11295,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TLeaf
     #[allow(unused_mut)]
@@ -11406,7 +11406,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 2,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TTree
     #[allow(unused_mut)]
@@ -11485,7 +11485,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TTree
     #[allow(unused_mut)]
@@ -11564,7 +11564,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 20,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TNamed
     #[allow(unused_mut)]
@@ -12645,7 +12645,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 1,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element fXBetween
     #[allow(unused_mut)]
@@ -12851,7 +12851,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fClassVersion: 8,
     };
 
-    let mut streamer_info = StreamerInfo::new(&class.name(), class.fCheckSum, class.rvers());
+    let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
 
     //\t element TPad
     #[allow(unused_mut)]
