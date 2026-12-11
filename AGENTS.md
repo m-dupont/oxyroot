@@ -22,3 +22,15 @@
 
 ## Scope Discipline
 - Keep changes minimal and scoped to the requested task; do not refactor unrelated modules or alter public APIs unless explicitly requested.
+
+## ROOT C++ Reference Source (Read-Only)
+If available locally at `/home/mdupont/repos/roots/src/root-6.32.24`, use it as the authoritative reference for CERN ROOT binary format, serialization, compression, and streamer behavior.
+- **Strictly read-only:** Never modify, format, or create files inside the ROOT source tree.
+- **When to consult:** Before guessing any binary layout, version byte-count rule, compression header, or streamer convention, verify against the C++ implementation.
+- **Key reference paths:**
+  - `io/io/src/TBufferFile.cxx` — `ReadVersion`, `WriteVersion`, `CheckByteCount`, object/class serialization.
+  - `io/io/src/TFile.cxx` & `io/io/src/TKey.cxx` — file header, `TDirectory`, `TKey` layout.
+  - `io/io/src/TStreamerInfo.cxx` & `TStreamerElement.cxx` — streamer info metadata and schema evolution.
+  - `core/zip/src/RZip.cxx` — `R__zip`, `R__unzip`, `R__unzip_header` (9-byte block headers, Zlib).
+  - `core/lz4/src/ZipLZ4.cxx` & `core/lzma/src/ZipLZMA.cxx` — LZ4 (8-byte checksum prefix) and LZMA block framing.
+  - `tree/tree/src/TTree.cxx`, `TBranch.cxx`, `TBranchElement.cxx`, `TBasket.cxx` — tree/branch/basket binary layout.
