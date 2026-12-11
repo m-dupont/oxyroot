@@ -483,7 +483,27 @@ impl<'a> RBuffer<'a> {
         Ok(hdr)
     }
 
-    pub(crate) fn check_header(&self, _: &Header) -> Result<()> {
+    /// Verify that the object's serialization consumed exactly the number of
+    /// bytes declared in its header byte count.
+    ///
+    /// Mirrors ROOT's `TBufferFile::CheckByteCount` (io/io/src/TBufferFile.cxx):
+    /// when no byte count was written (`hdr.len == 0`), nothing is checked;
+    /// otherwise the current position must equal `hdr.pos + 4 + hdr.len`
+    /// (the 4 bytes of the byte-count field itself included).
+    pub(crate) fn check_header(&self, hdr: &Header) -> Result<()> {
+        if hdr.len == 0 {
+            return Ok(());
+        }
+
+        let expected_end = hdr.pos + 4 + hdr.len as i64;
+
+        if self.pos() != expected_end {
+            return Err(Misc(format!(
+                "header byte count mismatch for {}: expected pos {}, got {}",
+                hdr._name, expected_end, self.pos()
+            )));
+        }
+
         Ok(())
     }
 
@@ -543,7 +563,60 @@ impl<'a> RBuffer<'a> {
 #[cfg(test)]
 mod tests {
     use crate::rbytes::rbuffer::RBuffer;
+    use crate::rbytes::{Error, Header};
     use anyhow::Result;
+
+    #[test]
+    fn check_header_ok() -> Result<()> {
+        // 4 bytes byte-count + 4 bytes version + 4 bytes payload, pos = 12
+        let buf = [0_u8; 12];
+        let mut r = RBuffer::new(&buf, 0);
+        let hdr = Header {
+            _name: String::from("TTest"),
+            vers: 1,
+            pos: 0,
+            len: 8,
+        };
+        // consume the 12 declared bytes (4-byte count field + 8 bytes payload)
+        r.skip(12)?;
+        r.check_header(&hdr)?;
+        assert_eq!(r.pos(), 12);
+        Ok(())
+    }
+
+    #[test]
+    fn check_header_mismatch() -> Result<()> {
+        // only 10 bytes read while the header declares 8 bytes of payload
+        let buf = [0_u8; 10];
+        let mut r = RBuffer::new(&buf, 0);
+        let hdr = Header {
+            _name: String::from("TTest"),
+            vers: 1,
+            pos: 0,
+            len: 8,
+        };
+        r.skip(10)?;
+        let err = r.check_header(&hdr).unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "expected Error::Misc, got {err:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn check_header_no_byte_count() -> Result<()> {
+        // hdr.len == 0 means no byte count was present: nothing is checked
+        let buf = [0_u8; 3];
+        let mut r = RBuffer::new(&buf, 0);
+        let hdr = Header {
+            _name: String::from("TTest"),
+            vers: 1,
+            pos: 0,
+            len: 0,
+        };
+        r.skip(3)?;
+        r.check_header(&hdr)?;
+        assert_eq!(r.pos(), 3);
+        Ok(())
+    }
 
     #[test]
     fn rbuffer_i32() -> Result<()> {
