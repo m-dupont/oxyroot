@@ -25,11 +25,23 @@ impl Wbuff {
     }
 }
 
+/// Typed key for object reference tracking, separating the two distinct
+/// numeric key domains so they can never collide silently:
+/// - [`RefKey::Ptr`]: raw memory addresses of objects on the heap
+///   (`std::ptr::addr_of!(..) as usize`), used by tree/branch/IO writing.
+/// - [`RefKey::Id`]: synthetic atomic IDs from `rdict::streamers::db::ID`
+///   (`AtomicUsize`), used when serializing streamers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum RefKey {
+    Ptr(usize),
+    Id(usize),
+}
+
 #[derive(Debug)]
 pub struct WBuffer {
     w: Wbuff,
     offset: u32,
-    refs_p: HashMap<usize, i64>, // refs: HashMap<i64, crate::rbytes::rbuffer::RBufferRefsItem>,
+    refs_p: HashMap<RefKey, i64>, // refs: HashMap<i64, crate::rbytes::rbuffer::RBufferRefsItem>,
     refs_s: HashMap<String, i64>, // refs: HashMap<i64, crate::rbytes::rbuffer::RBufferRefsItem>,
 }
 
@@ -190,7 +202,7 @@ impl WBuffer {
     pub(crate) fn write_object_any(
         &mut self,
         obj: &(dyn FactoryItemWrite + '_),
-        addr: usize,
+        addr: RefKey,
     ) -> Result<i64> {
         let beg = self.pos();
         let len = self.w.p.len().saturating_sub(1);
@@ -234,7 +246,7 @@ impl WBuffer {
         &mut self,
         beg: i64,
         obj: &dyn FactoryItemWrite,
-        addr: usize,
+        addr: RefKey,
     ) -> Result<i64> {
         let len = self.w.p.len().saturating_sub(1);
         let class = obj.class();
@@ -358,7 +370,7 @@ impl WBuffer {
 
 #[cfg(test)]
 mod tests {
-    use super::WBuffer;
+    use super::{RefKey, WBuffer};
     use crate::rbytes::{RVersioner, Result};
     use crate::root::traits::{Named, Object};
     use crate::Marshaler;
@@ -398,13 +410,44 @@ mod tests {
         // which underflows (and panics in debug builds) on an empty buffer.
         let mut w = WBuffer::new(0);
         let obj = EmptyObj;
-        let _n = w.write_object_any(&obj, 0x1234);
+        let _n = w.write_object_any(&obj, RefKey::Ptr(0x1234));
     }
 
     #[test]
     fn write_class_on_empty_buffer_does_not_underflow() {
         let mut w = WBuffer::new(0);
         let obj = EmptyObj;
-        let _bcnt = w.write_class(0, &obj, 0x5678);
+        let _bcnt = w.write_class(0, &obj, RefKey::Ptr(0x5678));
+    }
+
+    /// `RefKey::Ptr(v)` and `RefKey::Id(v)` with the same numeric value `v`
+    /// must be stored and resolved as two distinct reference offsets: the
+    /// raw-pointer key space and the synthetic-atomic-ID key space can never
+    /// collide silently.
+    #[test]
+    fn refkey_ptr_and_id_with_same_value_do_not_collide() -> Result<()> {
+        let mut w = WBuffer::new(0);
+        let obj = EmptyObj;
+        const V: usize = 0xabcd;
+
+        // register a pointer reference (beg = object start, before any header)
+        let _bcnt = w.write_class(1, &obj, RefKey::Ptr(V));
+        // register an ID reference with the exact same numeric value, but a
+        // different object start offset (beg = 2)
+        let _bcnt2 = w.write_class(2, &obj, RefKey::Id(V));
+
+        // both keys coexist in refs_p as distinct entries
+        assert_eq!(w.refs_p.len(), 2);
+        let off_ptr = w.refs_p[&RefKey::Ptr(V)];
+        let off_id = w.refs_p[&RefKey::Id(V)];
+
+        // they resolve to different offsets: the equal numeric value V in the
+        // two key domains did not collide (one entry would have been
+        // overwritten, leaving refs_p.len() == 1)
+        assert_ne!(off_ptr, off_id);
+        assert_eq!(off_ptr, 1 + crate::rbytes::consts::kMapOffset);
+        assert_eq!(off_id, 2 + crate::rbytes::consts::kMapOffset);
+
+        Ok(())
     }
 }

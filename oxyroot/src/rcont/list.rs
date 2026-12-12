@@ -1,6 +1,6 @@
 use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{
     ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, Unmarshaler,
 };
@@ -22,7 +22,7 @@ pub struct ReaderList {
 pub struct WriterList<'a> {
     name: Option<String>,
     obj: rbase::Object,
-    objs: Vec<(&'a dyn FactoryItemWrite, usize)>,
+    objs: Vec<(&'a dyn FactoryItemWrite, RefKey)>,
 }
 
 impl<'a> WriterList<'a> {
@@ -33,8 +33,8 @@ impl<'a> WriterList<'a> {
         }
     }
 
-    pub(crate) fn push(&mut self, obj: &'a dyn FactoryItemWrite, ptr: usize) {
-        self.objs.push((obj, ptr));
+    pub(crate) fn push(&mut self, obj: &'a dyn FactoryItemWrite, key: RefKey) {
+        self.objs.push((obj, key));
     }
 }
 

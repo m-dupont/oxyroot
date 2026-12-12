@@ -1,5 +1,5 @@
 use crate::rbytes::rbuffer::RBuffer;
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::Unmarshaler;
 use crate::rbytes::{ensure_maximum_supported_version, RVersioner};
 use crate::root::traits;
@@ -23,7 +23,7 @@ pub struct ReaderObjArray {
 pub struct WriterObjArray<'a> {
     obj: rbase::Object,
     name: Option<String>,
-    objs: Vec<(&'a dyn FactoryItemWrite, usize)>,
+    objs: Vec<(&'a dyn FactoryItemWrite, RefKey)>,
     _last: i32,
     low: i32,
 }
@@ -36,8 +36,8 @@ impl<'a> WriterObjArray<'a> {
         }
     }
 
-    pub(crate) fn push<'b>(&mut self, obj: &'a (dyn FactoryItemWrite + 'b), ptr: usize) {
-        self.objs.push((obj, ptr));
+    pub(crate) fn push<'b>(&mut self, obj: &'a (dyn FactoryItemWrite + 'b), key: RefKey) {
+        self.objs.push((obj, key));
     }
 }
 

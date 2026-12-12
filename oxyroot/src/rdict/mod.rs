@@ -8,7 +8,7 @@ use crate::{factory_fn_register_impl, rbase, Marshaler};
 use log::trace;
 
 use crate::rbytes;
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::Error::Misc;
 use crate::rcont;
 use crate::rmeta;
@@ -204,7 +204,7 @@ impl Marshaler for Streamers {
                 ";Streamers.marshal.a{beg}.writing_array.{i}.pos:{}",
                 w.pos()
             );
-            w.write_object_any(obj, obj.element().id)?;
+            w.write_object_any(obj, RefKey::Id(obj.element().id))?;
         }
 
         w.set_header(hdr)
@@ -347,7 +347,7 @@ impl Marshaler for StreamerInfo {
             beg,
             w.p()[len..].len()
         );
-        w.write_object_any(&self.elems, self.id)?;
+        w.write_object_any(&self.elems, RefKey::Id(self.id))?;
         trace!(
             ";StreamerInfo.marshal.a{}.after_array.buf.len:{:?}",
             beg,

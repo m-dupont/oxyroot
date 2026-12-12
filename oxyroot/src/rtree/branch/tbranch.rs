@@ -1,4 +1,4 @@
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{ensure_maximum_supported_version, RVersioner};
 use crate::rcont::objarray::{ReaderObjArray, WriterObjArray};
 use crate::riofs::file::{RootFileReader, RootFileStreamerInfoContext};
@@ -744,7 +744,7 @@ impl Marshaler for TBranch {
             // let tbranches = std::mem::take()
             for b in self.leaves.iter() {
                 trace!(";TBranch.marshal.do_leaf:{:?}", b);
-                leaves.push(b, std::ptr::addr_of!(*b) as usize);
+                leaves.push(b, RefKey::Ptr(std::ptr::addr_of!(*b) as usize));
             }
             w.write_object(&leaves)?;
         }

@@ -11,7 +11,7 @@ use std::ptr::addr_of;
 use std::rc::Rc;
 
 use crate::rbytes::rbuffer::RBuffer;
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{Marshaler, StreamerInfoContext};
 use crate::rcont::list::{ReaderList, WriterList};
 use crate::rdict::streamers::db::streamer_info_from;
@@ -679,7 +679,7 @@ impl RootFile {
         let binding = self.sinfos.list.clone();
         for si in binding.as_ref() {
             trace!(";RootFile.write_streamer_info.for_loop.add:{:?}", si.name());
-            sinfos.push(si, addr_of!(*si) as usize);
+            sinfos.push(si, RefKey::Ptr(addr_of!(*si) as usize));
         }
 
         if self.header.seek_info != 0 {

@@ -1,3 +1,4 @@
+use crate::rbytes::wbuffer::RefKey;
 use crate::rbytes::{RVersioner, WBuffer};
 use crate::rcont::objarray::WriterObjArray;
 use crate::rdict::StreamerInfo;
@@ -247,7 +248,7 @@ impl Marshaler for WriterTree {
             let mut branches = WriterObjArray::new();
             // let tbranches = std::mem::take()
             for b in self.tree.branches.iter() {
-                branches.push(b, std::ptr::addr_of!(*b) as usize);
+                branches.push(b, RefKey::Ptr(std::ptr::addr_of!(*b) as usize));
             }
             w.write_object(&branches)?;
         }
@@ -257,7 +258,7 @@ impl Marshaler for WriterTree {
             let mut leaves = WriterObjArray::new();
             for b in self.tree.branches.iter() {
                 for leaf in b.branch().tbranch().leaves.iter() {
-                    leaves.push(leaf, std::ptr::addr_of!(*leaf) as usize);
+                    leaves.push(leaf, RefKey::Ptr(std::ptr::addr_of!(*leaf) as usize));
                 }
             }
 
