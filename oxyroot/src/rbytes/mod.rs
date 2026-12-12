@@ -175,6 +175,7 @@ macro_rules! impl_marshalers_primitive {
                     "u8" => "uint8_t",
                     "f32" => "float",
                     "f64" => "double",
+                    "bool" => "bool",
 
                     _ => unimplemented!("Marshaler.class_name for {}", type_name::<Self>()),
                 };
@@ -289,6 +290,13 @@ impl Marshaler for String {
     }
 
     fn root_code() -> String {
+        "string".to_string()
+    }
+
+    fn class_name() -> String
+    where
+        Self: Sized,
+    {
         "string".to_string()
     }
 }

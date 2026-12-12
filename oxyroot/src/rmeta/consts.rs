@@ -156,6 +156,17 @@ impl EnumNamed {
             "uint64_t" => Ok(EnumNamed::ULong64),
             "float" => Ok(EnumNamed::Float),
             "double" => Ok(EnumNamed::Double),
+            "bool" => Ok(EnumNamed::Bool),
+            // `std::string` elements of an STL container are streamed by
+            // TStreamerSTL with fCtype = kObject (61): ROOT 6.32.24's
+            // TStreamerSTL proxy constructor (core/meta/src/TStreamerElement.cxx,
+            // `fCtype = TVirtualStreamerInfo::kObject` when the collection
+            // proxy has a value class) writes 61 for `vector<string>` members,
+            // as observed in the streamer info of ROOT-written files (e.g.
+            // tests/stl_containers/stl_containers.root: fSTLtype = 1,
+            // fCtype = 61). The kSTLstring (365) ctype belongs to the separate
+            // TStreamerSTLstring streamer used for bare `std::string` members.
+            "string" => Ok(EnumNamed::Object),
             _ => unimplemented!("{} not implemented", s),
         }
     }
@@ -296,7 +307,7 @@ impl PartialOrd<i32> for EReadWrite {
 
 #[cfg(test)]
 mod tests {
-    use crate::rmeta::EReadWrite;
+    use crate::rmeta::{EReadWrite, EnumNamed};
 
     #[test]
     fn compare_eread_write() {
@@ -305,5 +316,37 @@ mod tests {
         let offset_p_p1 = offset_p_p1 + 1;
         assert!(offset_p_p1 > EReadWrite::OffsetP);
         assert!(EReadWrite::OffsetP < offset_p_p1);
+    }
+
+    /// `EnumNamed::from_string` must map the element class names produced by
+    /// the `Marshaler::class_name()` implementations of the write-matrix
+    /// element types without panicking:
+    ///
+    /// * `"bool"` (from `bool::class_name()`) maps to `EnumNamed::Bool` (18),
+    ///   the ROOT `TDataType::kBool` ctype used for `vector<bool>` streamer
+    ///   elements (ROOT 6.32.24 `TStreamerSTL` proxy constructor,
+    ///   `core/meta/src/TStreamerElement.cxx`: `fCtype = proxy.GetType()`
+    ///   for basic types).
+    /// * `"string"` (from `String::class_name()`) maps to `EnumNamed::Object`
+    ///   (61), the ROOT `TStreamerSTL` ctype ROOT 6.32.24 actually writes for
+    ///   `vector<string>` members (observed in the streamer info of
+    ///   ROOT-written files, e.g. `tests/stl_containers/stl_containers.root`:
+    ///   `fSTLtype = 1`, `fCtype = 61`).
+    #[test]
+    fn from_string_maps_bool_and_string_element_names() {
+        assert_eq!(
+            EnumNamed::from_string("bool").unwrap(),
+            EnumNamed::Bool,
+            "\"bool\" must map to EnumNamed::Bool (18)"
+        );
+        assert_eq!(
+            EnumNamed::from_string("string").unwrap(),
+            EnumNamed::Object,
+            "\"string\" must map to EnumNamed::Object (61), the fCtype ROOT \
+             6.32.24 writes for vector<string> TStreamerSTL elements"
+        );
+        // sanity: the mapped values match the ROOT ctype integers
+        assert_eq!(EnumNamed::Bool.to_i32().unwrap(), 18);
+        assert_eq!(EnumNamed::Object.to_i32().unwrap(), 61);
     }
 }

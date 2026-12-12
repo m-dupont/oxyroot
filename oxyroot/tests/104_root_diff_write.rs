@@ -13,22 +13,23 @@
 //! directory and removes it on completion, so parallel `cargo test` runs never
 //! race and no stray files are left behind.
 //!
-//! # Supported write matrix (and two exclusions)
+//! # Supported write matrix (and one exclusion)
 //!
 //! `oxyroot`'s writer supports the scalar types `i8 i16 i32 i64 u8 u16 u32 u64
-//! f32 f64 bool`, `String`, fixed arrays `[T; N]` and `Vec<T>` for numeric `T`.
-//! Two combinations are deliberately **not** active tests, because the writer
+//! f32 f64 bool`, `String`, fixed arrays `[T; N]`, `Vec<T>` for numeric `T`
+//! and `Vec<String>` / `Vec<bool>` (their `TStreamerSTL` metadata is generated
+//! with the ROOT 6.32.24 ctype values: `fCtype = 61` (`kObject`) for
+//! `vector<string>` and `fCtype = 18` (`kBool`) for `vector<bool>`).
+//!
+//! One combination is deliberately **not** an active test, because the writer
 //! panics rather than erroring:
 //!
-//! * `Vec<String>` / `Vec<bool>` — streamer generation calls
-//!   `EnumNamed::from_string` (`oxyroot/src/rmeta/consts.rs`), which has no
-//!   `"string"` / `"bool"` arm and hits `unimplemented!()`.
 //! * LZMA (`207`) compression — `RootFile::set_compression` rejects algorithm 2
 //!   with `Error::UnsupportedCompressionAlgorithm`, and
 //!   `rcompress::compress` rejects it too, so only `0`, `101`, `404` and `505`
 //!   can be written.
 //!
-//! Those cases exist below as `#[ignore]`d TDD-Red fixtures with their strict
+//! That case exists below as an `#[ignore]`d TDD-Red fixture with its strict
 //! assertions intact.
 
 use anyhow::{Context, Result};
@@ -969,57 +970,188 @@ mod derive_write {
 }
 
 // ---------------------------------------------------------------------------
-// TDD-Red fixtures for the two confirmed writer gaps
+// TDD-Red fixture for the remaining confirmed writer gap
 //
-// Both keep their full strict assertions and are `#[ignore]`d with the exact
-// observed failure, so they are ready to un-ignore once the writer supports
-// them. Nothing here is weakened.
+// It keeps its full strict assertion and is `#[ignore]`d with the exact
+// observed failure, so it is ready to un-ignore once the writer supports it.
+// Nothing here is weakened.
 // ---------------------------------------------------------------------------
 
-/// `Vec<String>` write.
+/// `Vec<String>` write, verified by both `oxyroot` read-back and ROOT 6.32.24.
 ///
-/// Known oxyroot gap: `Vec<T>` branches go through streamer generation
-/// (`make_streamer_for_marshaler_type`, `oxyroot/src/rdict/streamers/mod.rs`),
-/// which calls `EnumNamed::from_string` on the element class name; that function
-/// (`oxyroot/src/rmeta/consts.rs`) has no `"string"` / `"char*"` / `"TString"`
-/// arm and hits `unimplemented!()`. The write therefore panics instead of
-/// producing a file ROOT could read.
-#[ignore = "Known oxyroot gap: Vec<String> write panics in streamer generation - EnumNamed::from_string has no 'string' arm and hits unimplemented!() (oxyroot/src/rmeta/consts.rs)"]
+/// Covers empty vectors, empty strings, plain ASCII and multi-byte UTF-8
+/// strings. The `TStreamerSTL` metadata written for the branch uses the ROOT
+/// 6.32.24 ctype values (`fSTLtype = 1` / `kSTLvector`, `fCtype = 61` /
+/// `kObject`, as observed in ROOT-written `vector<string>` files).
 #[test]
 fn write_vec_string_tdd_red() -> Result<()> {
     let case = CaseDir::new("write_vec_string_tdd_red")?;
+
+    /// Expected value of entry `i`: cycles through an empty vector, a vector
+    /// of ASCII strings, a vector with an empty string, and a vector of
+    /// multi-byte UTF-8 strings (including the empty string).
+    fn expected(i: i32) -> Vec<String> {
+        match i % 4 {
+            0 => Vec::new(),
+            1 => (0..vec_len(i)).map(|j| format!("s{}-{}", i, j)).collect(),
+            2 => vec![String::new(), String::new()],
+            _ => vec![
+                String::new(),
+                "\u{e9}\u{4e2d}\u{1f600}".to_string(),
+                format!("utf8-{}-end", i),
+            ],
+        }
+    }
+
+    let n_entries = 20i32;
     let path = write_tree(&case, 0, |tree| {
-        tree.new_branch(
-            "v_vec",
-            (0..20i32).map(|i| {
-                (0..vec_len(i))
-                    .map(|j| format!("s{}-{}", i, j))
-                    .collect::<Vec<String>>()
-            }),
-        );
+        tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
     let mut f =
         oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
     let tree = f.get_tree("mytree")?;
-    assert_eq!(tree.entries(), 20, "entry count");
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
     let vals: Vec<Vec<String>> = tree
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<String>>()?
         .collect();
+    assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
-        let expected: Vec<String> = (0..vec_len(i as i32))
-            .map(|j| format!("s{}-{}", i, j))
-            .collect();
-        assert_eq!(v, &expected, "v_vec[{}]", i);
+        assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
     }
     drop(tree);
     drop(f);
 
-    let mut m = verify_prelude("o.root", 20);
+    // (b) ROOT 6.32.24 verification of every entry and every string, compared
+    // byte for byte so the UTF-8 encoding is checked exactly.
+    let mut m = verify_prelude("o.root", n_entries as i64);
     m.push_str(
         r#"   std::vector<std::string> *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   const char *expected[4][3] = {
+      { "", "", "" },
+      { "ASCII", "", "" },
+      { "", "", "" },
+      { "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80", "", "" }
+   };
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t kind = (Int_t)(i % 4);
+      Int_t nl = 0;
+      if (kind == 0) nl = 0;
+      else if (kind == 1) nl = (Int_t)(i % 5) + 1;
+      else if (kind == 2) nl = 2;
+      else nl = 3;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      if (kind == 1) {
+         for (Int_t j = 0; j < nl; j++) {
+            std::string e = Form("s%d-%d", (Int_t)i, j);
+            if ((*v)[j] != e) {
+               printf("VERIFY: v_vec[%lld][%d] = '%s' != '%s'\n", (Long64_t)i, j, (*v)[j].c_str(), e.c_str());
+               gSystem->Exit(1);
+               return;
+            }
+         }
+      } else if (kind == 2) {
+         for (Int_t j = 0; j < nl; j++) {
+            if ((*v)[j] != std::string("")) {
+               printf("VERIFY: v_vec[%lld][%d] = '%s' != ''\n", (Long64_t)i, j, (*v)[j].c_str());
+               gSystem->Exit(1);
+               return;
+            }
+         }
+      } else if (kind == 3) {
+         if ((*v)[0] != std::string("")) {
+            printf("VERIFY: v_vec[%lld][0] = '%s' != ''\n", (Long64_t)i, (*v)[0].c_str());
+            gSystem->Exit(1);
+            return;
+         }
+         if ((*v)[1] != std::string(expected[3][0])) {
+            printf("VERIFY: v_vec[%lld][1] = '%s' != '%s'\n", (Long64_t)i, (*v)[1].c_str(), expected[3][0]);
+            gSystem->Exit(1);
+            return;
+         }
+         std::string e2 = Form("utf8-%d-end", (Int_t)i);
+         if ((*v)[2] != e2) {
+            printf("VERIFY: v_vec[%lld][2] = '%s' != '%s'\n", (Long64_t)i, (*v)[2].c_str(), e2.c_str());
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// `Vec<bool>` write, verified by both `oxyroot` read-back and ROOT 6.32.24.
+///
+/// Covers empty vectors, single-element `[true]` / `[false]` vectors and mixed
+/// multi-element patterns. The `TStreamerSTL` metadata written for the branch
+/// uses the ROOT 6.32.24 ctype values (`fSTLtype = 1` / `kSTLvector`,
+/// `fCtype = 18` / `kBool`).
+#[test]
+fn write_vec_bool_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_bool_verified_by_root")?;
+
+    /// Expected value of entry `i`: cycles through an empty vector, `[true]`,
+    /// `[false]`, and a mixed multi-element pattern.
+    fn expected(i: i32) -> Vec<bool> {
+        match i % 4 {
+            0 => Vec::new(),
+            1 => vec![true],
+            2 => vec![false],
+            _ => (0..vec_len(i)).map(|j| (i + j as i32) % 2 == 0).collect(),
+        }
+    }
+
+    let n_entries = 20i32;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..n_entries).map(expected));
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
+    let vals: Vec<Vec<bool>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<bool>>()?
+        .collect();
+    assert_eq!(vals.len(), n_entries as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT 6.32.24 verification of every entry and every bool.
+    let mut m = verify_prelude("o.root", n_entries as i64);
+    m.push_str(
+        r#"   std::vector<bool> *v = 0;
    tree->SetBranchAddress("v_vec", &v);
    for (Long64_t i = 0; i < tree->GetEntries(); i++) {
       if (tree->GetEntry(i) <= 0) {
@@ -1027,18 +1159,42 @@ fn write_vec_string_tdd_red() -> Result<()> {
          gSystem->Exit(1);
          return;
       }
-      Int_t nl = (Int_t)(i % 5) + 1;
-      if (!v || (Int_t)v->size() != nl) {
-         printf("VERIFY: v_vec[%lld] size mismatch\n", (Long64_t)i);
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
          gSystem->Exit(1);
          return;
       }
-      for (Int_t j = 0; j < nl; j++) {
-         std::string e = Form("s%d-%d", (Int_t)i, j);
-         if ((*v)[j] != e) {
-            printf("VERIFY: v_vec[%lld][%d] = '%s' != '%s'\n", (Long64_t)i, j, (*v)[j].c_str(), e.c_str());
+      Int_t kind = (Int_t)(i % 4);
+      Int_t nl = 0;
+      if (kind == 0) nl = 0;
+      else if (kind == 1) nl = 1;
+      else if (kind == 2) nl = 1;
+      else nl = (Int_t)(i % 5) + 1;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      if (kind == 1) {
+         if ((*v)[0] != true) {
+            printf("VERIFY: v_vec[%lld][0] = false != true\n", (Long64_t)i);
             gSystem->Exit(1);
             return;
+         }
+      } else if (kind == 2) {
+         if ((*v)[0] != false) {
+            printf("VERIFY: v_vec[%lld][0] = true != false\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+         }
+      } else if (kind == 3) {
+         for (Int_t j = 0; j < nl; j++) {
+            Bool_t e = ((Int_t)i + j) % 2 == 0;
+            if ((*v)[j] != e) {
+               printf("VERIFY: v_vec[%lld][%d] = %d != %d\n", (Long64_t)i, j, (Int_t)(*v)[j], (Int_t)e);
+               gSystem->Exit(1);
+               return;
+            }
          }
       }
    }
