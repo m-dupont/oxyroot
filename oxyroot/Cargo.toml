@@ -31,6 +31,8 @@ num-derive = "0.5"
 regex.workspace = true
 xz2 = "0.1"
 lz4 = "1"
+zstd = "0.14"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
 itertools = "0.15"
 paste = "1.0"
 

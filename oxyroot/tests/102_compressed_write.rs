@@ -15,8 +15,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const OUT_DIR: &str = "/tmp/rust/compressed_write";
+const OUT_DIR_BASE: &str = "/tmp/rust/compressed_write";
 const N: i32 = 2000;
+
+/// Per-test output directory so that tests running in parallel do not race
+/// on `remove_dir_all` / `create_dir_all` of a shared path.
+fn out_dir(name: &str) -> PathBuf {
+    PathBuf::from(OUT_DIR_BASE).join(name)
+}
 
 fn make_vec(i: i32) -> Vec<i32> {
     // highly compressible, deterministic content
@@ -94,9 +100,9 @@ fn read_back_and_verify(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_verify_macro(dir: &Path) -> Result<PathBuf> {
-    let macro_path = dir.join("verify.C");
-    let file_path = dir.join("compressed.root");
+fn write_verify_macro(dir: &Path, file_name: &str) -> Result<PathBuf> {
+    let macro_path = dir.join(format!("verify_{}.C", file_name.trim_end_matches(".root")));
+    let file_path = dir.join(file_name);
     let file_path_str = file_path.display().to_string();
     let content = format!(
         r#"{{
@@ -198,12 +204,13 @@ fn run_root_macro(macro_path: &Path) -> Result<()> {
 
 #[test]
 fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
+    let out = out_dir("zlib");
     // clean previous runs
-    let _ = fs::remove_dir_all(OUT_DIR);
-    fs::create_dir_all(OUT_DIR)?;
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(&out)?;
 
-    let compressed_path = PathBuf::from(OUT_DIR).join("compressed.root");
-    let uncompressed_path = PathBuf::from(OUT_DIR).join("uncompressed.root");
+    let compressed_path = out.join("compressed.root");
+    let uncompressed_path = out.join("uncompressed.root");
 
     // zlib level 1 (explicit algorithm 1)
     write_tree(&compressed_path, Some(101))?;
@@ -224,23 +231,109 @@ fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     read_back_and_verify(&uncompressed_path)?;
 
     // ROOT 6.32.24 must read back exact values too
-    let macro_path = write_verify_macro(Path::new(OUT_DIR))?;
+    let macro_path = write_verify_macro(&out, "compressed.root")?;
     run_root_macro(&macro_path)?;
 
     // keep artifacts for manual inspection when requested
     if std::env::var("OXYROOT_KEEP_COMPRESSED_ARTIFACTS").is_ok() {
-        eprintln!("keeping artifacts in {}", OUT_DIR);
+        eprintln!("keeping artifacts in {}", out.display());
         return Ok(());
     }
 
     // also verify with a second compression level (legacy alg 0, level 6)
-    let legacy_path = PathBuf::from(OUT_DIR).join("legacy.root");
+    let legacy_path = out.join("legacy.root");
     write_tree(&legacy_path, Some(6))?;
     let legacy_size = fs::metadata(&legacy_path)?.len();
     assert!(legacy_size < uncompressed_size);
     read_back_and_verify(&legacy_path)?;
 
     // cleanup temp files
-    fs::remove_dir_all(OUT_DIR)?;
+    fs::remove_dir_all(&out)?;
+    Ok(())
+}
+
+/// End-to-end test for ROOT-compatible LZ4 compression on write
+/// (`set_compression(404)`, alg 4 = LZ4).
+///
+/// Same guarantees as the zlib test: the compressed file is strictly smaller
+/// than the uncompressed one, `oxyroot` reads back every branch value exactly,
+/// and a ROOT 6.32.24 macro verifies the file and exits non-zero on any
+/// mismatch.
+#[test]
+fn lz4_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
+    let out = out_dir("lz4");
+    // clean previous runs
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(&out)?;
+
+    let lz4_path = out.join("lz4.root");
+    let uncompressed_path = out.join("uncompressed.root");
+
+    // LZ4 level 4 (explicit algorithm 4)
+    write_tree(&lz4_path, Some(404))?;
+    // same tree, no compression
+    write_tree(&uncompressed_path, Some(0))?;
+
+    let lz4_size = fs::metadata(&lz4_path)?.len();
+    let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
+    assert!(
+        lz4_size < uncompressed_size,
+        "lz4 {} >= uncompressed {}",
+        lz4_size,
+        uncompressed_size
+    );
+
+    // oxyroot must read back exact values
+    read_back_and_verify(&lz4_path)?;
+
+    // ROOT 6.32.24 must read back exact values too
+    let macro_path = write_verify_macro(&out, "lz4.root")?;
+    run_root_macro(&macro_path)?;
+
+    // cleanup temp files
+    fs::remove_dir_all(&out)?;
+    Ok(())
+}
+
+/// End-to-end test for ROOT-compatible ZSTD compression on write
+/// (`set_compression(505)`, alg 5 = ZSTD).
+///
+/// Same guarantees as the zlib test: the compressed file is strictly smaller
+/// than the uncompressed one, `oxyroot` reads back every branch value exactly,
+/// and a ROOT 6.32.24 macro verifies the file and exits non-zero on any
+/// mismatch.
+#[test]
+fn zstd_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
+    let out = out_dir("zstd");
+    // clean previous runs
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(&out)?;
+
+    let zstd_path = out.join("zstd.root");
+    let uncompressed_path = out.join("uncompressed.root");
+
+    // ZSTD level 5 (explicit algorithm 5)
+    write_tree(&zstd_path, Some(505))?;
+    // same tree, no compression
+    write_tree(&uncompressed_path, Some(0))?;
+
+    let zstd_size = fs::metadata(&zstd_path)?.len();
+    let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
+    assert!(
+        zstd_size < uncompressed_size,
+        "zstd {} >= uncompressed {}",
+        zstd_size,
+        uncompressed_size
+    );
+
+    // oxyroot must read back exact values
+    read_back_and_verify(&zstd_path)?;
+
+    // ROOT 6.32.24 must read back exact values too
+    let macro_path = write_verify_macro(&out, "zstd.root")?;
+    run_root_macro(&macro_path)?;
+
+    // cleanup temp files
+    fs::remove_dir_all(&out)?;
     Ok(())
 }
