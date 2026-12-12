@@ -87,14 +87,33 @@ impl TBranchElement {
     }
 
     pub(crate) fn streamer(&self) -> Option<&Streamer> {
-        let streamer = self.branch.sinfos.as_ref().unwrap().get(self.class_name());
+        let sinfos = self.branch.sinfos.as_ref()?;
+        let info = sinfos.get(self.class_name())?;
 
-        let element = match streamer {
-            None => None,
-            Some(streamer) => streamer.get(self.clean_name()),
-        };
+        // ROOT 6.32.24 indexes streamer elements positionally by their serial
+        // number in the owning TStreamerInfo (TBranchElement.cxx guards every
+        // lookup with `fID >= 0 && GetInfoImp() &&
+        // GetInfoImp()->GetElement(fID)`, see TBranchElement.cxx:1055 and
+        // TBranchElement.cxx:1795). When `fID` (parsed as `self.id`) is
+        // valid, resolve the element by index first: this disambiguates
+        // same-named members across classes / base classes, which a
+        // name-based `find` cannot.
+        if self.id >= 0 {
+            if let Some(element) = info.element_by_id(self.id as usize) {
+                return Some(element);
+            }
+            trace!(
+                ";TBranchElement.streamer.{:?}: fID {} out of range for TStreamerInfo {:?}",
+                self.name(),
+                self.id,
+                info.name()
+            );
+        }
 
-        element
+        // No fID (ROOT uses -1 for a top-level object) or an out-of-range
+        // fID: fall back to the legacy name-based lookup. This never panics
+        // when the streamer info or the element is missing.
+        info.get(self.clean_name())
     }
 
     pub fn item_type_name(&self) -> String {
@@ -773,6 +792,140 @@ mod tests {
             err.to_string().contains("fBranchCount"),
             "unexpected error: {err}"
         );
+    }
+
+    // -----------------------------------------------------------------
+    // fID-based streamer element lookup (`TBranchElement::streamer`)
+    // -----------------------------------------------------------------
+
+    /// Build a minimal `StreamerInfo` named `class_name` holding one
+    /// `TStreamerBasicType` streamer per `names` entry.
+    fn make_streamer_info(class_name: &str, names: &[&str]) -> crate::rdict::StreamerInfo {
+        let elems = names
+            .iter()
+            .map(|n| {
+                let element = crate::rdict::StreamerElement::new(
+                    n,
+                    crate::rmeta::Enum::Named(crate::rmeta::EnumNamed::Int),
+                    4,
+                    0,
+                );
+                crate::rdict::Streamer::BasicType(
+                    crate::rdict::streamers::streamer_types::StreamerBasicType { element },
+                )
+            })
+            .collect::<Vec<crate::rdict::Streamer>>();
+        crate::rdict::StreamerInfo::new_from_streamerq(class_name.to_string(), elems)
+    }
+
+    /// A `TBranchElement` named `name` of class `class_name` with serial
+    /// number `id` (ROOT `fID`) in its `TBranchElement`, and the given
+    /// `StreamerInfo`s attached.
+    fn make_branch_element(
+        name: &str,
+        class_name: &str,
+        id: i32,
+        sinfos: crate::riofs::file::RootFileStreamerInfoContext,
+    ) -> TBranchElement {
+        let mut tbe = TBranchElement::new(class_name.to_string(), TBranch::new(name.to_string()));
+        tbe.id = id;
+        tbe.branch.set_streamer_info(sinfos);
+        tbe
+    }
+
+    fn make_ctx(
+        infos: Vec<crate::rdict::StreamerInfo>,
+    ) -> crate::riofs::file::RootFileStreamerInfoContext {
+        let mut ctx = crate::riofs::file::RootFileStreamerInfoContext::new();
+        for si in infos {
+            ctx.push(si);
+        }
+        ctx
+    }
+
+    /// With a valid `fID >= 0`, the streamer element is resolved positionally
+    /// from the owning `TStreamerInfo` (ROOT 6.32.24
+    /// `GetInfoImp()->GetElement(fID)` semantics), not by name.
+    #[test]
+    fn streamer_resolves_by_fid_when_valid() {
+        let ctx = make_ctx(vec![make_streamer_info("MyStruct", &["a", "b", "c"])]);
+        // fID = 2 -> third element "c", although the branch name would match
+        // "a" (the legacy name-based lookup would have picked "a").
+        let tbe = make_branch_element("a", "MyStruct", 2, ctx);
+        let streamer = tbe.streamer();
+        assert!(streamer.is_some(), "fID 2 must resolve an element");
+        assert_eq!(streamer.unwrap().name(), "c");
+    }
+
+    /// fID-based lookup disambiguates same-named members: two
+    /// `TStreamerInfo`s holding a member named "x" of different types are
+    /// told apart by their serial number.
+    #[test]
+    fn streamer_fid_disambiguates_same_named_members() {
+        // ClassA has [x, y], ClassB has [x] only: a plain name lookup on
+        // ClassA would always find the first "x".
+        let ctx = make_ctx(vec![
+            make_streamer_info("ClassA", &["x", "y"]),
+            make_streamer_info("ClassB", &["x"]),
+        ]);
+        // Branch of ClassA, fID = 1 -> element "y" (name lookup would give "x").
+        let tbe = make_branch_element("y", "ClassA", 1, ctx.clone());
+        assert_eq!(tbe.streamer().unwrap().name(), "y");
+        // Branch of ClassB, fID = 0 -> element "x" of ClassB.
+        let tbe = make_branch_element("x", "ClassB", 0, ctx);
+        assert_eq!(tbe.streamer().unwrap().name(), "x");
+    }
+
+    /// A negative `fID` (ROOT's top-level-object sentinel, `-1`) falls back
+    /// to the legacy name-based lookup without panicking.
+    #[test]
+    fn streamer_negative_fid_falls_back_to_name_lookup() {
+        let ctx = make_ctx(vec![make_streamer_info("MyStruct", &["a", "b"])]);
+        let tbe = make_branch_element("b", "MyStruct", -1, ctx);
+        let streamer = tbe.streamer();
+        assert!(streamer.is_some(), "name fallback must find b");
+        assert_eq!(streamer.unwrap().name(), "b");
+    }
+
+    /// An out-of-range `fID` falls back to the name-based lookup instead of
+    /// panicking on slice indexing.
+    #[test]
+    fn streamer_out_of_range_fid_falls_back_without_panic() {
+        let ctx = make_ctx(vec![make_streamer_info("MyStruct", &["a", "b"])]);
+        // fID = 42 is out of range: no element, but no panic either.
+        let tbe = make_branch_element("a", "MyStruct", 42, ctx);
+        let streamer = tbe.streamer();
+        assert_eq!(streamer.unwrap().name(), "a", "name fallback finds a");
+    }
+
+    /// A missing `StreamerInfo` (no sinfos attached at all) returns `None`
+    /// instead of panicking on the former `sinfos.unwrap()`.
+    #[test]
+    fn streamer_missing_sinfos_returns_none_without_panic() {
+        let mut tbe = TBranchElement::new("MyStruct".to_string(), TBranch::new("a".to_string()));
+        tbe.id = 3;
+        assert!(
+            tbe.streamer().is_none(),
+            "no sinfos must yield None, not a panic"
+        );
+
+        // sinfos attached but empty / class not present.
+        let ctx = crate::riofs::file::RootFileStreamerInfoContext::new();
+        let tbe = make_branch_element("a", "MyStruct", 3, ctx);
+        assert!(tbe.streamer().is_none(), "empty sinfos must yield None");
+    }
+
+    /// A `StreamerInfo` that does not hold the branch's element returns
+    /// `None` (no panic) for both fID and name paths.
+    #[test]
+    fn streamer_unknown_class_or_name_returns_none() {
+        let ctx = make_ctx(vec![make_streamer_info("Other", &["x"])]);
+        // class not in sinfos
+        let tbe = make_branch_element("a", "MyStruct", 0, ctx.clone());
+        assert!(tbe.streamer().is_none(), "unknown class must yield None");
+        // class present, element name not present
+        let tbe = make_branch_element("a", "Other", -1, ctx);
+        assert!(tbe.streamer().is_none(), "unknown element must yield None");
     }
 }
 

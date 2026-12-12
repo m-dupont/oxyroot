@@ -219,6 +219,17 @@ impl Streamers {
     pub fn get(&self, name: &str) -> Option<&Streamer> {
         self.list.iter().find(|&s| s.name() == name)
     }
+
+    /// Return the streamer element stored at position `index`, or `None`
+    /// when `index` is out of range.
+    ///
+    /// ROOT indexes streamer elements positionally by their serial number in
+    /// the owning `TStreamerInfo` (`TStreamerInfo::GetElement(index)`, see
+    /// `TStreamerElement.h` and `TBranchElement.cxx`). Unlike direct slice
+    /// indexing, this never panics on an out-of-range index.
+    pub(crate) fn get_by_index(&self, index: usize) -> Option<&Streamer> {
+        self.list.get(index)
+    }
 }
 
 #[derive(Default, Debug)]
@@ -247,6 +258,18 @@ impl Clone for StreamerInfo {
 impl StreamerInfo {
     pub(crate) fn get(&self, name: &str) -> Option<&Streamer> {
         self.elems.get(name)
+    }
+    /// Return the streamer element whose serial number in this
+    /// `TStreamerInfo` is `id`, or `None` when `id` is out of range.
+    ///
+    /// ROOT indexes streamer elements positionally by their serial number in
+    /// the owning `TStreamerInfo` (`TStreamerInfo::GetElement(index)`, see
+    /// `TBranchElement.cxx::GetStreamerElement` and the `fID >= 0 &&
+    /// GetInfoImp()->GetElement(fID)` guards in `TBranchElement.cxx`).
+    /// Callers must only pass a non-negative `id` (ROOT's `fID`); a negative
+    /// id is ROOT's "top-level object" sentinel and has no element.
+    pub(crate) fn element_by_id(&self, id: usize) -> Option<&Streamer> {
+        self.elems.get_by_index(id)
     }
     pub(crate) fn new(name: &str, chksum: u32, clsver: i32) -> Self {
         trace!(";StreamerInfo.new.name:{}", name);

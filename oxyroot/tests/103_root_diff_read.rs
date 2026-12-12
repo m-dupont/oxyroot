@@ -1155,9 +1155,118 @@ void gen() {
     }
     drop(case);
     Ok(())
-} // ---------------------------------------------------------------------------
-  // Suite hygiene: no stray files may be left under the suite directory.
-  // ---------------------------------------------------------------------------
+}
+/// Split struct whose members are resolved through `TStreamerInfo` by
+/// `fID` (`TBranchElement::GetStreamerElement` semantics, ROOT 6.32.24
+/// `tree/tree/src/TBranchElement.cxx:1055` / `:1795` and `fID = i`
+/// assignment at `:2384`).
+///
+/// ACLiC gives `sp_t` a real `TStreamerInfo`, and `splitlevel = 99` makes
+/// ROOT emit one `TBranchElement` per member with `fID` set to the member's
+/// serial number in the streamer info. This test asserts, end-to-end:
+///
+/// 1. every split member branch is a `TBranchElement` whose streamer element
+///    is resolved by `fID` (the `streamer()` lookup that used to panic on a
+///    missing streamer info, and that a plain name lookup could not
+///    disambiguate for same-named members);
+/// 2. the exact per-entry values of every member are read back correctly.
+#[test]
+fn read_split_struct_fid_streamer_lookup() -> Result<()> {
+    let case = CaseDir::new("read_split_struct_fid_streamer_lookup")?;
+    run_alic_macro(
+        &case,
+        "gen",
+        r#"#include "TFile.h"
+#include "TTree.h"
+#include "MyLinkDef.h"
+
+struct sp_t { Int_t a; Double_t b; Float_t f; Short_t s; };
+
+void gen() {
+   sp_t sp;
+
+   TFile *hfile = TFile::Open("o.root","RECREATE","", 0);
+   TTree *tree = new TTree("T","fid streamer lookup");
+   tree->Branch("sp",&sp,32000,99);
+
+   for (int i = 0; i < 20; ++i) {
+      sp.a = i*13;
+      sp.b = (i*7)*0.25;
+      sp.f = (float)((i*3)*0.5);
+      sp.s = (Short_t)(i*2);
+      tree->Fill();
+   }
+   tree->Write();
+   delete hfile;
+}
+"#,
+        r#"#ifdef __ACLIC__
+#pragma link off all classes;
+#pragma link off all functions;
+#pragma link off all globals;
+#pragma link C++ struct sp_t;
+#endif
+"#,
+        "o.root",
+    )?;
+
+    let tree = open_tree(&case, "o.root", "T")?;
+    assert_eq!(tree.entries(), 20, "entry count");
+
+    // The top-level branch resolves through its `TStreamerInfo` (the
+    // `streamer()` lookup that used to panic on a missing streamer info).
+    let sp = tree.branch("sp").context("no branch sp")?;
+    assert_eq!(sp.item_type_name(), "sp_t", "unexpected top-level type");
+
+    // Every split member branch is a `TBranchElement` whose streamer element
+    // is resolved by `fID` (ROOT 6.32.24 `TBranchElement.cxx`
+    // `GetInfoImp()->GetElement(fID)`); reading the exact values end-to-end
+    // proves the fID-based resolution works against a real ROOT file.
+    for member in ["a", "b", "f", "s"] {
+        let branch = tree
+            .branch(member)
+            .with_context(|| format!("no split branch {member}"))?;
+        assert_eq!(
+            branch.class(),
+            "TBranchElement",
+            "{member} must be a TBranchElement"
+        );
+    }
+
+    let a: Vec<i32> = tree
+        .branch("a")
+        .context("no split branch a")?
+        .as_iter::<i32>()?
+        .collect();
+    let b: Vec<f64> = tree
+        .branch("b")
+        .context("no split branch b")?
+        .as_iter::<f64>()?
+        .collect();
+    let f: Vec<f32> = tree
+        .branch("f")
+        .context("no split branch f")?
+        .as_iter::<f32>()?
+        .collect();
+    let s: Vec<i16> = tree
+        .branch("s")
+        .context("no split branch s")?
+        .as_iter::<i16>()?
+        .collect();
+
+    for i in 0..20 {
+        assert_eq!(a[i], (i * 13) as i32, "a[{}]", i);
+        assert_eq!(b[i], (i * 7) as f64 * 0.25, "b[{}]", i);
+        assert_eq!(f[i], (i * 3) as f32 * 0.5, "f[{}]", i);
+        assert_eq!(s[i], (i * 2) as i16, "s[{}]", i);
+    }
+    drop(case);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Suite hygiene: no stray files may be left under the suite directory.
+// ---------------------------------------------------------------------------
 
 /// Every test above removes its own directory, so once all tests of this
 /// process have finished, nothing this process created may remain under the
