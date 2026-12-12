@@ -1,4 +1,7 @@
-use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag};
+use crate::rbytes::consts::{
+    kByteCountMask, kClassMask, kMapOffset, kNewClassTag, K_MAX_MAP_COUNT,
+};
+use crate::rbytes::error::Error;
 use crate::rbytes::{Header, Result};
 use crate::rtypes::factory::FactoryItemWrite;
 use crate::Marshaler;
@@ -43,6 +46,25 @@ pub struct WBuffer {
     offset: u32,
     refs_p: HashMap<RefKey, i64>, // refs: HashMap<i64, crate::rbytes::rbuffer::RBufferRefsItem>,
     refs_s: HashMap<String, i64>, // refs: HashMap<i64, crate::rbytes::rbuffer::RBufferRefsItem>,
+}
+
+/// Encode a byte count the ROOT 6.32.24 way: `(cnt as u32) | kByteCountMask`,
+/// refusing any count ROOT itself would refuse.
+///
+/// ROOT 6.32.24's `TBufferFile::SetByteCount` (`io/io/src/TBufferFile.cxx`)
+/// writes `cnt | kByteCountMask` but raises an error when
+/// `cnt >= kMaxMapCount` (`0x3FFFFFFE`, TBufferFile.cxx:53 and :352), because
+/// the 30-bit count field would otherwise overflow into the `kByteCountMask`
+/// bit and silently corrupt the header. This pure helper makes that rejection
+/// explicit so no oversized record can ever be written.
+pub(crate) fn encode_byte_count(cnt: usize) -> Result<u32> {
+    if cnt >= K_MAX_MAP_COUNT {
+        return Err(Error::Misc(format!(
+            "encode_byte_count: byte count {cnt} >= K_MAX_MAP_COUNT {:?} (ROOT TBufferFile::SetByteCount kMaxMapCount bound)",
+            K_MAX_MAP_COUNT
+        )));
+    }
+    Ok((cnt as u32) | kByteCountMask as u32)
 }
 
 impl WBuffer {
@@ -182,8 +204,18 @@ impl WBuffer {
 
         // trace!(";WBuffer.set_header.{cur}.hdr.pos:{:?}", hdr.pos);
         let cnt = cur - hdr.pos - 4;
-        let w = (cnt | kByteCountMask) as u32;
-        let w = w.to_be_bytes();
+        // ROOT 6.32.24 (`TBufferFile::SetByteCount`, TBufferFile.cxx:325-355)
+        // rejects any byte count `cnt >= kMaxMapCount`; guard the same way so
+        // an oversized record can never silently truncate or corrupt
+        // `kByteCountMask`.
+        let cnt_usize = usize::try_from(cnt).map_err(|e| {
+            Error::Misc(format!(
+                "WBuffer.set_header: negative byte count {cnt}: {e}"
+            ))
+        })?;
+        let cnt_u32 = encode_byte_count(cnt_usize)
+            .map_err(|e| Error::Misc(format!("WBuffer.set_header: byte count {cnt}: {e}")))?;
+        let w = cnt_u32.to_be_bytes();
         self.write_in_place(&w, hdr.pos as usize)?;
         // trace!(";WBuffer.set_header.{cur}.buf:{:?}", self.p());
         Ok(cnt + 4)
@@ -370,8 +402,9 @@ impl WBuffer {
 
 #[cfg(test)]
 mod tests {
-    use super::{RefKey, WBuffer};
-    use crate::rbytes::{RVersioner, Result};
+    use super::{encode_byte_count, RefKey, WBuffer};
+    use crate::rbytes::consts::{kByteCountMask, K_MAX_MAP_COUNT};
+    use crate::rbytes::{Error, RVersioner, Result};
     use crate::root::traits::{Named, Object};
     use crate::Marshaler;
 
@@ -449,5 +482,75 @@ mod tests {
         assert_eq!(off_id, 2 + crate::rbytes::consts::kMapOffset);
 
         Ok(())
+    }
+
+    /// Valid byte counts (0 and typical record sizes) encode to
+    /// `(cnt as u32) | kByteCountMask`, setting the mask bit without
+    /// corrupting the lower 30 bits.
+    #[test]
+    fn encode_byte_count_valid_counts_set_mask_bit_only() {
+        for cnt in [0usize, 1, 4, 0xFF, 1024, 0x1234_5678] {
+            assert!(cnt < K_MAX_MAP_COUNT);
+            let encoded = encode_byte_count(cnt).expect("valid count must encode");
+            assert_eq!(
+                encoded,
+                (cnt as u32) | kByteCountMask as u32,
+                "encoding of {cnt}"
+            );
+            // the mask bit is set and the lower 30 bits carry the exact count
+            assert_eq!(encoded & kByteCountMask as u32, kByteCountMask as u32);
+            assert_eq!(encoded & !kByteCountMask as u32, cnt as u32);
+        }
+    }
+
+    /// The exact maximum allowed count (`K_MAX_MAP_COUNT - 1`) encodes;
+    /// ROOT rejects `cnt >= kMaxMapCount` (TBufferFile.cxx:352), so
+    /// `K_MAX_MAP_COUNT` itself — the first disallowed value — must error.
+    #[test]
+    fn encode_byte_count_boundary_matches_root_ge_comparison() {
+        // last allowed value: encodes without touching the mask bit
+        let max_ok =
+            encode_byte_count(K_MAX_MAP_COUNT - 1).expect("K_MAX_MAP_COUNT - 1 is allowed");
+        assert_eq!(
+            max_ok,
+            ((K_MAX_MAP_COUNT - 1) as u32) | kByteCountMask as u32
+        );
+        // first disallowed value: rejected (ROOT's bound is `>=`, not `>`)
+        assert!(matches!(
+            encode_byte_count(K_MAX_MAP_COUNT),
+            Err(Error::Misc(_))
+        ));
+        assert!(matches!(
+            encode_byte_count(K_MAX_MAP_COUNT + 1),
+            Err(Error::Misc(_))
+        ));
+    }
+
+    /// Counts beyond the 32-bit word are rejected before any truncation can
+    /// happen, without allocating anything near their size.
+    #[test]
+    fn encode_byte_count_rejects_huge_counts_without_truncation() {
+        assert!(matches!(
+            encode_byte_count(u32::MAX as usize),
+            Err(Error::Misc(_))
+        ));
+        assert!(matches!(encode_byte_count(usize::MAX), Err(Error::Misc(_))));
+    }
+
+    /// `set_header` rejects a negative byte count (a `hdr.pos` ahead of the
+    /// write position) instead of wrapping it into a corrupt `kByteCountMask`
+    /// header.
+    #[test]
+    fn set_header_rejects_negative_byte_count() {
+        let mut w = WBuffer::with_size(0, 64);
+        // write a placeholder header at pos 0, then move *backwards* so that
+        // `cur - hdr.pos - 4` is negative.
+        let mut hdr = w.write_header("TFoo", 1).unwrap();
+        // shrink the current position by hand to simulate an out-of-order
+        // set_header (negative count): pos() is derived from `Wbuff.c`.
+        w.w.c = 0;
+        hdr.pos = 16; // pretend the header lives at offset 16
+        let r = w.set_header(hdr);
+        assert!(matches!(r, Err(Error::Misc(_))), "got {r:?}");
     }
 }

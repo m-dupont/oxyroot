@@ -22,3 +22,13 @@ pub const kIsReferenced: i64 = 1 << 4;
 //baskets
 #[allow(non_upper_case_globals, dead_code)]
 pub const DisplacementMask: i64 = 0xFF000000;
+
+/// Maximum valid byte count / object-map count.
+///
+/// Mirrors ROOT 6.32.24's `kMaxMapCount` (`io/io/src/TBufferFile.cxx:53`,
+/// `const UInt_t kMaxMapCount = 0x3FFFFFFE`), where `TBufferFile::SetByteCount`
+/// rejects any byte count `cnt >= kMaxMapCount` (`TBufferFile.cxx:352`) so the
+/// count can never silently overflow or corrupt the `kByteCountMask` bit.
+/// Named in SCREAMING_SNAKE_CASE (crate convention, cf. `rvers.rs`) so no
+/// `#[allow(non_upper_case_globals)]` is needed.
+pub const K_MAX_MAP_COUNT: usize = 0x3fff_fffe;
