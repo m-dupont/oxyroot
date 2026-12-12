@@ -13,15 +13,22 @@ pub fn parse_typename(typename: &str) -> i32 {
 
     trace!("tokens = {:?}", tokens);
 
-    if tokens.get(0).unwrap().as_str() == "vector" {
+    // Normalize the leading container token by stripping a possible
+    // `std::` prefix, so that `std::vector<...>` behaves like `vector<...>`.
+    let first = {
+        let token = tokens.get(0).unwrap().as_str();
+        token.strip_prefix("std::").unwrap_or(token).to_string()
+    };
+
+    if first == "vector" {
         return 6;
     }
 
-    if tokens.get(0).unwrap().as_str() == "set" {
+    if first == "set" {
         return 6;
     }
 
-    if tokens.get(0).unwrap().as_str() == "map" {
+    if first == "map" {
         return 12;
     }
 
@@ -175,13 +182,17 @@ pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
             EReadWrite::UShort => Some("uint16_t"),
 
             EReadWrite::Int => Some("int32_t"),
-            EReadWrite::UInt | EReadWrite::Bits | EReadWrite::Counter => Some("uint32_t"),
+            EReadWrite::Counter => Some("int32_t"),
+            EReadWrite::UInt | EReadWrite::Bits => Some("uint32_t"),
 
             EReadWrite::Long => Some("int64_t"),
             EReadWrite::ULong => Some("uint64_t"),
 
             EReadWrite::Float => Some("float"),
             EReadWrite::Double => Some("double"),
+            EReadWrite::Double32 => Some("Double32_t"),
+            EReadWrite::Float16 => Some("Float16_t"),
+            EReadWrite::CharStar => Some("char*"),
 
             EReadWrite::TString => Some("TString"),
 
@@ -333,10 +344,42 @@ pub(crate) fn type_name_cpp_to_rust(ty: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::Result;
 
     #[test]
-    fn test_replace_string() -> Result<()> {
+    fn test_from_leaftype_to_str_new_arms() -> anyhow::Result<()> {
+        assert_eq!(
+            _from_leaftype_to_str(EReadWrite::CharStar.to_i32()),
+            Some("char*")
+        );
+        assert_eq!(
+            _from_leaftype_to_str(EReadWrite::Double32.to_i32()),
+            Some("Double32_t")
+        );
+        assert_eq!(
+            _from_leaftype_to_str(EReadWrite::Float16.to_i32()),
+            Some("Float16_t")
+        );
+        assert_eq!(
+            _from_leaftype_to_str(EReadWrite::Counter.to_i32()),
+            Some("int32_t")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_parse_typename_std_prefixes() -> anyhow::Result<()> {
+        assert_eq!(parse_typename("vector<int>"), 6);
+        assert_eq!(parse_typename("std::vector<int>"), 6);
+        assert_eq!(parse_typename("std::vector<std::vector<double>>"), 6);
+        assert_eq!(parse_typename("std::set<int>"), 6);
+        assert_eq!(parse_typename("map<int, double>"), 12);
+        assert_eq!(parse_typename("std::map<int, double>"), 12);
+        assert_eq!(parse_typename("MyClass"), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn test_replace_string() -> anyhow::Result<()> {
         let s = "int";
         let from = "int";
         let to = "int32_t";
@@ -361,7 +404,7 @@ mod tests {
     }
 
     #[test]
-    fn test_clean_type_name() -> Result<()> {
+    fn test_clean_type_name() -> anyhow::Result<()> {
         let dirties_clean = [
             ("vector<long>", "vector<int64_t>"),
             ("vector<long>", "vector<int64_t>"),
@@ -385,7 +428,7 @@ mod tests {
     }
 
     #[test]
-    fn test_clean_type_to_rust() -> Result<()> {
+    fn test_clean_type_to_rust() -> anyhow::Result<()> {
         let names = [
             ("int8_t", "i8"),
             ("vector<int>", "Vec<i32>"),
