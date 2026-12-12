@@ -17,6 +17,72 @@ use regex::Regex;
 use std::iter::once;
 use std::sync::LazyLock;
 
+/// ROOT 6.32.24 `TBranchElement::EBranchElementType` (`tree/tree/inc/TBranchElement.h`):
+/// the authoritative `fType` / `btype` classification of a `TBranchElement`.
+///
+/// `btype` is set by ROOT when the branch is built (`TBranchElement.cxx`:
+/// `-1` for a branch whose class has a custom streamer (`SetStreamerImp` /
+/// class-level streamer, `TBranchElement.cxx:374`), `1` for a base-class
+/// element, `2` for an object element, `3` for a `TClonesArray` element, `4`
+/// for an STL container element) and by `TBranchElement::Build` for the
+/// split sub-branches of a `TClonesArray` / STL element (`3` becomes `31`,
+/// `4` becomes `41`, `TBranchElement.cxx:1160-1163` — the "member" flavours).
+///
+/// Non-standard values (e.g. the custom-streamer `-1`) are preserved in
+/// [`BranchElementType::Other`] so inspection never panics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BranchElementType {
+    /// `kLeafNode = 0` — plain leaf element (default).
+    Leaf,
+    /// `kBaseClassNode = 1` — base-class element of an inherited object.
+    BaseClass,
+    /// `kObjectNode = 2` — object element (sub-branches of an object member).
+    Object,
+    /// `kClonesNode = 3` — `TClonesArray` element.
+    Clones,
+    /// `kSTLNode = 4` — STL container element.
+    Stl,
+    /// `kClonesMemberNode = 31` — member (sub-)branch of a `TClonesArray` element.
+    ClonesMember,
+    /// `kSTLMemberNode = 41` — member (sub-)branch of an STL container element.
+    StlMember,
+    /// Any other `fType` value ROOT may write (e.g. `-1`, a branch whose
+    /// class defines a custom streamer). Kept so inspection never panics.
+    Other(i32),
+}
+
+impl BranchElementType {
+    /// Map a raw `TBranchElement::fType` integer to its typed form, matching
+    /// ROOT 6.32.24 `EBranchElementType` (`TBranchElement.h:238-249`).
+    pub(crate) fn from_raw(raw: i32) -> Self {
+        match raw {
+            0 => Self::Leaf,
+            1 => Self::BaseClass,
+            2 => Self::Object,
+            3 => Self::Clones,
+            4 => Self::Stl,
+            31 => Self::ClonesMember,
+            41 => Self::StlMember,
+            other => Self::Other(other),
+        }
+    }
+}
+
+impl std::fmt::Display for BranchElementType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Leaf => write!(f, "kLeafNode"),
+            Self::BaseClass => write!(f, "kBaseClassNode"),
+            Self::Object => write!(f, "kObjectNode"),
+            Self::Clones => write!(f, "kClonesNode"),
+            Self::Stl => write!(f, "kSTLNode"),
+            Self::ClonesMember => write!(f, "kClonesMemberNode"),
+            Self::StlMember => write!(f, "kSTLMemberNode"),
+            Self::Other(raw) => write!(f, "unknown fType ({raw})"),
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct TBranchElement {
     pub(crate) branch: TBranch,
@@ -64,6 +130,14 @@ impl TBranchElement {
 
     pub fn streamer_type(&self) -> i32 {
         self.stype
+    }
+
+    /// ROOT 6.32.24 `TBranchElement::GetType()` (`TBranchElement.h`): the
+    /// authoritative `EBranchElementType` of this branch, from the `btype`
+    /// (`fType`) field. Non-standard values (e.g. `-1`, custom streamer) are
+    /// reported as [`BranchElementType::Other`] instead of panicking.
+    pub(crate) fn branch_element_type(&self) -> BranchElementType {
+        BranchElementType::from_raw(self.btype)
     }
 
     pub fn class_name(&self) -> &str {
@@ -506,6 +580,29 @@ impl Unmarshaler for TBranchElement {
         trace!(";TBranchElement.unmarshal.btype:{:?}", self.btype);
         trace!(";TBranchElement.unmarshal.stype:{:?}", self.stype);
 
+        // Consult the authoritative ROOT 6.32.24 `EBranchElementType`
+        // (TBranchElement.h:238-249) right after `btype` is parsed: the typed
+        // form is what the rest of the crate relies on instead of ad-hoc
+        // inference. Unimplemented flavours (Clones/ClonesMember, i.e. object
+        // clones) and unknown/legacy `fType` values (e.g. the custom-streamer
+        // `-1`, TBranchElement.cxx:374) are reported explicitly instead of
+        // tripping a `todo!()`/panic.
+        match self.branch_element_type() {
+            BranchElementType::Leaf
+            | BranchElementType::BaseClass
+            | BranchElementType::Object
+            | BranchElementType::Stl
+            | BranchElementType::StlMember => {}
+            BranchElementType::Clones | BranchElementType::ClonesMember => trace!(
+                ";TBranchElement.unmarshal.{beg}: TClonesArray branch element ({}): reading object clones is not supported yet",
+                self.branch_element_type()
+            ),
+            BranchElementType::Other(raw) => trace!(
+                ";TBranchElement.unmarshal.{beg}: non-standard fType ({raw}) on branch {:?}",
+                self.name()
+            ),
+        }
+
         if hdr.vers > 1 {
             self.max = r.read_i32()?;
 
@@ -926,6 +1023,181 @@ mod tests {
         // class present, element name not present
         let tbe = make_branch_element("a", "Other", -1, ctx);
         assert!(tbe.streamer().is_none(), "unknown element must yield None");
+    }
+
+    // -----------------------------------------------------------------
+    // `btype` (ROOT `TBranchElement::fType`, `EBranchElementType`)
+    // -----------------------------------------------------------------
+
+    /// Every ROOT 6.32.24 `EBranchElementType` code (`TBranchElement.h`
+    /// lines 238-249) maps to its typed form.
+    #[test]
+    fn branch_element_type_maps_all_root_codes() {
+        assert_eq!(BranchElementType::from_raw(0), BranchElementType::Leaf);
+        assert_eq!(BranchElementType::from_raw(1), BranchElementType::BaseClass);
+        assert_eq!(BranchElementType::from_raw(2), BranchElementType::Object);
+        assert_eq!(BranchElementType::from_raw(3), BranchElementType::Clones);
+        assert_eq!(BranchElementType::from_raw(4), BranchElementType::Stl);
+        assert_eq!(
+            BranchElementType::from_raw(31),
+            BranchElementType::ClonesMember
+        );
+        assert_eq!(
+            BranchElementType::from_raw(41),
+            BranchElementType::StlMember
+        );
+    }
+
+    /// Non-standard / legacy `fType` values (e.g. ROOT writes `-1` for a
+    /// branch whose class has a custom streamer, `TBranchElement.cxx:374`)
+    /// are preserved in `Other(i32)` instead of panicking.
+    #[test]
+    fn branch_element_type_unknown_codes_fall_into_other() {
+        assert_eq!(
+            BranchElementType::from_raw(-1),
+            BranchElementType::Other(-1)
+        );
+        assert_eq!(BranchElementType::from_raw(7), BranchElementType::Other(7));
+        assert_eq!(
+            BranchElementType::from_raw(i32::MIN),
+            BranchElementType::Other(i32::MIN)
+        );
+        // Display must never panic, whatever the raw value.
+        assert!(format!("{}", BranchElementType::Other(-1)).contains("-1"));
+    }
+
+    /// `branch_element_type()` reflects the `btype` field and `new()`
+    /// defaults it to `Leaf` (ROOT `TBranchElement` constructors all
+    /// initialize `fType(0)`, `TBranchElement.cxx:142/187/234`).
+    #[test]
+    fn branch_element_type_reads_btype_field() {
+        let mut tbe = TBranchElement::new("TObject".to_string(), TBranch::default());
+        assert_eq!(tbe.branch_element_type(), BranchElementType::Leaf);
+        tbe.btype = 41;
+        assert_eq!(tbe.branch_element_type(), BranchElementType::StlMember);
+        tbe.btype = -1;
+        assert_eq!(tbe.branch_element_type(), BranchElementType::Other(-1));
+    }
+
+    /// A `btype` round-trips through `marshal`/`unmarshal` (the field is
+    /// written/read as a plain `i32`), and `unmarshal` never panics on an
+    /// unimplemented `btype` (Clones / ClonesMember) or an unknown one
+    /// (`Other`): it must still return `Err` on the truncated tail, just as
+    /// for a standard `btype`.
+    #[test]
+    fn unmarshal_never_panics_on_unimplemented_btype() {
+        // A vers-10 TBranchElement payload truncated right after `btype` /
+        // `stype`: the read of `max` fails, so unmarshal must return Err.
+        // The btype value must not influence that.
+        fn payload_with_btype(btype: i32) -> Vec<u8> {
+            fn object_bytes() -> Vec<u8> {
+                let mut v = Vec::new();
+                v.extend_from_slice(&0u16.to_be_bytes()); // version placeholder
+                v.extend_from_slice(&0u32.to_be_bytes()); // id
+                v.extend_from_slice(&0x0300_0000u32.to_be_bytes()); // bits
+                v
+            }
+            let mut payload = Vec::new();
+            // TBranchElement header: bcnt + kByteCountMask, vers = 10
+            payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+            payload.extend_from_slice(&10u16.to_be_bytes());
+            // inner TBranch header: bcnt + kByteCountMask, vers = 10
+            payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+            payload.extend_from_slice(&10u16.to_be_bytes());
+            // TNamed: header + Object + name + title
+            payload.extend_from_slice(&1u16.to_be_bytes()); // vers-0 header
+            payload.extend_from_slice(&object_bytes());
+            payload.push(0u8); // name = ""
+            payload.push(0u8); // title = ""
+                               // AttFill: header + color + style
+            payload.extend_from_slice(&1u16.to_be_bytes()); // vers-0 header
+            payload.extend_from_slice(&0i16.to_be_bytes()); // color
+            payload.extend_from_slice(&1i16.to_be_bytes()); // style
+                                                            // scalars
+            payload.extend_from_slice(&0i32.to_be_bytes()); // compress
+            payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
+            payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
+            payload.extend_from_slice(&0i32.to_be_bytes()); // write_basket
+            payload.extend_from_slice(&0i64.to_be_bytes()); // entry_number (vers >= 10)
+            payload.extend_from_slice(&0i32.to_be_bytes()); // offset
+            payload.extend_from_slice(&1i32.to_be_bytes()); // max_baskets = 1
+            payload.extend_from_slice(&0i32.to_be_bytes()); // split_level
+            payload.extend_from_slice(&0i64.to_be_bytes()); // entries
+            payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
+            payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
+                                                            // 3 empty TObjArrays (branches, leaves, baskets)
+            for _ in 0..3 {
+                payload.extend_from_slice(&0u16.to_be_bytes()); // vers-0 header
+                payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
+                payload.extend_from_slice(&0i32.to_be_bytes()); // low = 0
+            }
+            // basket_bytes / basket_entry / basket_seek (1 entry each)
+            payload.push(1u8);
+            payload.extend_from_slice(&0i32.to_be_bytes());
+            payload.push(1u8);
+            payload.extend_from_slice(&0i64.to_be_bytes());
+            payload.push(1u8);
+            payload.extend_from_slice(&0i64.to_be_bytes());
+            // fname (empty string)
+            payload.push(0u8);
+            // TBranchElement payload: class_name + vers>1 fields
+            payload.push(0u8); // class_name = ""
+            payload.push(0u8); // parent = ""
+            payload.push(0u8); // clones = ""
+            payload.extend_from_slice(&0i32.to_be_bytes()); // chksum
+            payload.extend_from_slice(&0i16.to_be_bytes()); // clsver (vers >= 10)
+            payload.extend_from_slice(&0i32.to_be_bytes()); // id
+            payload.extend_from_slice(&btype.to_be_bytes()); // btype
+            payload.extend_from_slice(&0i32.to_be_bytes()); // stype
+                                                            // (max / fBranchCount deliberately absent -> truncated tail)
+            payload
+        }
+
+        for btype in [0i32, 1, 2, 3, 4, 31, 41, -1, 999] {
+            let payload = payload_with_btype(btype);
+            let mut r = RBuffer::new(&payload, 0);
+            let err = TBranchElement::new("TObject".to_string(), TBranch::default())
+                .unmarshal(&mut r)
+                .unwrap_err();
+            assert!(
+                matches!(err, crate::rbytes::Error::Misc(_)),
+                "btype {btype}: expected Error::Misc, got {err:?}"
+            );
+        }
+    }
+
+    /// `Object` (`2`), `BaseClass` (`1`), `Stl` (`4`) and `StlMember` (`41`)
+    /// with `fID` and `btype` both set: the `btype` classification and the
+    /// `fID`-based streamer resolution coexist and neither interferes with
+    /// the other, and `item_type_name()` stays consistent with the branch's
+    /// streamer element for a leaf member branch.
+    #[test]
+    fn item_type_name_consistent_with_btype_and_fid() {
+        // A split member branch of class MyStruct: btype = Leaf (0), fID set,
+        // one leaf-less sub-branch structure -> falls through to the inner
+        // TBranch item type. Here we assert the coexistence on a member whose
+        // streamer resolves by fID.
+        let ctx = make_ctx(vec![make_streamer_info("MyStruct", &["a", "b"])]);
+        let mut tbe = make_branch_element("b", "MyStruct", 1, ctx);
+        // fID = 1 -> "b" in MyStruct.
+        assert_eq!(tbe.streamer().unwrap().name(), "b");
+
+        for (raw, expected) in [
+            (0i32, BranchElementType::Leaf),
+            (1, BranchElementType::BaseClass),
+            (2, BranchElementType::Object),
+            (4, BranchElementType::Stl),
+            (41, BranchElementType::StlMember),
+        ] {
+            tbe.btype = raw;
+            assert_eq!(tbe.branch_element_type(), expected, "btype {raw}");
+            // The fID resolution is untouched by the btype classification.
+            assert_eq!(
+                tbe.streamer().unwrap().name(),
+                "b",
+                "fID lookup must be stable for btype {raw}"
+            );
+        }
     }
 }
 

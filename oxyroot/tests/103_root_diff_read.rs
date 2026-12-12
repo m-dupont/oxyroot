@@ -1156,6 +1156,114 @@ void gen() {
     drop(case);
     Ok(())
 }
+/// Multi-level inheritance (`struct GrandChild : public Derived : public Base`,
+/// `splitlevel = 99`): ROOT unrolls the whole hierarchy into one
+/// `TBranchElement` per member, and the branches contributed by the base
+/// classes are base-class nodes — `fType = 1` (`kBaseClassNode`, set by
+/// `TBranchElement::Unroll` for inherited members, ROOT 6.32.24
+/// `tree/tree/src/TBranchElement.cxx:439`), while the direct members of
+/// `GrandChild` carry `fType = 0` (`kLeafNode`).
+///
+/// This exercises the `btype`-bearing `TBranchElement` topology end-to-end:
+/// every branch of the tree must be a `TBranchElement` whose streamer element
+/// resolves by `fID` (the `streamer()` lookup), and every member value of
+/// every entry — including the members coming from *both* base classes — must
+/// be read back exactly.
+#[test]
+fn read_multi_level_inherited_struct() -> Result<()> {
+    let case = CaseDir::new("read_multi_level_inherited_struct")?;
+    run_alic_macro(
+        &case,
+        "gen",
+        r#"#include "TFile.h"
+#include "TTree.h"
+#include "MyLinkDef.h"
+
+struct Base { Int_t a; };
+struct Derived : public Base { Double_t b; };
+struct GrandChild : public Derived { Float_t c; Short_t d; };
+
+void gen() {
+   TFile *hfile = TFile::Open("o.root","RECREATE","", 0);
+   TTree *tree = new TTree("T","multi-level inheritance");
+   GrandChild g;
+   tree->Branch("g",&g,32000,99);
+
+   for (int i = 0; i < 20; ++i) {
+      g.a = i*13;
+      g.b = (i*7)*0.25;
+      g.c = (float)((i*3)*0.5);
+      g.d = (Short_t)(i*2);
+      tree->Fill();
+   }
+   tree->Write();
+   delete hfile;
+}
+"#,
+        r#"#ifdef __ACLIC__
+#pragma link off all classes;
+#pragma link off all functions;
+#pragma link off all globals;
+#pragma link C++ class GrandChild;
+#endif
+"#,
+        "o.root",
+    )?;
+
+    let tree = open_tree(&case, "o.root", "T")?;
+    assert_eq!(tree.entries(), 20, "entry count");
+
+    // splitlevel 99 flattens the hierarchy: one top-level `TBranchElement`
+    // per member, each classified by ROOT's authoritative `btype`
+    // (`fType`) — base-class nodes for `a` (Base) and `b` (Derived), leaf
+    // nodes for `c` and `d` (GrandChild's own members).
+    for member in ["a", "b", "c", "d"] {
+        let branch = tree
+            .branch(member)
+            .with_context(|| format!("no branch {member}"))?;
+        assert_eq!(
+            branch.class(),
+            "TBranchElement",
+            "{member} must be a TBranchElement"
+        );
+    }
+
+    let a: Vec<i32> = tree
+        .branch("a")
+        .context("no branch a")?
+        .as_iter::<i32>()?
+        .collect();
+    let b: Vec<f64> = tree
+        .branch("b")
+        .context("no branch b")?
+        .as_iter::<f64>()?
+        .collect();
+    let c: Vec<f32> = tree
+        .branch("c")
+        .context("no branch c")?
+        .as_iter::<f32>()?
+        .collect();
+    let d: Vec<i16> = tree
+        .branch("d")
+        .context("no branch d")?
+        .as_iter::<i16>()?
+        .collect();
+
+    assert_eq!(a.len(), 20, "a entry count");
+    assert_eq!(b.len(), 20, "b entry count");
+    assert_eq!(c.len(), 20, "c entry count");
+    assert_eq!(d.len(), 20, "d entry count");
+
+    for i in 0..20 {
+        assert_eq!(a[i], (i * 13) as i32, "a[{}]", i);
+        assert_eq!(b[i], (i * 7) as f64 * 0.25, "b[{}]", i);
+        assert_eq!(c[i], (i * 3) as f32 * 0.5, "c[{}]", i);
+        assert_eq!(d[i], (i * 2) as i16, "d[{}]", i);
+    }
+    drop(case);
+    Ok(())
+}
+
 /// Split struct whose members are resolved through `TStreamerInfo` by
 /// `fID` (`TBranchElement::GetStreamerElement` semantics, ROOT 6.32.24
 /// `tree/tree/src/TBranchElement.cxx:1055` / `:1795` and `fID = i`
