@@ -1,0 +1,1146 @@
+//! Differential write suite: `.root` files written by `oxyroot` and verified by
+//! **both** an `oxyroot` read-back and a generated ROOT 6.32.24 C++ macro.
+//!
+//! Every `verify.C` macro opens the file with `TFile::Open`, refuses a zombie
+//! file, checks the entry count, loops over every entry calling
+//! `tree->GetEntry(i)` (failing on `<= 0`) and compares every branch value.
+//! Any mismatch calls `gSystem->Exit(1)`, so the Rust side catches it through
+//! `output.status.success()`.
+//!
+//! # Temp directories
+//!
+//! Each test works in its own unique `/tmp/rust/root_diff_write/<pid>-<test_name>`
+//! directory and removes it on completion, so parallel `cargo test` runs never
+//! race and no stray files are left behind.
+//!
+//! # Supported write matrix (and two exclusions)
+//!
+//! `oxyroot`'s writer supports the scalar types `i8 i16 i32 i64 u8 u16 u32 u64
+//! f32 f64 bool`, `String`, fixed arrays `[T; N]` and `Vec<T>` for numeric `T`.
+//! Two combinations are deliberately **not** active tests, because the writer
+//! panics rather than erroring:
+//!
+//! * `Vec<String>` / `Vec<bool>` — streamer generation calls
+//!   `EnumNamed::from_string` (`oxyroot/src/rmeta/consts.rs`), which has no
+//!   `"string"` / `"bool"` arm and hits `unimplemented!()`.
+//! * LZMA (`207`) compression — `RootFile::set_compression` rejects algorithm 2
+//!   with `Error::UnsupportedCompressionAlgorithm`, and
+//!   `rcompress::compress` rejects it too, so only `0`, `101`, `404` and `505`
+//!   can be written.
+//!
+//! Those cases exist below as `#[ignore]`d TDD-Red fixtures with their strict
+//! assertions intact.
+
+use anyhow::{Context, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+
+const SUITE_DIR: &str = "/tmp/rust/root_diff_write";
+
+/// Per-test output directory so parallel tests never share a path.
+///
+/// The directory name embeds the process id as well as the test name: two
+/// concurrent `cargo test` invocations of the same suite would otherwise share
+/// `/tmp/rust/<suite>/<test_name>`, and one process's cleanup would remove a
+/// directory the other's `root` child is running in (killing it with "Could not
+/// get current working directory") or about to `spawn` in.
+fn out_dir(name: &str) -> PathBuf {
+    PathBuf::from(SUITE_DIR).join(format!("{}-{}", std::process::id(), name))
+}
+
+/// Create a clean per-test directory (removing a leftover from a previous run).
+fn fresh_dir(name: &str) -> Result<PathBuf> {
+    let dir = out_dir(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Remove the per-test directory.
+fn cleanup(name: &str) {
+    let _ = fs::remove_dir_all(out_dir(name));
+}
+
+/// Names of the tests currently executing in this process.
+///
+/// `cargo test` runs the tests of a file in parallel threads, so
+/// [`no_stray_files_left`] cannot treat a non-empty suite directory as an error
+/// on its own: a sibling test may legitimately still be working in its own
+/// directory. Registering the running test names lets that check distinguish
+/// "a test is still working here" from "a test leaked this".
+static ACTIVE_TESTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn register_test(name: &str) {
+    ACTIVE_TESTS.lock().unwrap().push(name.to_string());
+}
+
+fn unregister_test(name: &str) {
+    ACTIVE_TESTS.lock().unwrap().retain(|n| n != name);
+}
+
+/// RAII wrapper around a per-test directory.
+///
+/// It registers the test as running (so [`no_stray_files_left`] can tell a
+/// directory still owned by a sibling from a genuine leak) and removes the
+/// directory on *every* exit path — early `?` returns, panics and `--ignored`
+/// TDD-Red runs included — so no test can ever leave a stray file behind.
+struct CaseDir {
+    name: String,
+    dir: PathBuf,
+}
+
+impl CaseDir {
+    fn new(name: &str) -> Result<Self> {
+        // Register *before* creating the directory: [`no_stray_files_left`]
+        // ignores directories owned by a running test, so registering first
+        // removes any window in which a fresh directory looks like a stray.
+        register_test(name);
+        let dir = fresh_dir(name)?;
+        Ok(CaseDir {
+            name: name.to_string(),
+            dir,
+        })
+    }
+}
+
+impl std::ops::Deref for CaseDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for CaseDir {
+    fn drop(&mut self) {
+        cleanup(&self.name);
+        unregister_test(&self.name);
+    }
+}
+
+/// Write a tree named `mytree` into `dir/o.root` with the given ROOT
+/// compression setting, using the supplied branch-adding closure.
+///
+/// The `RootFile` is scoped so its `BufWriter` is flushed (and the file
+/// finalised) before the caller reads it back — the same pattern the existing
+/// `100__write_auto_read_primitives.rs` tests use.
+fn write_tree<F>(dir: &Path, compression: i32, add_branches: F) -> Result<PathBuf>
+where
+    F: FnOnce(&mut oxyroot::WriterTree),
+{
+    let path = dir.join("o.root");
+    {
+        let mut file = oxyroot::RootFile::create(&path)
+            .with_context(|| format!("create {}", path.display()))?;
+        file.set_compression(compression)
+            .with_context(|| format!("set_compression({})", compression))?;
+        let mut tree = oxyroot::WriterTree::new("mytree");
+        add_branches(&mut tree);
+        tree.write(&mut file).context("write tree")?;
+        file.close().context("close file")?;
+    }
+    Ok(path)
+}
+
+/// Run a ROOT 6.32.24 `verify.C` macro and require a clean exit.
+///
+/// The macro itself calls `gSystem->Exit(1)` on the first mismatch, so a
+/// non-zero status is the failure signal. ROOT diagnostics are surfaced on
+/// failure rather than filtered.
+fn run_verify_macro(dir: &Path, macro_name: &str) -> Result<()> {
+    let out = Command::new("root")
+        .args(["-l", "-b", "-q", macro_name])
+        .current_dir(dir)
+        .output()
+        .with_context(|| format!("run root -l -b -q {}", macro_name))?;
+    assert!(
+        out.status.success(),
+        "root verify macro {} reported a mismatch (status {:?})\nstdout:\n{}\nstderr:\n{}",
+        macro_name,
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+/// Build the boilerplate shared by every `verify.C`: open the file, reject a
+/// zombie file and a missing tree, and check the entry count.
+fn verify_prelude(file: &str, n_entries: i64) -> String {
+    format!(
+        r#"{{
+   TFile *file = TFile::Open("{file}", "READ");
+   if (!file || file->IsZombie()) {{
+      printf("VERIFY: cannot open {file}\n");
+      gSystem->Exit(1);
+      return;
+   }}
+   TTree *tree = (TTree*)file->Get("mytree");
+   if (!tree) {{
+      printf("VERIFY: no tree mytree\n");
+      gSystem->Exit(1);
+      return;
+   }}
+   if (tree->GetEntries() != {n}) {{
+      printf("VERIFY: entry count %lld != {n}\n", (Long64_t)tree->GetEntries());
+      gSystem->Exit(1);
+      return;
+   }}
+"#,
+        file = file,
+        n = n_entries,
+    )
+}
+
+/// Close the file and report success (the macro body suffix).
+fn verify_footer() -> &'static str {
+    r#"   printf("VERIFY: OK\n");
+   file->Close();
+}
+"#
+}
+
+// ---------------------------------------------------------------------------
+// Step 3.1: full supported scalar / string / vector matrix
+// ---------------------------------------------------------------------------
+
+/// Write one scalar branch of 100 entries, verify every value in `oxyroot` and
+/// in a ROOT 6.32.24 `verify.C`.
+///
+/// `$gen` is the Rust generator `(i32) -> $rust_ty`; `$gen_cpp` is the
+/// equivalent C++ expression in `i` so both sides compute the same expectation;
+/// `$cmp` is the C++ equality test between `v` (read) and `e` (expected).
+macro_rules! scalar_test {
+    ($name:ident, $branch:expr, $rust_ty:ty, $cpp_ty:expr, $gen:expr, $gen_cpp:expr, $cmp:expr) => {
+        #[test]
+        fn $name() -> Result<()> {
+            let case = CaseDir::new(stringify!($name))?;
+            let path = write_tree(&case, 0, |tree| {
+                tree.new_branch($branch, (0..100i32).map($gen));
+            })?;
+
+            let mut f =
+                oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+            let tree = f.get_tree("mytree")?;
+            assert_eq!(tree.entries(), 100, "entry count");
+            let vals: Vec<$rust_ty> = tree
+                .branch($branch)
+                .with_context(|| format!("no branch {}", $branch))?
+                .as_iter::<$rust_ty>()?
+                .collect();
+            assert_eq!(vals.len(), 100);
+            for (i, v) in vals.iter().enumerate() {
+                assert_eq!(*v, ($gen)(i as i32), "{}[{}]", $branch, i);
+            }
+            drop(tree);
+            drop(f);
+
+            let mut m = verify_prelude("o.root", 100);
+            m.push_str(&format!(
+                "   {CPP} v = 0;\n   tree->SetBranchAddress(\"{B}\", &v);\n   \
+                 for (Long64_t i = 0; i < tree->GetEntries(); i++) {{\n      \
+                 if (tree->GetEntry(i) <= 0) {{\n         \
+                 printf(\"VERIFY: GetEntry(%lld) failed\\n\", (Long64_t)i);\n         \
+                 gSystem->Exit(1);\n         return;\n      }}\n      \
+                 {CPP} e = ({CPP})({GENCPP});\n      \
+                 if (!({CMP})) {{\n         \
+                 printf(\"VERIFY: {B}[%lld] = %lld != %lld\\n\", (Long64_t)i, (Long64_t)v, (Long64_t)e);\n         \
+                 gSystem->Exit(1);\n         return;\n      }}\n   }}\n",
+                CPP = $cpp_ty,
+                B = $branch,
+                GENCPP = $gen_cpp,
+                CMP = $cmp,
+            ));
+            m.push_str(verify_footer());
+            fs::write(case.join("verify.C"), m)?;
+            run_verify_macro(&case, "verify.C")?;
+
+            drop(case);
+            Ok(())
+        }
+    };
+}
+// Every scalar type in the supported write matrix, one test each.
+scalar_test!(
+    write_i8_verified_by_root,
+    "v_i8",
+    i8,
+    "Char_t",
+    |i| (i % 100) as i8,
+    "i % 100",
+    "v == e"
+);
+scalar_test!(
+    write_u8_verified_by_root,
+    "v_u8",
+    u8,
+    "UChar_t",
+    |i| (i % 200) as u8,
+    "i % 200",
+    "v == e"
+);
+scalar_test!(
+    write_i16_verified_by_root,
+    "v_i16",
+    i16,
+    "Short_t",
+    |i| (i % 1000) as i16,
+    "i % 1000",
+    "v == e"
+);
+scalar_test!(
+    write_u16_verified_by_root,
+    "v_u16",
+    u16,
+    "UShort_t",
+    |i| (i % 1000) as u16,
+    "i % 1000",
+    "v == e"
+);
+scalar_test!(
+    write_i32_verified_by_root,
+    "v_i32",
+    i32,
+    "Int_t",
+    |i| i * 13,
+    "i * 13",
+    "v == e"
+);
+scalar_test!(
+    write_u32_verified_by_root,
+    "v_u32",
+    u32,
+    "UInt_t",
+    |i| (i as u32) * 7,
+    "(UInt_t)i * 7",
+    "v == e"
+);
+scalar_test!(
+    write_i64_verified_by_root,
+    "v_i64",
+    i64,
+    "Long64_t",
+    |i| i64::from(i) * 1000003,
+    "(Long64_t)i * 1000003",
+    "v == e"
+);
+scalar_test!(
+    write_u64_verified_by_root,
+    "v_u64",
+    u64,
+    "ULong64_t",
+    |i| (i as u64) * 1000003,
+    "(ULong64_t)i * 1000003",
+    "v == e"
+);
+// `f32`/`f64` need a tolerance in the C++ comparison.
+scalar_test!(
+    write_f32_verified_by_root,
+    "v_f32",
+    f32,
+    "Float_t",
+    |i| (i as f32) * 0.25,
+    "(Float_t)i * 0.25",
+    "TMath::Abs(v - e) < 1e-6"
+);
+scalar_test!(
+    write_f64_verified_by_root,
+    "v_f64",
+    f64,
+    "Double_t",
+    |i| (i as f64) * 0.25,
+    "(Double_t)i * 0.25",
+    "TMath::Abs(v - e) < 1e-12"
+);
+// `bool` is written as a `TLeafO`; ROOT reads it back as `Bool_t`.
+scalar_test!(
+    write_bool_verified_by_root,
+    "v_b",
+    bool,
+    "Bool_t",
+    |i| i % 2 == 0,
+    "i % 2 == 0",
+    "v == e"
+);
+// ---------------------------------------------------------------------------
+// String branches (empty / ASCII / multi-byte UTF-8)
+// ---------------------------------------------------------------------------
+
+/// The three `String` values cycled through by the string test.
+const STRINGS: [&str; 3] = ["", "ascii only", "\u{e9}\u{4e2d}\u{1f600} utf8"];
+
+/// Write a `String` branch and verify it in `oxyroot` and in ROOT.
+///
+/// ROOT reads a `TBranch` of `char*`/`TString` leaves through a
+/// `std::string` branch address; the multi-byte UTF-8 case is compared byte for
+/// byte so the encoding is checked exactly rather than by character count.
+#[test]
+fn write_string_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_string_verified_by_root")?;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch(
+            "v_s",
+            (0..30i32).map(|i| STRINGS[(i % 3) as usize].to_string()),
+        );
+    })?;
+
+    // (a) oxyroot read-back.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), 30, "entry count");
+    let vals: Vec<String> = tree
+        .branch("v_s")
+        .context("no branch v_s")?
+        .as_iter::<String>()?
+        .collect();
+    assert_eq!(vals.len(), 30);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v, STRINGS[i % 3], "v_s[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT verification, comparing the exact bytes of each string.
+    //
+    // oxyroot writes `String` as a `TLeafC` (`char*` leaf), so ROOT needs a
+    // `char*` branch address rather than a `std::string`.
+    let mut m = verify_prelude("o.root", 30);
+    m.push_str(
+        r#"   char v[1024];
+   v[0] = 0;
+   tree->SetBranchAddress("v_s", &v);
+   const char *expected[3] = { "", "ascii only", "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80\x20\x75\x74\x66\x38" };
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (strcmp(v, expected[i % 3]) != 0) {
+         printf("VERIFY: v_s[%lld] = '%s' != '%s'\n", (Long64_t)i, v, expected[i % 3]);
+         gSystem->Exit(1);
+         return;
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+// ---------------------------------------------------------------------------
+// Vec<T> branches (numeric element types only)
+// ---------------------------------------------------------------------------
+
+/// Number of entries in the vector tests.
+const VEC_N: i32 = 50;
+
+/// Expected element count of entry `i` in the vector tests: 1..=5, so every
+/// entry has a different (and non-empty except for `i % 5 == 4`) size.
+fn vec_len(i: i32) -> usize {
+    (i % 5 + 1) as usize
+}
+
+/// Write a `Vec<i32>` branch and verify size + every element in `oxyroot` and
+/// in a ROOT 6.32.24 macro.
+#[test]
+fn write_vec_i32_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_i32_verified_by_root")?;
+    let gen = |i: i32| {
+        (0..vec_len(i))
+            .map(|j| i * 13 + j as i32)
+            .collect::<Vec<i32>>()
+    };
+
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+    })?;
+
+    // (a) oxyroot read-back.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), VEC_N as i64, "entry count");
+    let vals: Vec<Vec<i32>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<i32>>()?
+        .collect();
+    assert_eq!(vals.len(), VEC_N as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
+        for (j, got) in v.iter().enumerate() {
+            assert_eq!(*got, i as i32 * 13 + j as i32, "v_vec[{}][{}]", i, j);
+        }
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT verification.
+    let mut m = verify_prelude("o.root", VEC_N as i64);
+    m.push_str(
+        r#"   std::vector<int> *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t nl = (Int_t)(i % 5) + 1;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t j = 0; j < nl; j++) {
+         Int_t e = (Int_t)i * 13 + j;
+         if ((*v)[j] != e) {
+            printf("VERIFY: v_vec[%lld][%d] = %d != %d\n", (Long64_t)i, j, (*v)[j], e);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// Write a `Vec<f64>` branch and verify it in `oxyroot` and in ROOT.
+#[test]
+fn write_vec_f64_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_f64_verified_by_root")?;
+    let gen = |i: i32| {
+        (0..vec_len(i))
+            .map(|j| (i * 7 + j as i32) as f64 * 0.25)
+            .collect::<Vec<f64>>()
+    };
+
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+    })?;
+
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), VEC_N as i64, "entry count");
+    let vals: Vec<Vec<f64>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<f64>>()?
+        .collect();
+    assert_eq!(vals.len(), VEC_N as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
+        for (j, got) in v.iter().enumerate() {
+            // exactly representable, so an exact comparison is safe
+            assert_eq!(
+                *got,
+                (i as i32 * 7 + j as i32) as f64 * 0.25,
+                "v_vec[{}][{}]",
+                i,
+                j
+            );
+        }
+    }
+    drop(tree);
+    drop(f);
+
+    let mut m = verify_prelude("o.root", VEC_N as i64);
+    m.push_str(
+        r#"   std::vector<double> *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t nl = (Int_t)(i % 5) + 1;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t j = 0; j < nl; j++) {
+         Double_t e = ((Double_t)i * 7 + j) * 0.25;
+         if (TMath::Abs((*v)[j] - e) > 1e-12) {
+            printf("VERIFY: v_vec[%lld][%d] = %g != %g\n", (Long64_t)i, j, (*v)[j], e);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// Write a `Vec<u8>` branch and verify it in `oxyroot` and in ROOT.
+#[test]
+fn write_vec_u8_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_u8_verified_by_root")?;
+    let gen = |i: i32| {
+        (0..vec_len(i))
+            .map(|j| (i * 3 + j as i32) as u8)
+            .collect::<Vec<u8>>()
+    };
+
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+    })?;
+
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), VEC_N as i64, "entry count");
+    let vals: Vec<Vec<u8>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<u8>>()?
+        .collect();
+    assert_eq!(vals.len(), VEC_N as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
+        for (j, got) in v.iter().enumerate() {
+            assert_eq!(*got, (i * 3 + j) as u8, "v_vec[{}][{}]", i, j);
+        }
+    }
+    drop(tree);
+    drop(f);
+
+    let mut m = verify_prelude("o.root", VEC_N as i64);
+    m.push_str(
+        r#"   std::vector<unsigned char> *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t nl = (Int_t)(i % 5) + 1;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t j = 0; j < nl; j++) {
+         Int_t e = i * 3 + j;
+         if ((*v)[j] != e) {
+            printf("VERIFY: v_vec[%lld][%d] = %d != %d\n", (Long64_t)i, j, (*v)[j], e);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+// ---------------------------------------------------------------------------
+// Step 3.2: cardinality edge cases & multi-basket flush, across compressions
+// ---------------------------------------------------------------------------
+
+/// Write `n_entries` entries of an `i32` branch under the given ROOT
+/// compression setting, read the whole branch back with `oxyroot` and verify
+/// every value exactly.
+///
+/// 50_000 entries of `i32` (200 KB raw) overflow the writer's fixed
+/// `DEFAULT_BASKET_SIZE` of 32 KiB (`oxyroot/src/rtree/branch/tbranch.rs`), so
+/// this exercises repeated `WBasket` flushes. Note the basket size is *not*
+/// configurable through the public write API — `WBranch::new` hard-codes it —
+/// so multi-basket behaviour is reached through entry volume.
+fn compression_roundtrip(name: &str, n_entries: i32, compression: i32) -> Result<()> {
+    let case = CaseDir::new(name)?;
+    let path = write_tree(&case, compression, |tree| {
+        tree.new_branch("v_i", (0..n_entries).map(|i| i * 13));
+    })?;
+
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "{}: entry count", name);
+    let vals: Vec<i32> = tree
+        .branch("v_i")
+        .context("no branch v_i")?
+        .as_iter::<i32>()?
+        .collect();
+    assert_eq!(vals.len(), n_entries as usize, "{}: value count", name);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(*v, (i as i32) * 13, "{}: v_i[{}]", name, i);
+    }
+    drop(tree);
+    drop(f);
+
+    // ROOT verification of every entry.
+    let mut m = verify_prelude("o.root", n_entries as i64);
+    m.push_str(
+        r#"   Int_t v = 0;
+   tree->SetBranchAddress("v_i", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t e = (Int_t)i * 13;
+      if (v != e) {
+         printf("VERIFY: v_i[%lld] = %d != %d\n", (Long64_t)i, v, e);
+         gSystem->Exit(1);
+         return;
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+// Every supported write compression crossed with the three cardinalities.
+#[test]
+fn write_zero_entries_raw_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_zero_entries_raw_verified_by_root", 0, 0)
+}
+
+#[test]
+fn write_one_entry_raw_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_one_entry_raw_verified_by_root", 1, 0)
+}
+
+#[test]
+fn write_multibasket_raw_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_multibasket_raw_verified_by_root", 50000, 0)
+}
+
+#[test]
+fn write_zero_entries_zlib_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_zero_entries_zlib_verified_by_root", 0, 101)
+}
+
+#[test]
+fn write_one_entry_zlib_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_one_entry_zlib_verified_by_root", 1, 101)
+}
+
+#[test]
+fn write_multibasket_zlib_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_multibasket_zlib_verified_by_root", 50000, 101)
+}
+
+#[test]
+fn write_zero_entries_lz4_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_zero_entries_lz4_verified_by_root", 0, 404)
+}
+
+#[test]
+fn write_one_entry_lz4_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_one_entry_lz4_verified_by_root", 1, 404)
+}
+
+#[test]
+fn write_multibasket_lz4_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_multibasket_lz4_verified_by_root", 50000, 404)
+}
+
+#[test]
+fn write_zero_entries_zstd_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_zero_entries_zstd_verified_by_root", 0, 505)
+}
+
+#[test]
+fn write_one_entry_zstd_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_one_entry_zstd_verified_by_root", 1, 505)
+}
+
+#[test]
+fn write_multibasket_zstd_verified_by_root() -> Result<()> {
+    compression_roundtrip("write_multibasket_zstd_verified_by_root", 50000, 505)
+}
+
+// ---------------------------------------------------------------------------
+// Step 3.3: derive macro write test
+//
+// Gated behind `#[cfg(feature = "derive")]` so that
+// `cargo clippy --workspace --all-targets --no-default-features -- -D warnings`
+// stays warning-free without any `#[allow(...)]`: with the feature off the
+// macro does not exist, so neither the struct nor the test may compile.
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "derive")]
+mod derive_write {
+    use super::{run_verify_macro, verify_footer, verify_prelude, Result};
+    use anyhow::Context;
+    use oxyroot::{WriteToTree, WriterTree};
+    use std::fs;
+
+    const N: i32 = 40;
+
+    /// Mixed-field struct driven through the `WriteToTree` derive macro. Only
+    /// numeric fields are used: the derive delegates each field to that field
+    /// type's `WriteToTree`/`Marshaler` impl, and `String`/`bool` fields inside
+    /// a derived struct are not part of the verified write matrix here.
+    #[derive(Debug, PartialEq, WriteToTree)]
+    struct Mixed {
+        a: i32,
+        b: i16,
+        c: f64,
+        d: Vec<i32>,
+    }
+
+    fn mixed(i: i32) -> Mixed {
+        Mixed {
+            a: i * 13,
+            b: (i % 1000) as i16,
+            c: (i * 7) as f64 * 0.25,
+            d: (0..(i % 4) + 1).map(|j| i * 3 + j).collect(),
+        }
+    }
+
+    #[test]
+    fn write_derive_struct_verified_by_root() -> Result<()> {
+        let case = super::CaseDir::new("write_derive_struct_verified_by_root")?;
+        let path = {
+            let path = case.join("o.root");
+            {
+                let mut file = oxyroot::RootFile::create(&path)
+                    .with_context(|| format!("create {}", path.display()))?;
+                file.set_compression(0)?;
+                let mut tree = WriterTree::new("mytree");
+                Mixed::to_branch_tree((0..N).map(mixed), &mut tree, None)
+                    .context("Mixed::to_branch_tree")?;
+                tree.write(&mut file).context("write tree")?;
+                file.close().context("close file")?;
+            }
+            path
+        };
+
+        // (a) oxyroot read-back: exact branch names and exact values.
+        let mut f =
+            oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+        let tree = f.get_tree("mytree")?;
+        assert_eq!(tree.entries(), N as i64, "entry count");
+
+        // The derive creates one branch per field, named after the field.
+        let names: Vec<String> = tree.branches().map(|b| b.name().to_string()).collect();
+        assert_eq!(
+            names,
+            vec![
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string()
+            ],
+            "derive must create one branch per field, named after the field"
+        );
+
+        let a: Vec<i32> = tree
+            .branch("a")
+            .context("no branch a")?
+            .as_iter::<i32>()?
+            .collect();
+        let b: Vec<i16> = tree
+            .branch("b")
+            .context("no branch b")?
+            .as_iter::<i16>()?
+            .collect();
+        let c: Vec<f64> = tree
+            .branch("c")
+            .context("no branch c")?
+            .as_iter::<f64>()?
+            .collect();
+        let d: Vec<Vec<i32>> = tree
+            .branch("d")
+            .context("no branch d")?
+            .as_iter::<Vec<i32>>()?
+            .collect();
+
+        for i in 0..N {
+            let m = mixed(i);
+            assert_eq!(a[i as usize], m.a, "a[{}]", i);
+            assert_eq!(b[i as usize], m.b, "b[{}]", i);
+            assert_eq!(c[i as usize], m.c, "c[{}]", i);
+            assert_eq!(d[i as usize], m.d, "d[{}]", i);
+        }
+        drop(tree);
+        drop(f);
+
+        // (b) ROOT 6.32.24 verification of every field of every entry.
+        let mut m = verify_prelude("o.root", N as i64);
+        m.push_str(
+            r#"   Int_t a = 0;
+   Short_t b = 0;
+   Double_t c = 0;
+   std::vector<int> *d = 0;
+   tree->SetBranchAddress("a", &a);
+   tree->SetBranchAddress("b", &b);
+   tree->SetBranchAddress("c", &c);
+   tree->SetBranchAddress("d", &d);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (a != (Int_t)i * 13) {
+         printf("VERIFY: a[%lld] = %d != %d\n", (Long64_t)i, a, (Int_t)i * 13);
+         gSystem->Exit(1);
+         return;
+      }
+      if (b != (Short_t)((Int_t)i % 1000)) {
+         printf("VERIFY: b[%lld] = %d != %d\n", (Long64_t)i, b, (Short_t)((Int_t)i % 1000));
+         gSystem->Exit(1);
+         return;
+      }
+      if (TMath::Abs(c - ((Double_t)i * 7) * 0.25) > 1e-12) {
+         printf("VERIFY: c[%lld] = %g != %g\n", (Long64_t)i, c, ((Double_t)i * 7) * 0.25);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!d) {
+         printf("VERIFY: d[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t nd = (Int_t)(i % 4) + 1;
+      if ((Int_t)d->size() != nd) {
+         printf("VERIFY: d[%lld] size %d != %d\n", (Long64_t)i, (Int_t)d->size(), nd);
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t j = 0; j < nd; j++) {
+         Int_t e = (Int_t)i * 3 + j;
+         if ((*d)[j] != e) {
+            printf("VERIFY: d[%lld][%d] = %d != %d\n", (Long64_t)i, j, (*d)[j], e);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+        );
+        m.push_str(verify_footer());
+        fs::write(case.join("verify.C"), m)?;
+        run_verify_macro(&case, "verify.C")?;
+
+        drop(case);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// TDD-Red fixtures for the two confirmed writer gaps
+//
+// Both keep their full strict assertions and are `#[ignore]`d with the exact
+// observed failure, so they are ready to un-ignore once the writer supports
+// them. Nothing here is weakened.
+// ---------------------------------------------------------------------------
+
+/// `Vec<String>` write.
+///
+/// Known oxyroot gap: `Vec<T>` branches go through streamer generation
+/// (`make_streamer_for_marshaler_type`, `oxyroot/src/rdict/streamers/mod.rs`),
+/// which calls `EnumNamed::from_string` on the element class name; that function
+/// (`oxyroot/src/rmeta/consts.rs`) has no `"string"` / `"char*"` / `"TString"`
+/// arm and hits `unimplemented!()`. The write therefore panics instead of
+/// producing a file ROOT could read.
+#[ignore = "Known oxyroot gap: Vec<String> write panics in streamer generation - EnumNamed::from_string has no 'string' arm and hits unimplemented!() (oxyroot/src/rmeta/consts.rs)"]
+#[test]
+fn write_vec_string_tdd_red() -> Result<()> {
+    let case = CaseDir::new("write_vec_string_tdd_red")?;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch(
+            "v_vec",
+            (0..20i32).map(|i| {
+                (0..vec_len(i))
+                    .map(|j| format!("s{}-{}", i, j))
+                    .collect::<Vec<String>>()
+            }),
+        );
+    })?;
+
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), 20, "entry count");
+    let vals: Vec<Vec<String>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<String>>()?
+        .collect();
+    for (i, v) in vals.iter().enumerate() {
+        let expected: Vec<String> = (0..vec_len(i as i32))
+            .map(|j| format!("s{}-{}", i, j))
+            .collect();
+        assert_eq!(v, &expected, "v_vec[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    let mut m = verify_prelude("o.root", 20);
+    m.push_str(
+        r#"   std::vector<std::string> *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t nl = (Int_t)(i % 5) + 1;
+      if (!v || (Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size mismatch\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t j = 0; j < nl; j++) {
+         std::string e = Form("s%d-%d", (Int_t)i, j);
+         if ((*v)[j] != e) {
+            printf("VERIFY: v_vec[%lld][%d] = '%s' != '%s'\n", (Long64_t)i, j, (*v)[j].c_str(), e.c_str());
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// LZMA (`207`) compression on write.
+///
+/// Known oxyroot gap: `RootFile::set_compression` rejects algorithm 2 with
+/// `riofs::Error::RCompress(UnsupportedCompressionAlgorithm)`, and
+/// `rcompress::compress` rejects it too, so a 207-compressed file cannot be
+/// produced. oxyroot *can* read such files (see `103_root_diff_read.rs`), which
+/// is why the read suite exercises 207 actively.
+#[ignore = "Known oxyroot gap: LZMA (207) cannot be written - RootFile::set_compression and rcompress::compress both reject algorithm 2 with UnsupportedCompressionAlgorithm"]
+#[test]
+fn write_lzma_compression_tdd_red() -> Result<()> {
+    // Strict assertion: this must either write a valid 207 file (with ROOT
+    // verifying all 2000 entries) or fail loudly.
+    compression_roundtrip("write_lzma_compression_tdd_red", 2000, 207)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Suite hygiene: no stray files may be left under the suite directory.
+// ---------------------------------------------------------------------------
+
+/// Every test above removes its own directory, so once all tests of this
+/// process have finished, nothing this process created may remain under the
+/// suite directory — that is the AC5 "no stray state" proof.
+///
+/// Two caveats, both handled here:
+///
+/// * `cargo test` runs the tests of a file in parallel threads, so a sibling
+///   test may legitimately still be working in its own directory. The check
+///   therefore waits until no registered test is running any more.
+/// * `cargo test` may run two invocations of the same suite concurrently (e.g.
+///   a workspace run plus a direct `--test` run), each in its own process. Such
+///   a foreign test's directory is not a stray *of this process*, so it is
+///   retried for a bounded grace period instead of failing immediately.
+#[test]
+fn no_stray_files_left() -> Result<()> {
+    const SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+    const POLL_PERIOD: std::time::Duration = std::time::Duration::from_millis(100);
+
+    let suite = std::path::Path::new(SUITE_DIR);
+    let prefix = format!("{}-", std::process::id());
+    let start = std::time::Instant::now();
+
+    // Only directories belonging to *this* process (its pid is part of every
+    // per-test directory name) are judged here: a sibling `cargo test`
+    // invocation working in `<other-pid>-<test>` directories is not a stray of
+    // this process, and waiting for it would never terminate.
+    loop {
+        let active = ACTIVE_TESTS.lock().unwrap().clone();
+        let strays = if suite.exists() {
+            fs::read_dir(suite)?
+                .filter_map(|entry| entry.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|n| n.starts_with(&prefix))
+                })
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
+
+        // A directory owned by a test still running in this process is expected.
+        let leaked: Vec<String> = strays
+            .iter()
+            .filter(|p| {
+                let name = Path::new(p).file_name().and_then(|s| s.to_str());
+                let test = name
+                    .map(|n| n[prefix.len()..].to_string())
+                    .unwrap_or_default();
+                !active.contains(&test)
+            })
+            .cloned()
+            .collect();
+
+        if active.is_empty() && leaked.is_empty() {
+            break;
+        }
+
+        assert!(
+            start.elapsed() < SETTLE_TIMEOUT,
+            "leftover entries under {} after {:?} (tests must clean up their own directory): {:?}; still-running tests: {:?}",
+            SUITE_DIR,
+            SETTLE_TIMEOUT,
+            leaked,
+            active
+        );
+        std::thread::sleep(POLL_PERIOD);
+    }
+    Ok(())
+}
