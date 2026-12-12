@@ -491,9 +491,17 @@ impl Unmarshaler for TBranchElement {
             self.max = r.read_i32()?;
 
             let _bcount1 = r.read_object_any_into()?;
-            assert!(_bcount1.is_none());
+            if _bcount1.is_some() {
+                return Err(crate::rbytes::Error::Misc(format!(
+                    ";TBranchElement.unmarshal.{beg}: unexpected non-null fBranchCount object"
+                )));
+            }
             let _bcount2 = r.read_object_any_into()?;
-            assert!(_bcount2.is_none());
+            if _bcount2.is_some() {
+                return Err(crate::rbytes::Error::Misc(format!(
+                    ";TBranchElement.unmarshal.{beg}: unexpected non-null fBranchCount2 object"
+                )));
+            }
 
             // bcount1 := r.ReadObjectAny()
             // if bcount1 != nil {
@@ -651,6 +659,118 @@ mod tests {
         );
         assert!(
             err.to_string().contains("write_basket"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// A non-null `fBranchCount` / `fBranchCount2` object (instead of the
+    /// expected null tag) must make `unmarshal` return `Err`, never panic
+    /// on an `assert!`.
+    #[test]
+    fn tbranch_element_unmarshal_non_null_bcount_returns_error() {
+        // Same minimal TBranch (vers 10) payload as
+        // tbranch_element_unmarshal_invalid_basket_counts_returns_error,
+        // but with a non-null `fBranchCount` serialized as a kNewClassTag
+        // object of a factory-registered class ("TObjArray"). This makes
+        // `read_object_any_into` return `Ok(Some(...))`, which used to trip
+        // the `assert!(_bcount1.is_none())` in `TBranchElement::unmarshal`.
+        fn object_bytes() -> Vec<u8> {
+            let mut v = Vec::new();
+            v.extend_from_slice(&0u16.to_be_bytes()); // version placeholder
+            v.extend_from_slice(&0u32.to_be_bytes()); // id
+            v.extend_from_slice(&0x0300_0000u32.to_be_bytes()); // bits
+            v
+        }
+
+        // Helper: a vers-0-only header (2 bytes). RBuffer::read_header
+        // consumes exactly these 2 bytes when the leading u32 has no
+        // kByteCountMask bit set (it rewinds and reads a u16).
+        fn vers0_header(vers: u16) -> Vec<u8> {
+            vers.to_be_bytes().to_vec()
+        }
+
+        let mut payload = Vec::new();
+        // TBranchElement header: bcnt with kByteCountMask set + vers = 10
+        payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        payload.extend_from_slice(&10u16.to_be_bytes());
+        // inner TBranch header: bcnt with kByteCountMask set + vers = 10
+        payload.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        payload.extend_from_slice(&10u16.to_be_bytes());
+        // TNamed: vers-0 header + Object + name + title
+        payload.extend_from_slice(&vers0_header(1));
+        payload.extend_from_slice(&object_bytes());
+        payload.push(0u8); // name string len = 0
+        payload.push(0u8); // title string len = 0
+                           // AttFill: vers-0 header + color(i16) + style(i16)
+        payload.extend_from_slice(&vers0_header(1));
+        payload.extend_from_slice(&0i16.to_be_bytes()); // color
+        payload.extend_from_slice(&1i16.to_be_bytes()); // style
+                                                        // scalars
+        payload.extend_from_slice(&0i32.to_be_bytes()); // compress
+        payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
+        payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
+        payload.extend_from_slice(&0i32.to_be_bytes()); // write_basket = 0
+        payload.extend_from_slice(&0i64.to_be_bytes()); // entry_number (i64, vers >= 10)
+        payload.extend_from_slice(&0i32.to_be_bytes()); // offset
+        payload.extend_from_slice(&1i32.to_be_bytes()); // max_baskets = 1
+        payload.extend_from_slice(&0i32.to_be_bytes()); // split_level
+        payload.extend_from_slice(&0i64.to_be_bytes()); // entries
+        payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
+        payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
+                                                        // 3 empty TObjArrays: branches, leaves, baskets
+                                                        // (vers 0: no Object field, no name field)
+        for _ in 0..3 {
+            payload.extend_from_slice(&vers0_header(0));
+            payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
+            payload.extend_from_slice(&0i32.to_be_bytes()); // low = 0
+        }
+        // basket_bytes / basket_entry / basket_seek: i8 + arrays of
+        // max_baskets (1) entries each
+        payload.push(1u8); // basket_bytes i8
+        payload.extend_from_slice(&0i32.to_be_bytes()); // 1 x i32
+        payload.push(1u8); // basket_entry i8
+        payload.extend_from_slice(&0i64.to_be_bytes()); // 1 x i64
+        payload.push(1u8); // basket_seek i8
+        payload.extend_from_slice(&0i64.to_be_bytes()); // 1 x i64
+                                                        // fname (string)
+        payload.push(0u8);
+
+        // TBranchElement payload: TBranch + class_name(string)
+        payload.push(0u8); // empty class_name
+                           // hdr.vers > 1 path: parent, clones, chksum, clsver(vers>=10)
+        payload.push(0u8); // parent string len = 0
+        payload.push(0u8); // clones string len = 0
+        payload.extend_from_slice(&0i32.to_be_bytes()); // chksum
+        payload.extend_from_slice(&0i16.to_be_bytes()); // clsver (vers >= 10)
+        payload.extend_from_slice(&0i32.to_be_bytes()); // id
+        payload.extend_from_slice(&0i32.to_be_bytes()); // btype
+        payload.extend_from_slice(&0i32.to_be_bytes()); // stype
+        payload.extend_from_slice(&0i32.to_be_bytes()); // max
+
+        // fBranchCount: masked byte-count word (kByteCountMask set, len 0)
+        // so read_object_any_into takes the vers > 0 path, then the
+        // kNewClassTag tag + "TObjArray" + object payload (vers-0 header +
+        // nobjs=0 + low=0) -> read_object_any_into returns Ok(Some(obj)),
+        // which used to trip the assert! in unmarshal.
+        payload.extend_from_slice(&0x4000_0000u32.to_be_bytes()); // bcnt + kByteCountMask
+        payload.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes()); // kNewClassTag
+        payload.extend_from_slice(b"TObjArray\0");
+        payload.extend_from_slice(&vers0_header(0));
+        payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
+        payload.extend_from_slice(&0i32.to_be_bytes()); // low = 0
+                                                        // fBranchCount2: null tag (kNullTag) is fine
+        payload.extend_from_slice(&0u32.to_be_bytes());
+
+        let mut r = RBuffer::new(&payload, 0);
+        let err = TBranchElement::new("TObject".to_string(), TBranch::default())
+            .unmarshal(&mut r)
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("fBranchCount"),
             "unexpected error: {err}"
         );
     }
