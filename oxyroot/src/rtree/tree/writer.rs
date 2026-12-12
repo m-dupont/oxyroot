@@ -26,7 +26,7 @@ file.close().expect("Can not close file");
  */
 
 pub struct WriterTree {
-    tree: Tree<WBranch<Box<dyn Marshaler>>>,
+    tree: Tree<WBranch>,
     callbacks: Vec<Box<dyn FnMut(StateCallBack)>>,
 }
 
@@ -99,8 +99,7 @@ impl WriterTree {
         T: Marshaler + 'static,
         S: AsRef<str>,
     {
-        let it = provider.map(|x| Box::new(x) as Box<dyn Marshaler>);
-        let wbranchwb = WBranch::new::<T>(name.as_ref(), it, self);
+        let wbranchwb = WBranch::new::<T>(name.as_ref(), provider, self);
         self.tree.branches.push(wbranchwb);
     }
 

@@ -1,5 +1,5 @@
 use crate::rbytes::wbuffer::WBuffer;
-use crate::rbytes::{Marshaler, MarshallerKind, RVersioner};
+use crate::rbytes::{MarshallerKind, RVersioner};
 use crate::rdict::streamers::make_streamer_for_marshaler_type;
 use crate::rtree::basket::Basket;
 use crate::rtree::branch::tbranch::{DEFAULT_BASKET_SIZE, DEFAULT_MAX_BASKETS};
@@ -7,32 +7,70 @@ use crate::rtree::branch::{TBranch, TBranchElement};
 use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::WriterTree;
 use crate::rtree::wbasket::{BasketBytesWritten, WBasket};
-use crate::{rvers, Branch, Named, Object, RootFile};
+use crate::{rvers, Branch, Marshaler, Named, Object, RootFile};
 use log::trace;
 use std::fmt::Debug;
 
-pub struct WBranch<T>
+/// Type-erased iterator of marshalable items for a single branch.
+///
+/// The underlying iterator and item type are erased **once per branch** when the
+/// branch is created (see [WBranch::new]), instead of boxing every entry into a
+/// boxed trait object. [marshal_next](MarshalerIter::marshal_next) pulls the next
+/// item from the iterator on the stack and marshals it directly into `w` through the
+/// branch's [Leaf] (preserving the `TLeafC`/`TLeafElement` bookkeeping of
+/// `Leaf::write_to_buffer`), returning the number of bytes written, or `Ok(None)`
+/// when the underlying iterator is exhausted.
+pub(crate) trait MarshalerIter {
+    fn marshal_next(
+        &mut self,
+        w: &mut WBuffer,
+        leaf: &mut Leaf,
+    ) -> crate::rbytes::Result<Option<i64>>;
+}
+
+/// Adapter erasing the item type of a typed iterator of [Marshaler] items.
+///
+/// The item is pulled on the stack and written through `leaf` without any
+/// per-entry heap allocation.
+struct TypedMarshalerIter<I>
 where
-    T: Marshaler,
+    I: Iterator,
+    I::Item: Marshaler,
 {
+    iter: I,
+}
+
+impl<I> MarshalerIter for TypedMarshalerIter<I>
+where
+    I: Iterator,
+    I::Item: Marshaler,
+{
+    fn marshal_next(
+        &mut self,
+        w: &mut WBuffer,
+        leaf: &mut Leaf,
+    ) -> crate::rbytes::Result<Option<i64>> {
+        let Some(item) = self.iter.next() else {
+            return Ok(None);
+        };
+        let n = leaf.write_to_buffer(w, &item)?;
+        Ok(Some(n))
+    }
+}
+
+pub struct WBranch {
     branch: Branch,
-    iterator: Box<dyn Iterator<Item = T>>,
+    iterator: Box<dyn MarshalerIter>,
     basket: Option<WBasket>,
 }
 
-impl<T> WBranch<T>
-where
-    T: Marshaler,
-{
+impl WBranch {
     pub fn branch(&self) -> &Branch {
         &self.branch
     }
 }
 
-impl<T> Debug for WBranch<T>
-where
-    T: Marshaler,
-{
+impl Debug for WBranch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let b = self.basket.as_ref().map(|b| &b.basket);
         f.debug_struct("WBranch")
@@ -42,13 +80,10 @@ where
     }
 }
 
-impl<T> WBranch<T>
-where
-    T: Marshaler + 'static,
-{
+impl WBranch {
     pub(crate) fn new<U>(
         name: &str,
-        it: impl Iterator<Item = T> + 'static,
+        it: impl Iterator<Item = U> + 'static,
         tree: &mut WriterTree,
     ) -> Self
     where
@@ -99,7 +134,7 @@ where
 
         let mut branch = Self {
             branch,
-            iterator: Box::new(it),
+            iterator: Box::new(TypedMarshalerIter { iter: it }),
             basket: None,
         };
         // branch.basket = Some(branch.create_new_basket(tree, None));
@@ -124,30 +159,32 @@ where
 
         let ident = format!("{}.a{}", self.branch.name(), self.branch.tbranch().entries);
         let tbranch = self.branch.tbranch_mut();
-        let ret = match self.iterator.next() {
-            Some(item) => {
-                // trace!(";WBranch.write.{ident}.item:{:?}", item);
+
+        // Pull the next item through the leaf first (it may return None). The
+        // basket offset bookkeeping then uses the buffer size captured right
+        // before the item bytes were written; `n` is the byte delta reported by
+        // the leaf, identical to sz_new - sz_old.
+        assert_eq!(tbranch.leaves.len(), 1);
+        let sz_old = basket.wbuf.len();
+        let ret = match self
+            .iterator
+            .marshal_next(&mut basket.wbuf, &mut tbranch.leaves[0])?
+        {
+            Some(n) => {
+                // trace!(";WBranch.write.{ident}.item:{:?}", n);
                 // self.branch.write(item);
                 tbranch.entries += 1;
                 tbranch.entry_number += 1;
 
-                let sz_old = basket.wbuf.len();
-                trace!(";WBranch.write.{ident}.sz_old:{:?}", sz_old);
                 basket.update(sz_old as i64)?;
 
-                assert_eq!(tbranch.leaves.len(), 1);
-
-                for leave in tbranch.leaves.iter_mut() {
-                    leave.write_to_buffer(&mut basket.wbuf, &item)?;
-                }
-
-                // basket.wbuf.write_object(&item).unwrap();
-                let sz_new = basket.wbuf.len();
-                trace!(";WBranch.write.{ident}.sz_new:{:?}", sz_new);
-                let n = (sz_new - sz_old) as i32;
+                let n = n as i32;
                 if n > basket.basket.nev_size {
                     basket.basket.nev_size = n;
                 }
+
+                let sz_new = basket.wbuf.len();
+                trace!(";WBranch.write.{ident}.sz_new:{:?}", sz_new);
 
                 if sz_new + n as usize >= tbranch.basket_size as usize {
                     self.flush(file)?;
@@ -227,10 +264,7 @@ where
     }
 }
 
-impl<T> Marshaler for WBranch<T>
-where
-    T: Marshaler,
-{
+impl Marshaler for WBranch {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
         let _len = w.len().saturating_sub(1);
         trace!(";WBranch.marshal.buf.pos:{:?}", w.pos());
@@ -243,29 +277,128 @@ where
     }
 }
 
-impl<T> Object for WBranch<T>
-where
-    T: Marshaler,
-{
+impl Object for WBranch {
     fn class(&self) -> &'_ str {
         self.branch.class()
     }
 }
 
-impl<T> Named for WBranch<T>
-where
-    T: Marshaler,
-{
+impl Named for WBranch {
     fn name(&self) -> &'_ str {
         self.branch.name()
     }
 }
 
-impl<T> RVersioner for WBranch<T>
-where
-    T: Marshaler,
-{
+impl RVersioner for WBranch {
     fn rversion(&self) -> i16 {
         rvers::BRANCH
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rtree::branch::tbranch::TBranch;
+
+    fn make_string_leaf() -> Leaf {
+        let mut b = TBranch::new("s".to_string());
+        b.named.name = "s".to_string();
+        Leaf::new::<String>(&b)
+    }
+
+    /// `TypedMarshalerIter` must pull items from the underlying iterator, marshal
+    /// them directly into the `WBuffer` through the leaf, and return `Ok(None)`
+    /// upon exhaustion, writing exactly the bytes `Leaf::write_to_buffer` would
+    /// have written for the same values.
+    #[test]
+    fn typed_marshaler_iter_marshals_items_until_exhaustion() {
+        let values: Vec<String> = vec![
+            String::new(),
+            "a".to_string(),
+            "hello world".to_string(),
+            "some longer string value for the leaf bookkeeping".to_string(),
+        ];
+
+        // reference: per-value byte sizes produced by the leaf path
+        // (Leaf::write_to_buffer), computed one value at a time.
+        let mut expected_sizes = Vec::new();
+        for v in values.iter() {
+            let mut ref_leaf = make_string_leaf();
+            let mut expected = WBuffer::new(0);
+            let n = ref_leaf.write_to_buffer(&mut expected, v).unwrap();
+            assert_eq!(
+                expected.p().len() as i64,
+                n,
+                "leaf byte count must match bytes written"
+            );
+            expected_sizes.push(n as usize);
+        }
+
+        // the iterator path shares one leaf across values (as WBranch::write does)
+        let mut iter = TypedMarshalerIter {
+            iter: values.iter().cloned(),
+        };
+        let mut leaf = make_string_leaf();
+        let mut w = WBuffer::new(0);
+        let mut count = 0;
+        let mut sizes = Vec::new();
+        while let Some(n) = iter.marshal_next(&mut w, &mut leaf).unwrap() {
+            count += 1;
+            sizes.push(n as usize);
+        }
+
+        assert_eq!(count, values.len(), "one item per input value");
+        assert_eq!(
+            w.p().len(),
+            sizes.iter().sum::<usize>(),
+            "total bytes written equals sum of per-item counts"
+        );
+        assert_eq!(
+            sizes, expected_sizes,
+            "per-item byte counts returned by marshal_next"
+        );
+    }
+
+    /// The leaf must receive the items in order and its `TLeafC` bookkeeping
+    /// (max / tleaf.len updates of `LeafC::write_to_buffer`) must be exercised
+    /// through the shared-leaf path without errors.
+    #[test]
+    fn typed_marshaler_iter_updates_leaf_bookkeeping() {
+        let values: Vec<String> = vec!["ab".to_string(), "abc".to_string(), "ab".to_string()];
+        let mut iter = TypedMarshalerIter {
+            iter: values.iter().cloned(),
+        };
+        let mut leaf = make_string_leaf();
+
+        let mut w = WBuffer::new(0);
+        let mut total = 0i64;
+        while let Some(n) = iter.marshal_next(&mut w, &mut leaf).unwrap() {
+            total += n;
+        }
+        assert_eq!(total as usize, w.p().len(), "sum of returned sizes");
+
+        match &leaf {
+            Leaf::C(_) => {
+                // TLeafC string leaf: etype is the size of the Rust String
+                // struct; the shared-leaf write path must have updated the
+                // leaf bookkeeping without errors (checked via write results).
+                assert_eq!(leaf.etype(), std::mem::size_of::<String>() as i32);
+            }
+            _ => panic!("expected a Leaf::C for String values"),
+        }
+    }
+
+    /// An exhausted iterator must keep returning `Ok(None)`.
+    #[test]
+    fn typed_marshaler_iter_exhaustion_is_stable() {
+        let mut iter = TypedMarshalerIter {
+            iter: [1i32].iter().copied(),
+        };
+        let mut leaf = Leaf::new::<i32>(&TBranch::new("i".to_string()));
+        let mut w = WBuffer::new(0);
+
+        assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_some());
+        assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_none());
+        assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_none());
     }
 }
