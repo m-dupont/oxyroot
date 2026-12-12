@@ -1293,6 +1293,422 @@ fn write_vec_bool_verified_by_root() -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Nested Vec<Vec<T>> branches (ROOT 6.32.24 `vector<vector<T>>`)
+// ---------------------------------------------------------------------------
+
+/// Write a `Vec<Vec<i32>>` branch and verify entry count + every nested value
+/// in `oxyroot` and in a ROOT 6.32.24 macro (`std::vector<std::vector<int>>*`).
+///
+/// Covers empty outer vectors, outer vectors containing an empty inner
+/// vector, jagged multi-element inner vectors, negative values and the
+/// `i32::MIN` / `i32::MAX` extremes.
+#[test]
+fn write_vec_vec_i32_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_vec_i32_verified_by_root")?;
+
+    /// Expected value of entry `i`: cycles through an empty outer vector, an
+    /// outer vector with one empty inner vector, jagged inner vectors with
+    /// negative values, and the i32 extremes.
+    fn expected(i: i32) -> Vec<Vec<i32>> {
+        match i % 4 {
+            0 => Vec::new(),
+            1 => vec![Vec::new()],
+            2 => (0..vec_len(i))
+                .map(|j| (0..=j as i32).map(|k| -(i * 13 + k)).collect::<Vec<i32>>())
+                .collect(),
+            _ => {
+                let mut v = vec![vec![i32::MIN, i32::MAX], vec![0]];
+                for j in 0..vec_len(i) {
+                    v.push(vec![i * 7 + j as i32, -(i * 3 + j as i32)]);
+                }
+                v
+            }
+        }
+    }
+
+    let n_entries = 24i32;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..n_entries).map(expected));
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
+    let vals: Vec<Vec<Vec<i32>>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<Vec<i32>>>()?
+        .collect();
+    assert_eq!(vals.len(), n_entries as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT 6.32.24 verification of every entry and every nested value.
+    //
+    // cling has no compiled CollectionProxy for `vector<vector<int>>`, so an
+    // interpreted macro must generate the dictionary first (the same call the
+    // ROOT-written reference fixture tests/stl_containers/stl_containers.C
+    // uses before its `Branch` call), otherwise `SetBranchAddress` refuses the
+    // branch address.
+    let mut m = verify_prelude("o.root", n_entries as i64);
+    m.push_str(
+        r#"   gInterpreter->GenerateDictionary("vector<vector<int> >", "vector");
+   std::vector<std::vector<int> > *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t kind = (Int_t)(i % 4);
+      Int_t nl = 0;
+      if (kind == 0) nl = 0;
+      else if (kind == 1) nl = 1;
+      else if (kind == 2) nl = (Int_t)(i % 5) + 1;
+      else nl = (Int_t)(i % 5) + 3;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      if (kind == 1) {
+         if ((Int_t)(*v)[0].size() != 0) {
+            printf("VERIFY: v_vec[%lld][0] size %d != 0\n", (Long64_t)i, (Int_t)(*v)[0].size());
+            gSystem->Exit(1);
+            return;
+         }
+      } else if (kind == 2) {
+         for (Int_t j = 0; j < nl; j++) {
+            Int_t nj = (Int_t)(*v)[j].size();
+            if (nj != j + 1) {
+               printf("VERIFY: v_vec[%lld][%d] size %d != %d\n", (Long64_t)i, j, nj, j + 1);
+               gSystem->Exit(1);
+               return;
+            }
+            for (Int_t k = 0; k < nj; k++) {
+               Int_t e = -((Int_t)i * 13 + k);
+               if ((*v)[j][k] != e) {
+                  printf("VERIFY: v_vec[%lld][%d][%d] = %d != %d\n", (Long64_t)i, j, k, (*v)[j][k], e);
+                  gSystem->Exit(1);
+                  return;
+               }
+            }
+         }
+      } else if (kind == 3) {
+         if ((Int_t)(*v)[0].size() != 2 || (*v)[0][0] != INT_MIN || (*v)[0][1] != INT_MAX) {
+            printf("VERIFY: v_vec[%lld][0] must be [INT_MIN, INT_MAX]\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+         }
+         if ((Int_t)(*v)[1].size() != 1 || (*v)[1][0] != 0) {
+            printf("VERIFY: v_vec[%lld][1] must be [0]\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+         }
+         for (Int_t j = 2; j < nl; j++) {
+            Int_t jj = j - 2;
+            Int_t nj = (Int_t)(*v)[j].size();
+            if (nj != 2) {
+               printf("VERIFY: v_vec[%lld][%d] size %d != 2\n", (Long64_t)i, j, nj);
+               gSystem->Exit(1);
+               return;
+            }
+            Int_t e0 = (Int_t)i * 7 + jj;
+            Int_t e1 = -((Int_t)i * 3 + jj);
+            if ((*v)[j][0] != e0 || (*v)[j][1] != e1) {
+               printf("VERIFY: v_vec[%lld][%d] = (%d, %d) != (%d, %d)\n", (Long64_t)i, j, (*v)[j][0], (*v)[j][1], e0, e1);
+               gSystem->Exit(1);
+               return;
+            }
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// Write a `Vec<Vec<f64>>` branch and verify entry count + every nested value
+/// in `oxyroot` and in a ROOT 6.32.24 macro
+/// (`std::vector<std::vector<double>>*`).
+///
+/// Covers empty outer vectors, outer vectors containing an empty inner
+/// vector, jagged inner lengths and exactly-representable floating-point
+/// values (so both sides can compare exactly).
+#[test]
+fn write_vec_vec_f64_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_vec_f64_verified_by_root")?;
+
+    /// Expected value of entry `i`: cycles through an empty outer vector, an
+    /// outer vector with one empty inner vector, and jagged inner vectors of
+    /// exactly-representable doubles (quarters).
+    fn expected(i: i32) -> Vec<Vec<f64>> {
+        match i % 3 {
+            0 => Vec::new(),
+            1 => vec![Vec::new()],
+            _ => (0..vec_len(i))
+                .map(|j| {
+                    (0..=j as i32)
+                        .map(|k| ((i * 7 + k) as f64) * 0.25)
+                        .collect::<Vec<f64>>()
+                })
+                .collect(),
+        }
+    }
+
+    let n_entries = 24i32;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..n_entries).map(expected));
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
+    let vals: Vec<Vec<Vec<f64>>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<Vec<f64>>>()?
+        .collect();
+    assert_eq!(vals.len(), n_entries as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT 6.32.24 verification of every entry and every nested value.
+    //
+    // cling has no compiled CollectionProxy for `vector<vector<double>>`, so
+    // an interpreted macro must generate the dictionary first (the same call
+    // the ROOT-written reference fixture tests/stl_containers/stl_containers.C
+    // uses before its `Branch` call).
+    let mut m = verify_prelude("o.root", n_entries as i64);
+    m.push_str(
+        r#"   gInterpreter->GenerateDictionary("vector<vector<double> >", "vector");
+   std::vector<std::vector<double> > *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t kind = (Int_t)(i % 3);
+      Int_t nl = 0;
+      if (kind == 0) nl = 0;
+      else if (kind == 1) nl = 1;
+      else nl = (Int_t)(i % 5) + 1;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      if (kind == 1) {
+         if ((Int_t)(*v)[0].size() != 0) {
+            printf("VERIFY: v_vec[%lld][0] size %d != 0\n", (Long64_t)i, (Int_t)(*v)[0].size());
+            gSystem->Exit(1);
+            return;
+         }
+      } else if (kind == 2) {
+         for (Int_t j = 0; j < nl; j++) {
+            Int_t nj = (Int_t)(*v)[j].size();
+            if (nj != j + 1) {
+               printf("VERIFY: v_vec[%lld][%d] size %d != %d\n", (Long64_t)i, j, nj, j + 1);
+               gSystem->Exit(1);
+               return;
+            }
+            for (Int_t k = 0; k < nj; k++) {
+               Double_t e = ((Double_t)i * 7 + k) * 0.25;
+               if (TMath::Abs((*v)[j][k] - e) > 1e-12) {
+                  printf("VERIFY: v_vec[%lld][%d][%d] = %g != %g\n", (Long64_t)i, j, k, (*v)[j][k], e);
+                  gSystem->Exit(1);
+                  return;
+               }
+            }
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
+/// Write a `Vec<Vec<String>>` branch and verify entry count + every nested
+/// string in `oxyroot` and in a ROOT 6.32.24 macro
+/// (`std::vector<std::vector<std::string>>*`).
+///
+/// Covers empty outer vectors, outer vectors containing an empty inner
+/// vector, empty strings, plain ASCII and multi-byte UTF-8 strings (compared
+/// byte for byte on the ROOT side).
+#[test]
+fn write_vec_vec_string_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_vec_vec_string_verified_by_root")?;
+
+    /// Expected value of entry `i`: cycles through an empty outer vector, an
+    /// outer vector with one empty inner vector, inner vectors of empty
+    /// strings, and inner vectors of ASCII / multi-byte UTF-8 strings.
+    fn expected(i: i32) -> Vec<Vec<String>> {
+        match i % 4 {
+            0 => Vec::new(),
+            1 => vec![Vec::new()],
+            2 => vec![vec![String::new(), String::new()]],
+            _ => {
+                let mut v = vec![vec![String::new()]];
+                for j in 0..vec_len(i) {
+                    v.push(vec![
+                        format!("s{}-{}", i, j),
+                        "\u{e9}\u{4e2d}\u{1f600}".to_string(),
+                    ]);
+                }
+                v
+            }
+        }
+    }
+
+    let n_entries = 20i32;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch("v_vec", (0..n_entries).map(expected));
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
+    let vals: Vec<Vec<Vec<String>>> = tree
+        .branch("v_vec")
+        .context("no branch v_vec")?
+        .as_iter::<Vec<Vec<String>>>()?
+        .collect();
+    assert_eq!(vals.len(), n_entries as usize);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT 6.32.24 verification of every entry and every nested string,
+    // compared byte for byte so the UTF-8 encoding is checked exactly.
+    //
+    // cling has no compiled CollectionProxy for `vector<vector<string>>`, so
+    // an interpreted macro must generate the dictionary first (the same call
+    // the ROOT-written reference fixture tests/stl_containers/stl_containers.C
+    // uses before its `Branch` call), otherwise `SetBranchAddress` refuses the
+    // branch address.
+    let mut m = verify_prelude("o.root", n_entries as i64);
+    m.push_str(
+        r#"   gInterpreter->GenerateDictionary("vector<vector<string> >", "vector;string");
+   std::vector<std::vector<std::string> > *v = 0;
+   tree->SetBranchAddress("v_vec", &v);
+   const char *utf8 = "\xc3\xa9\xe4\xb8\xad\xf0\x9f\x98\x80";
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      if (!v) {
+         printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Int_t kind = (Int_t)(i % 4);
+      Int_t nl = 0;
+      if (kind == 0) nl = 0;
+      else if (kind == 1) nl = 1;
+      else if (kind == 2) nl = 1;
+      else nl = (Int_t)(i % 5) + 2;
+      if ((Int_t)v->size() != nl) {
+         printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v->size(), nl);
+         gSystem->Exit(1);
+         return;
+      }
+      if (kind == 1) {
+         if ((Int_t)(*v)[0].size() != 0) {
+            printf("VERIFY: v_vec[%lld][0] size %d != 0\n", (Long64_t)i, (Int_t)(*v)[0].size());
+            gSystem->Exit(1);
+            return;
+         }
+      } else if (kind == 2) {
+         if ((Int_t)(*v)[0].size() != 2) {
+            printf("VERIFY: v_vec[%lld][0] size %d != 2\n", (Long64_t)i, (Int_t)(*v)[0].size());
+            gSystem->Exit(1);
+            return;
+         }
+         for (Int_t k = 0; k < 2; k++) {
+            if ((*v)[0][k] != std::string("")) {
+               printf("VERIFY: v_vec[%lld][0][%d] = '%s' != ''\n", (Long64_t)i, k, (*v)[0][k].c_str());
+               gSystem->Exit(1);
+               return;
+            }
+         }
+      } else if (kind == 3) {
+         if ((Int_t)(*v)[0].size() != 1 || (*v)[0][0] != std::string("")) {
+            printf("VERIFY: v_vec[%lld][0] must be ['']\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+         }
+         for (Int_t j = 1; j < nl; j++) {
+            Int_t jj = j - 1;
+            Int_t nj = (Int_t)(*v)[j].size();
+            if (nj != 2) {
+               printf("VERIFY: v_vec[%lld][%d] size %d != 2\n", (Long64_t)i, j, nj);
+               gSystem->Exit(1);
+               return;
+            }
+            std::string e0 = Form("s%d-%d", (Int_t)i, jj);
+            if ((*v)[j][0] != e0) {
+               printf("VERIFY: v_vec[%lld][%d][0] = '%s' != '%s'\n", (Long64_t)i, j, (*v)[j][0].c_str(), e0.c_str());
+               gSystem->Exit(1);
+               return;
+            }
+            if ((*v)[j][1] != std::string(utf8)) {
+               printf("VERIFY: v_vec[%lld][%d][1] = '%s' != '%s'\n", (Long64_t)i, j, (*v)[j][1].c_str(), utf8);
+               gSystem->Exit(1);
+               return;
+            }
+         }
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
 /// LZMA (`207`) compression on write.
 ///
 /// Known oxyroot gap: `RootFile::set_compression` rejects algorithm 2 with

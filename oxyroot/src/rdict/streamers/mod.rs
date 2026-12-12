@@ -128,4 +128,51 @@ mod tests {
         assert_eq!(stl.element.name(), "vector<bool>");
         assert_eq!(stl.element.ename, "vector<bool>");
     }
+
+    /// `make_streamer_for_marshaler_type` must succeed (no panic) for nested
+    /// `Vec<Vec<T>>` and produce a `TStreamerSTL` with `vtype = STLvector`
+    /// and `ctype = EnumNamed::Object` (61), matching ROOT 6.32.24: the
+    /// `vector<vector<int> >` StreamerInfo observed in
+    /// tests/stl_containers/stl_containers.root carries one TStreamerSTL
+    /// element with fSTLtype = 1 (kSTLvector) and fCtype = 61 (kObject),
+    /// because the collection proxy's value class (`vector<int>`) is a
+    /// non-pointer class (TStreamerElement.cxx proxy constructor).
+    #[test]
+    fn make_streamer_for_nested_vec_matches_root_6_32_24() {
+        // Vec<Vec<i32>>: element class_name "vector<int32_t>" must resolve
+        // to Object (61) instead of panicking in EnumNamed::from_string.
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<i32>>>();
+        assert_eq!(si.name(), "vector<vector<int32_t>>");
+        let (stl, _) = single_stl(&si);
+        assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
+        assert_eq!(
+            stl.ctype,
+            Enum::Named(EnumNamed::Object),
+            "vector<vector<int32_t>> ctype must be kObject (61) as written by ROOT"
+        );
+        assert_eq!(stl.element.name(), "vector<vector<int32_t>>");
+        assert_eq!(stl.element.ename, "vector<vector<int32_t>>");
+
+        // Vec<Vec<f64>>
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<f64>>>();
+        assert_eq!(si.name(), "vector<vector<double>>");
+        let (stl, _) = single_stl(&si);
+        assert_vtype_is_stl_vector(&stl.vtype);
+        assert_eq!(
+            stl.ctype,
+            Enum::Named(EnumNamed::Object),
+            "vector<vector<double>> ctype must be kObject (61) as written by ROOT"
+        );
+
+        // Vec<Vec<String>>
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<String>>>();
+        assert_eq!(si.name(), "vector<vector<string>>");
+        let (stl, _) = single_stl(&si);
+        assert_vtype_is_stl_vector(&stl.vtype);
+        assert_eq!(
+            stl.ctype,
+            Enum::Named(EnumNamed::Object),
+            "vector<vector<string>> ctype must be kObject (61) as written by ROOT"
+        );
+    }
 }

@@ -167,6 +167,25 @@ impl EnumNamed {
             // fCtype = 61). The kSTLstring (365) ctype belongs to the separate
             // TStreamerSTLstring streamer used for bare `std::string` members.
             "string" => Ok(EnumNamed::Object),
+            // Element class names of a nested STL vector (`vector<vector<T>>`
+            // and deeper) are themselves `vector<...>` templates. ROOT 6.32.24
+            // streams such members with a single TStreamerSTL whose fCtype is
+            // kObject (61): the TStreamerSTL proxy constructor
+            // (core/meta/src/TStreamerElement.cxx) sets
+            // `fCtype = TVirtualStreamerInfo::kObject` whenever the collection
+            // proxy has a (non-pointer) value class, and the value class of
+            // `vector<vector<T>>` is the class `vector<T>`; the string
+            // constructor reaches the same result because
+            // `TClass::GetClass("vector<T>")` resolves to the emulated
+            // collection class. Observed in ROOT-written files
+            // (tests/stl_containers/stl_containers.root): the
+            // `vector<vector<int> >` StreamerInfo carries one TStreamerSTL
+            // element with fSTLtype = 1 (kSTLvector) and fCtype = 61
+            // (kObject). The strict guard requires both the `vector<` prefix
+            // and the closing `>` so that every nesting level is accepted
+            // while malformed names (e.g. "vector<int") still fall through to
+            // the `unimplemented!` arm below.
+            s if s.starts_with("vector<") && s.ends_with('>') => Ok(EnumNamed::Object),
             _ => unimplemented!("{} not implemented", s),
         }
     }
@@ -348,5 +367,59 @@ mod tests {
         // sanity: the mapped values match the ROOT ctype integers
         assert_eq!(EnumNamed::Bool.to_i32().unwrap(), 18);
         assert_eq!(EnumNamed::Object.to_i32().unwrap(), 61);
+    }
+
+    /// Nested STL vector element class names (the `class_name` carried by
+    /// `MarshallerKindStd::Vector` for `Vec<Vec<T>>` and deeper, and the
+    /// `Vec<T>::class_name()` of the outer container) must map to
+    /// `EnumNamed::Object` (61) without panicking: ROOT 6.32.24 writes a
+    /// single `TStreamerSTL` with `fCtype = kObject` for `vector<vector<T>>`
+    /// members (observed in tests/stl_containers/stl_containers.root:
+    /// `vector<vector<int> >` -> fSTLtype = 1, fCtype = 61).
+    ///
+    /// The guard is strict (`starts_with("vector<") && ends_with('>')`):
+    /// well-formed names of any nesting depth are accepted, while malformed
+    /// names such as `"vector<int"` (no closing `>`) must still hit the
+    /// `unimplemented!` arm.
+    #[test]
+    fn from_string_maps_nested_vector_element_names_to_object() {
+        // flat vector element names (as produced for Vec<Vec<T>> branches)
+        for name in ["vector<int32_t>", "vector<double>", "vector<string>"] {
+            assert_eq!(
+                EnumNamed::from_string(name).unwrap(),
+                EnumNamed::Object,
+                "{:?} must map to EnumNamed::Object (61)",
+                name
+            );
+        }
+        // nested vector class names of any depth
+        for name in [
+            "vector<vector<int32_t>>",
+            "vector<vector<double>>",
+            "vector<vector<string>>",
+            "vector<vector<vector<int32_t>>>",
+        ] {
+            assert_eq!(
+                EnumNamed::from_string(name).unwrap(),
+                EnumNamed::Object,
+                "{:?} must map to EnumNamed::Object (61)",
+                name
+            );
+        }
+        // strictness: a malformed name without ANY closing '>' must NOT be
+        // accepted by the vector guard (it falls through to unimplemented!);
+        // assert the guard condition directly for such inputs, since
+        // from_string would panic on them.
+        assert!(!("vector<int".starts_with("vector<") && "vector<int".ends_with('>')));
+        assert!(
+            !("vector<vector<int32_t".starts_with("vector<")
+                && "vector<vector<int32_t".ends_with('>'))
+        );
+        // the well-formed forms of the same names DO satisfy the guard
+        assert!("vector<int32_t>".starts_with("vector<") && "vector<int32_t>".ends_with('>'));
+        assert!(
+            "vector<vector<int32_t>>".starts_with("vector<")
+                && "vector<vector<int32_t>>".ends_with('>')
+        );
     }
 }
