@@ -469,20 +469,14 @@ impl<'a> RBuffer<'a> {
 
         // trace!("read_string: buf = {:?}", buf);
 
-        if let Ok(s) = from_utf8(buf) {
-            // trace!("read_string = {}", s);
-            return Ok(s);
-        }
-        Ok("")
+        let s = from_utf8(buf)?;
+        // trace!("read_string = {}", s);
+        Ok(s)
     }
 
     pub fn read_cstring(&mut self, n: usize) -> Result<&'a str> {
         let buf = self.r.extract_until(n, |a| *a == 0)?;
-        if let Ok(s) = from_utf8(buf) {
-            return Ok(s);
-        }
-
-        Ok("")
+        Ok(from_utf8(buf)?)
     }
 
     pub(crate) fn read_header(&mut self, class: &str) -> crate::rbytes::Result<Header> {
@@ -692,6 +686,68 @@ mod tests {
             let i = buffer.read_i32()?;
             assert_eq!(i, r);
         }
+
+        Ok(())
+    }
+
+    #[test]
+    fn read_string_utf8() -> Result<()> {
+        // valid empty string (length byte 0)
+        let mut r = RBuffer::new(&[0x00], 0);
+        assert_eq!(r.read_string()?, "");
+
+        // valid ASCII
+        let mut r = RBuffer::new(&[5, b'h', b'e', b'l', b'l', b'o'], 0);
+        assert_eq!(r.read_string()?, "hello");
+
+        // valid multi-byte UTF-8: "é" is 0xc3 0xa9, "€" is 0xe2 0x82 0xac
+        let mut r = RBuffer::new(&[5, 0xc3, 0xa9, 0xe2, 0x82, 0xac], 0);
+        assert_eq!(r.read_string()?, "é€");
+
+        // large string path (length byte 255 followed by a u32 length)
+        let mut r = RBuffer::new(&[255, 0, 0, 0, 2, b'h', b'i'], 0);
+        assert_eq!(r.read_string()?, "hi");
+
+        // invalid UTF-8 returns Err instead of silently returning ""
+        let mut r = RBuffer::new(&[2, 0xff, 0xfe], 0);
+        let err = r.read_string().unwrap_err();
+        assert!(
+            matches!(err, Error::Utf8(_)),
+            "expected Error::Utf8, got {err:?}"
+        );
+
+        // invalid UTF-8 on the large-string path too
+        let mut r = RBuffer::new(&[255, 0, 0, 0, 1, 0xff], 0);
+        let err = r.read_string().unwrap_err();
+        assert!(
+            matches!(err, Error::Utf8(_)),
+            "expected Error::Utf8, got {err:?}"
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn read_cstring_utf8() -> Result<()> {
+        // valid empty string (immediate NUL)
+        let mut r = RBuffer::new(&[0x00], 0);
+        assert_eq!(r.read_cstring(80)?, "");
+
+        // valid ASCII terminated by NUL within the limit
+        let mut r = RBuffer::new(&[b'h', b'i', 0x00, 0xff], 0);
+        assert_eq!(r.read_cstring(80)?, "hi");
+
+        // valid multi-byte UTF-8
+        let mut r = RBuffer::new(&[0xc3, 0xa9, 0x00], 0);
+        assert_eq!(r.read_cstring(80)?, "é");
+
+        // invalid UTF-8 returns Err instead of silently returning ""
+        let mut r = RBuffer::new(&[0xff, 0xfe, 0x00], 0);
+        let err = r.read_cstring(80).unwrap_err();
+        assert!(
+            matches!(err, Error::Utf8(_)),
+            "expected Error::Utf8, got {err:?}"
+        );
 
         Ok(())
     }

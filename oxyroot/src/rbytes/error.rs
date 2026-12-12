@@ -23,6 +23,7 @@ pub enum Error {
     },
 
     RbufferExtractAsArrayNotPossible(TryFromSliceError),
+    Utf8(std::str::Utf8Error),
     RMeta(crate::rmeta::CantMakeError),
     RTypes(crate::rtypes::error::Error),
     TryFromInt(TryFromIntError),
@@ -35,6 +36,12 @@ impl std::fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+impl From<std::str::Utf8Error> for Error {
+    fn from(e: std::str::Utf8Error) -> Self {
+        Error::Utf8(e)
+    }
+}
 
 impl From<TryFromSliceError> for Error {
     fn from(e: TryFromSliceError) -> Self {
