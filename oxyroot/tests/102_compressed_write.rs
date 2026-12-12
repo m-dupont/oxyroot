@@ -1,0 +1,246 @@
+//! End-to-end test for ROOT-compatible zlib compression on write
+//! (`rcompress::compress` wired into `Key` / `RootFile`).
+//!
+//! Writes the same `TTree` (primitives + vectors, 1000+ entries) twice:
+//! once with zlib compression enabled (`set_compression`) and once
+//! uncompressed, then asserts
+//! - the compressed file is strictly smaller than the uncompressed one,
+//! - `oxyroot` reads back every branch value exactly,
+//! - a ROOT 6.32.24 macro opens the compressed file, checks the entry count
+//!   and every branch value, and exits non-zero on any mismatch, and that
+//!   the `root` process exits with status 0.
+
+use anyhow::{anyhow, Context, Result};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const OUT_DIR: &str = "/tmp/rust/compressed_write";
+const N: i32 = 2000;
+
+fn make_vec(i: i32) -> Vec<i32> {
+    // highly compressible, deterministic content
+    (0..(i % 8) + 1).map(|j| (i * 31 + j * 7) % 1000).collect()
+}
+
+fn expected_i32(i: i32) -> i32 {
+    (i * 13) % 997
+}
+
+fn expected_f64(i: i32) -> f64 {
+    (i as f64) * 0.5 + 1.25
+}
+
+fn write_tree(path: &Path, compression: Option<i32>) -> Result<()> {
+    let mut f =
+        oxyroot::RootFile::create(path).with_context(|| format!("create {}", path.display()))?;
+    if let Some(c) = compression {
+        f.set_compression(c)
+            .with_context(|| format!("set_compression({})", c))?;
+    }
+
+    let mut tree = oxyroot::WriterTree::new("mytree");
+    tree.new_branch("v_i32", (0..N).map(expected_i32));
+    tree.new_branch("v_f64", (0..N).map(expected_f64));
+    tree.new_branch("v_vec", (0..N).map(make_vec));
+
+    tree.write(&mut f)?;
+    f.close()?;
+    Ok(())
+}
+
+fn read_back_and_verify(path: &Path) -> Result<()> {
+    let mut f =
+        oxyroot::RootFile::open(path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(
+        tree.entries(),
+        N.into(),
+        "entry count in {}",
+        path.display()
+    );
+
+    let ints: Vec<i32> = tree
+        .branch("v_i32")
+        .ok_or_else(|| anyhow!("no branch v_i32 in {}", path.display()))?
+        .as_iter::<i32>()?
+        .collect();
+    let floats: Vec<f64> = tree
+        .branch("v_f64")
+        .ok_or_else(|| anyhow!("no branch v_f64 in {}", path.display()))?
+        .as_iter::<f64>()?
+        .collect();
+    let vecs: Vec<Vec<i32>> = tree
+        .branch("v_vec")
+        .ok_or_else(|| anyhow!("no branch v_vec in {}", path.display()))?
+        .as_iter::<Vec<i32>>()?
+        .collect();
+
+    for (i, entry) in ints.iter().enumerate() {
+        assert_eq!(*entry, expected_i32(i as i32), "v_i32[{}]", i);
+    }
+    for (i, entry) in floats.iter().enumerate() {
+        assert!(
+            (*entry - expected_f64(i as i32)).abs() < 1e-12,
+            "v_f64[{}] = {} != {}",
+            i,
+            entry,
+            expected_f64(i as i32)
+        );
+    }
+    for (i, entry) in vecs.iter().enumerate() {
+        assert_eq!(entry, &make_vec(i as i32), "v_vec[{}]", i);
+    }
+    Ok(())
+}
+
+fn write_verify_macro(dir: &Path) -> Result<PathBuf> {
+    let macro_path = dir.join("verify.C");
+    let file_path = dir.join("compressed.root");
+    let file_path_str = file_path.display().to_string();
+    let content = format!(
+        r#"{{
+    TFile *file = TFile::Open("{path}", "READ");
+    if (!file || file->IsZombie()) {{
+        printf("VERIFY: cannot open %s\n", "{path}");
+        gSystem->Exit(1);
+        return;
+    }}
+    TTree *tree = (TTree*)file->Get("mytree");
+    if (!tree) {{
+        printf("VERIFY: no tree mytree\n");
+        gSystem->Exit(1);
+        return;
+    }}
+    if (tree->GetEntries() != {n}) {{
+        printf("VERIFY: entry count %lld != %d\n", (Long64_t)tree->GetEntries(), {n});
+        gSystem->Exit(1);
+        return;
+    }}
+    Int_t v_i32 = 0;
+    Double_t v_f64 = 0;
+    vector<int> *v_vec = 0;
+    tree->SetBranchAddress("v_i32", &v_i32);
+    tree->SetBranchAddress("v_f64", &v_f64);
+    tree->SetBranchAddress("v_vec", &v_vec);
+    for (Long64_t i = 0; i < tree->GetEntries(); i++) {{
+        if (tree->GetEntry(i) <= 0) {{
+            printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+        }}
+        Int_t ei = (Int_t)((i * 13) % 997);
+        if (v_i32 != ei) {{
+            printf("VERIFY: v_i32[%lld] = %d != %d\n", (Long64_t)i, v_i32, ei);
+            gSystem->Exit(1);
+            return;
+        }}
+        Double_t ef = (Double_t)i * 0.5 + 1.25;
+        if (TMath::Abs(v_f64 - ef) > 1e-12) {{
+            printf("VERIFY: v_f64[%lld] = %g != %g\n", (Long64_t)i, v_f64, ef);
+            gSystem->Exit(1);
+            return;
+        }}
+        if (!v_vec) {{
+            printf("VERIFY: v_vec[%lld] is null\n", (Long64_t)i);
+            gSystem->Exit(1);
+            return;
+        }}
+        Int_t nv = (i % 8) + 1;
+        if ((Int_t)v_vec->size() != nv) {{
+            printf("VERIFY: v_vec[%lld] size %d != %d\n", (Long64_t)i, (Int_t)v_vec->size(), nv);
+            gSystem->Exit(1);
+            return;
+        }}
+        for (Int_t j = 0; j < nv; j++) {{
+            Int_t ev = (Int_t)(((i * 31 + j * 7) % 1000));
+            if ((*v_vec)[j] != ev) {{
+                printf("VERIFY: v_vec[%lld][%d] = %d != %d\n", (Long64_t)i, j, (*v_vec)[j], ev);
+                gSystem->Exit(1);
+                return;
+            }}
+        }}
+    }}
+    printf("VERIFY: OK\n");
+    file->Close();
+}}
+"#,
+        path = file_path_str,
+        n = N,
+    );
+    fs::write(&macro_path, content)?;
+    Ok(macro_path)
+}
+
+fn run_root_macro(macro_path: &Path) -> Result<()> {
+    let out = Command::new("root")
+        .args(["-l", "-b", "-q"])
+        .arg(macro_path)
+        .output()
+        .context("run root -l -b -q verify.C")?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "root macro failed (status {:?})\nstdout:\n{}\nstderr:\n{}",
+        out.status.code(),
+        stdout,
+        stderr
+    );
+    assert!(
+        stdout.contains("VERIFY: OK"),
+        "root macro did not report OK\nstdout:\n{}\nstderr:\n{}",
+        stdout,
+        stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
+    // clean previous runs
+    let _ = fs::remove_dir_all(OUT_DIR);
+    fs::create_dir_all(OUT_DIR)?;
+
+    let compressed_path = PathBuf::from(OUT_DIR).join("compressed.root");
+    let uncompressed_path = PathBuf::from(OUT_DIR).join("uncompressed.root");
+
+    // zlib level 1 (explicit algorithm 1)
+    write_tree(&compressed_path, Some(101))?;
+    // same tree, no compression
+    write_tree(&uncompressed_path, Some(0))?;
+
+    let compressed_size = fs::metadata(&compressed_path)?.len();
+    let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
+    assert!(
+        compressed_size < uncompressed_size,
+        "compressed {} >= uncompressed {}",
+        compressed_size,
+        uncompressed_size
+    );
+
+    // oxyroot must read back exact values
+    read_back_and_verify(&compressed_path)?;
+    read_back_and_verify(&uncompressed_path)?;
+
+    // ROOT 6.32.24 must read back exact values too
+    let macro_path = write_verify_macro(Path::new(OUT_DIR))?;
+    run_root_macro(&macro_path)?;
+
+    // keep artifacts for manual inspection when requested
+    if std::env::var("OXYROOT_KEEP_COMPRESSED_ARTIFACTS").is_ok() {
+        eprintln!("keeping artifacts in {}", OUT_DIR);
+        return Ok(());
+    }
+
+    // also verify with a second compression level (legacy alg 0, level 6)
+    let legacy_path = PathBuf::from(OUT_DIR).join("legacy.root");
+    write_tree(&legacy_path, Some(6))?;
+    let legacy_size = fs::metadata(&legacy_path)?.len();
+    assert!(legacy_size < uncompressed_size);
+    read_back_and_verify(&legacy_path)?;
+
+    // cleanup temp files
+    fs::remove_dir_all(OUT_DIR)?;
+    Ok(())
+}

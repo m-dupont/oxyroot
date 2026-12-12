@@ -16,6 +16,7 @@ use crate::rbytes::{Marshaler, StreamerInfoContext};
 use crate::rcont::list::{ReaderList, WriterList};
 use crate::rdict::streamers::db::streamer_info_from;
 use crate::rdict::{Streamer, StreamerInfo, Visitor};
+use crate::riofs;
 use crate::riofs::blocks::{FreeList, FreeSegments};
 use crate::riofs::consts::kStartBigFile;
 use crate::riofs::dir::TDirectoryFile;
@@ -258,6 +259,11 @@ impl RootFile {
             &mut f,
         )?;
 
+        // The TFile header key must stay uncompressed regardless of the
+        // compression setting: it is read first and ROOT writes it raw.
+        let saved_compression = f.header.compression;
+        f.header.compression = 0;
+
         f.header.n_bytes_name = key.key_len() + name_len;
         trace!(
             ";RootFile.create.f.header.n_bytes_name:{}",
@@ -283,7 +289,44 @@ impl RootFile {
 
         key.write_to_file(f.writer()?)?;
 
+        f.header.compression = saved_compression;
+
         Ok(f)
+    }
+
+    /// Set the compression setting used when writing this file, in the ROOT
+    /// `fCompress` convention: `alg = settings / 100`, `level = settings % 100`
+    /// (clamped to 9). `settings <= 0` disables compression. Algorithm `0`
+    /// (ROOT legacy zlib, e.g. `1`) and algorithm `1` (explicit zlib,
+    /// `101..=109`) select zlib compression; any other algorithm with a
+    /// non-zero level is rejected with
+    /// [`crate::rcompress::Error::UnsupportedCompressionAlgorithm`] on write.
+    ///
+    /// This is strictly additive: [`RootFile::create`] keeps its default
+    /// setting (`1`, ROOT legacy zlib).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::riofs::Error::RCompress`] if the setting is invalid
+    /// (algorithm outside `0..=5`, or a non-zlib algorithm with a non-zero
+    /// level).
+    pub fn set_compression(&mut self, settings: i32) -> riofs::Result<()> {
+        if settings > 0 {
+            let alg = settings / 100;
+            let level = settings % 100;
+            if !(0..=5).contains(&alg) {
+                return Err(Error::RCompress(
+                    crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
+                ));
+            }
+            if level > 0 && alg != 0 && alg != 1 {
+                return Err(Error::RCompress(
+                    crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
+                ));
+            }
+        }
+        self.header.compression = settings;
+        Ok(())
     }
 
     pub(crate) fn put<T>(&mut self, name: &str, obj: &T) -> Result<()>
@@ -987,7 +1030,7 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 
 #[cfg(test)]
 mod tests {
-    use super::{RootFileReader, RootFileStreamerInfoContext};
+    use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
     use crate::rdict::StreamerInfo;
 
     /// Pushing into a `RootFileStreamerInfoContext` that has clones must not
@@ -1052,5 +1095,46 @@ mod tests {
 
         let last_magic = clones[2047].clone().read_at(0, 4).expect("last clone read");
         assert_eq!(&last_magic, b"root");
+    }
+
+    /// `RootFile::set_compression` must return `Err(RCompress(..))` — never
+    /// panic or assert — when rejecting a non-zlib algorithm with a non-zero
+    /// level or an out-of-range algorithm, and must leave the setting
+    /// unchanged on rejection.
+    #[test]
+    fn set_compression_rejects_unsupported_algorithms_with_err() {
+        let mut f = RootFile::default();
+
+        // non-zlib algorithms with level > 0: 201 (LZMA), 401 (LZ4),
+        // 501 (ZSTD), 207, 305 (OldCompression), 601 (unknown alg)
+        for settings in [201, 207, 305, 401, 501, 601] {
+            let err = f.set_compression(settings).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    crate::riofs::Error::RCompress(
+                        crate::rcompress::Error::UnsupportedCompressionAlgorithm(_)
+                    )
+                ),
+                "settings {} -> {:?}",
+                settings,
+                err
+            );
+            // the rejected setting must not have been applied
+            assert_eq!(
+                f.compression(),
+                0,
+                "settings {} must not be applied",
+                settings
+            );
+        }
+
+        // accepted settings: 0/-1 (off), legacy zlib 1/6, explicit zlib
+        // 100 (level 0), 101, 109
+        for settings in [-1, 0, 1, 6, 100, 101, 109] {
+            f.set_compression(settings)
+                .unwrap_or_else(|e| panic!("settings {} must be accepted: {:?}", settings, e));
+            assert_eq!(f.compression(), settings);
+        }
     }
 }

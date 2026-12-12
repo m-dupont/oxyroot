@@ -1,6 +1,8 @@
 use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use lz4::block::decompress_to_buffer as LZ4_decompress_to_buffer;
-use std::io::Read;
+use std::io::{Read, Write};
 use xz2::read::XzDecoder;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -8,12 +10,21 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
+    /// The requested compression algorithm is not supported on write.
+    UnsupportedCompressionAlgorithm(i32),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Io(e) => write!(f, "IO error in rcompress: {}", e),
+            Error::UnsupportedCompressionAlgorithm(alg) => {
+                write!(
+                    f,
+                    "rcompress: compression algorithm {} is not supported on write",
+                    alg
+                )
+            }
         }
     }
 }
@@ -22,6 +33,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(e) => Some(e),
+            Error::UnsupportedCompressionAlgorithm(_) => None,
         }
     }
 }
@@ -40,7 +52,6 @@ const HEADER_SIZE: usize = 9;
 // - the size of the compressed data
 // where each size is saved on 3 bytes, the maximal size
 // of each block can not be bigger than 16Mb.
-#[allow(dead_code)]
 const K_MAX_COMPRESSED_BLOCK_SIZE: usize = 0xffffff;
 
 #[allow(dead_code)]
@@ -177,32 +188,93 @@ fn root_compress_algo_level(algo: i32) -> (Kind, i32) {
     (kind, level)
 }
 
+/// Write the 9-byte ROOT zlib block header (see `R__zipZLIB`,
+/// core/zip/src/RZip.cxx): 'Z', 'L', Z_DEFLATED (8), then the compressed
+/// payload size and the uncompressed chunk size as 24-bit little-endian.
+fn write_zlib_header(block: &mut Vec<u8>, compressed_len: usize, uncompressed_len: usize) {
+    let c = compressed_len as u32;
+    let t = uncompressed_len as u32;
+    block.push(b'Z');
+    block.push(b'L');
+    block.push(8);
+    block.push((c & 0xff) as u8);
+    block.push(((c >> 8) & 0xff) as u8);
+    block.push(((c >> 16) & 0xff) as u8);
+    block.push((t & 0xff) as u8);
+    block.push(((t >> 8) & 0xff) as u8);
+    block.push(((t >> 16) & 0xff) as u8);
+}
+
+/// Compress `src` into a sequence of ROOT zlib blocks with at most
+/// `max_chunk` uncompressed bytes per block. Returns `Ok(None)` if any block
+/// would need more than 24 bits for its compressed payload size, which
+/// cannot happen for `max_chunk <= K_MAX_COMPRESSED_BLOCK_SIZE`.
+fn compress_zlib_blocks(src: &[u8], level: u32, max_chunk: usize) -> Option<Vec<u8>> {
+    let mut out: Vec<u8> = Vec::with_capacity(src.len() / 2 + HEADER_SIZE);
+
+    for chunk in src.chunks(max_chunk) {
+        let mut payload: Vec<u8> = Vec::new();
+        {
+            let mut e = ZlibEncoder::new(&mut payload, Compression::new(level));
+            e.write_all(chunk).ok()?;
+            e.finish().ok()?;
+        }
+        if payload.len() > K_MAX_COMPRESSED_BLOCK_SIZE || chunk.len() > K_MAX_COMPRESSED_BLOCK_SIZE
+        {
+            return None;
+        }
+        write_zlib_header(&mut out, payload.len(), chunk.len());
+        out.extend_from_slice(&payload);
+    }
+
+    Some(out)
+}
+
+/// Compress `src` the ROOT way for writing, mirroring `R__zip` /
+/// `R__zipMultipleAlgorithm` (core/zip/src/RZip.cxx) and the TKey write path
+/// (io/io/src/TKey.cxx).
+///
+/// `compression` is a ROOT `fCompress`-style setting: `alg = compression /
+/// 100`, `level = compression % 100` (clamped to 9). `alg == 0` (ROOT legacy
+/// zlib, e.g. the `1` written by `RootFile::create`) and `alg == 1` (explicit
+/// zlib, `101..=109`) both select Zlib. Any other algorithm with `level > 0`
+/// returns [`Error::UnsupportedCompressionAlgorithm`].
+///
+/// Returns the input verbatim (uncompressed) when `compression <= 0`, when
+/// `level == 0`, or when compression does not reduce the size (the
+/// `nout >= fObjlen` fallback of `TKey::Write`).
 pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
-    assert_eq!(compression, 1);
-
-    let (kind, level) = root_compress_algo_level(compression);
-
-    if kind == Kind::UseGlobal || level == 0 || src.len() < 512 {
-        // no compression
-        // let mut dst = Vec::new();
-        //std::io::copy(src, &mut dst)?;
+    if compression <= 0 {
         return Ok(src);
     }
 
-    unimplemented!();
+    let (_kind, raw_level) = root_compress_algo_level(compression);
+    let alg = compression / 100;
+    let level = raw_level.clamp(0, 9);
 
-    // let mut dst = Vec::new();
-    // {
-    //     let mut w = flate2::write::ZlibEncoder::new(&mut dst, flate2::Compression::default());
-    //     std::io::copy(&mut src, &mut w)?;
-    // }
-    //
-    // Ok(dst)
+    if level == 0 {
+        return Ok(src);
+    }
+
+    if alg != 0 && alg != 1 {
+        return Err(Error::UnsupportedCompressionAlgorithm(alg));
+    }
+
+    let out = compress_zlib_blocks(&src, level as u32, K_MAX_COMPRESSED_BLOCK_SIZE)
+        .ok_or(Error::UnsupportedCompressionAlgorithm(alg))?;
+
+    // TKey.cxx: "if (nout == 0 || nout >= fObjlen) this happens when the
+    // buffer cannot be compressed" -> keep the uncompressed bytes.
+    if out.len() >= src.len() {
+        return Ok(src);
+    }
+
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::decompress;
+    use super::{compress, compress_zlib_blocks, decompress, Error, K_MAX_COMPRESSED_BLOCK_SIZE};
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
     use std::io::Write;
@@ -273,5 +345,158 @@ mod tests {
         let mut dst = vec![0_u8; 16];
         let err = decompress(&mut dst, &src).unwrap_err();
         assert!(matches!(err, super::Error::Io(_)));
+    }
+
+    /// Highly compressible test data.
+    fn compressible_payload(len: usize) -> Vec<u8> {
+        (0..len).map(|i| (i % 7) as u8).collect()
+    }
+
+    #[test]
+    fn compress_produces_root_zlib_header() {
+        let src = compressible_payload(4096);
+        let out = compress(src.clone(), 101).unwrap();
+
+        // 9-byte header: 'Z', 'L', 8 + 3-byte LE compressed size
+        // + 3-byte LE uncompressed size.
+        assert_eq!(&out[..3], &[b'Z', b'L', 8]);
+        let c = out[3] as usize | (out[4] as usize) << 8 | (out[5] as usize) << 16;
+        let t = out[6] as usize | (out[7] as usize) << 8 | (out[8] as usize) << 16;
+        assert_eq!(t, src.len());
+        assert_eq!(c, out.len() - 9);
+        assert!(c < src.len());
+    }
+
+    #[test]
+    fn compress_roundtrip_legacy_alg() {
+        // alg 0 legacy zlib, e.g. RootFile::create's default compression: 1
+        let src = compressible_payload(8192);
+        let out = compress(src.clone(), 1).unwrap();
+        assert!(out.len() < src.len());
+
+        let mut dst = vec![0_u8; src.len()];
+        let n = decompress(&mut dst, &out).unwrap();
+        assert_eq!(n, src.len());
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn compress_roundtrip_explicit_zlib_levels() {
+        for compression in [101, 106, 109, 120] {
+            let src = compressible_payload(5000);
+            let out = compress(src.clone(), compression).unwrap();
+            assert!(out.len() < src.len(), "compression {}", compression);
+
+            let mut dst = vec![0_u8; src.len()];
+            let n = decompress(&mut dst, &out).unwrap();
+            assert_eq!(n, src.len());
+            assert_eq!(dst, src);
+        }
+    }
+
+    #[test]
+    fn compress_level_zero_returns_input_verbatim() {
+        let src = compressible_payload(4096);
+        // level 0 -> no compression
+        assert_eq!(compress(src.clone(), 100).unwrap(), src);
+        // compression <= 0 -> no compression
+        assert_eq!(compress(src.clone(), 0).unwrap(), src);
+        assert_eq!(compress(src.clone(), -101).unwrap(), src);
+    }
+
+    #[test]
+    fn compress_incompressible_data_returns_input_verbatim() {
+        // pseudo-random bytes: zlib cannot reduce them
+        let mut src = Vec::with_capacity(65536);
+        let mut state = 0x12345678_u32;
+        for _ in 0..65536 {
+            state = state.wrapping_mul(1103515245).wrapping_add(12345);
+            src.push((state >> 16) as u8);
+        }
+        let out = compress(src.clone(), 101).unwrap();
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn compress_empty_input() {
+        let out = compress(vec![], 101).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn compress_unsupported_algorithm_returns_error() {
+        let src = compressible_payload(4096);
+        // alg 2 = LZMA, 4 = LZ4, 5 = ZSTD: not supported on write
+        for compression in [201, 401, 501, 207] {
+            let err = compress(src.clone(), compression).unwrap_err();
+            assert!(
+                matches!(err, Error::UnsupportedCompressionAlgorithm(_)),
+                "compression {} -> {:?}",
+                compression,
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn compress_multi_chunk_concatenation_roundtrip() {
+        // use a tiny chunk size to exercise multi-block framing without
+        // allocating > 16 MB.
+        let src = compressible_payload(5000);
+        let max_chunk = 1024;
+        let out = compress_zlib_blocks(&src, 6, max_chunk).unwrap();
+
+        // number of blocks = ceil(5000 / 1024) = 5
+        let mut blocks = 0;
+        let mut pos = 0;
+        while pos < out.len() {
+            assert_eq!(&out[pos..pos + 3], &[b'Z', b'L', 8]);
+            let c = out[pos + 3] as usize
+                | (out[pos + 4] as usize) << 8
+                | (out[pos + 5] as usize) << 16;
+            let t = out[pos + 6] as usize
+                | (out[pos + 7] as usize) << 8
+                | (out[pos + 8] as usize) << 16;
+            assert!(t <= max_chunk && t > 0);
+            assert!(pos + 9 + c <= out.len());
+            pos += 9 + c;
+            blocks += 1;
+        }
+        assert_eq!(blocks, 5);
+
+        // and decompress() must consume the concatenation exactly.
+        let mut dst = vec![0_u8; src.len()];
+        let n = decompress(&mut dst, &out).unwrap();
+        assert_eq!(n, src.len());
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn compress_chunk_size_never_exceeds_k_max() {
+        assert_eq!(K_MAX_COMPRESSED_BLOCK_SIZE, 0x00ff_ffff);
+        // a full-size chunk boundary: src slightly larger than one block
+        let src = compressible_payload(K_MAX_COMPRESSED_BLOCK_SIZE + 100);
+        let out = compress(src.clone(), 101).unwrap();
+        // two blocks: the first covers K_MAX bytes, the second the remainder
+        let c0 = out[3] as usize | (out[4] as usize) << 8 | (out[5] as usize) << 16;
+        let t0 = out[6] as usize | (out[7] as usize) << 8 | (out[8] as usize) << 16;
+        assert_eq!(t0, K_MAX_COMPRESSED_BLOCK_SIZE);
+        let pos = 9 + c0;
+        assert_eq!(&out[pos..pos + 3], &[b'Z', b'L', 8]);
+        let t1 =
+            out[pos + 6] as usize | (out[pos + 7] as usize) << 8 | (out[pos + 8] as usize) << 16;
+        assert_eq!(t1, 100);
+        assert_eq!(
+            pos + 9
+                + (out[pos + 3] as usize
+                    | (out[pos + 4] as usize) << 8
+                    | (out[pos + 5] as usize) << 16),
+            out.len()
+        );
+
+        let mut dst = vec![0_u8; src.len()];
+        let n = decompress(&mut dst, &out).unwrap();
+        assert_eq!(n, src.len());
+        assert_eq!(dst, src);
     }
 }
