@@ -22,22 +22,38 @@ variables:
       - .cargo/registry/cache/
       - .cargo/git/db/
 
+.install_cmake: &install_cmake
+  - apt-get update && apt-get install -y --no-install-recommends cmake
+
+.feature_matrix: &feature_matrix
+  parallel:
+    matrix:
+      - FEATURE_FLAGS:
+          - "--no-default-features"
+          - "--no-default-features --features derive"
+          - "--no-default-features --features zlib-ng"
+          - "--all-features"
+
 lint:
   stage: lint
   image: rust:latest
   <<: *cargo_cache
   script:
-    - apt-get update && apt-get install -y --no-install-recommends cmake
+    - *install_cmake
     - rustup component add rustfmt clippy
     - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets --no-default-features -- -D warnings
     - cargo clippy --workspace --all-targets --all-features -- -D warnings
+    - RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --all-features
 
 build_rust-latest:
   stage: build
   image: rust:latest
   <<: *cargo_cache
+  <<: *feature_matrix
   script:
-    - cargo build --verbose
+    - *install_cmake
+    - cargo build -p oxyroot $FEATURE_FLAGS --verbose
     - cargo build --bin oxyroot-ls --bin oxyroot-dump
 
 build_rust-nightly:
@@ -45,7 +61,8 @@ build_rust-nightly:
   image: rustlang/rust:nightly
   <<: *cargo_cache
   script:
-    - cargo build --verbose
+    - *install_cmake
+    - cargo build --workspace --all-features --verbose
     - cargo build --bin oxyroot-ls --bin oxyroot-dump
   allow_failure: true
 
@@ -53,17 +70,20 @@ test_rust-latest:
   stage: test
   image: rust:latest
   <<: *cargo_cache
+  <<: *feature_matrix
   script:
-    - cargo test --workspace --lib
-    - cargo test --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+    - *install_cmake
+    - cargo test -p oxyroot $FEATURE_FLAGS --lib
+    - cargo test -p oxyroot $FEATURE_FLAGS --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
 
 test_rust-nightly:
   stage: test
   image: rustlang/rust:nightly
   <<: *cargo_cache
   script:
-    - cargo test --workspace --lib
-    - cargo test --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+    - *install_cmake
+    - cargo test --workspace --all-features --lib
+    - cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
   allow_failure: true
 
 .test_full_template: &test_full_template
@@ -78,6 +98,7 @@ test_rust-nightly:
     - rm -f /tmp/root.tar.gz
     - source /opt/root/bin/thisroot.sh
     - root --version
+    - cargo test --workspace -- --nocapture
     - cargo test --workspace --all-features -- --nocapture
 
 test_full:
@@ -89,7 +110,7 @@ test_full:
           - "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.28.12.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
-          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
+          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
 
 test_full_nightly:
   <<: *test_full_template
