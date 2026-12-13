@@ -4,6 +4,9 @@ use crate::rcont::objarray::WriterObjArray;
 use crate::rdict::StreamerInfo;
 use crate::riofs::file::RootFileStreamerInfoContext;
 use crate::rtree::branch::wbranch::WBranch;
+#[cfg(test)]
+use crate::rtree::branch::MIN_BASKET_SIZE;
+use crate::rtree::branch::{clamp_basket_size, DEFAULT_BASKET_SIZE};
 use crate::rtree::tree::base::Tree;
 use crate::rtree::tree::tio_features::TioFeatures;
 use crate::{rbase, rvers, Marshaler, Named, Object, RootFile};
@@ -29,6 +32,8 @@ file.close().expect("Can not close file");
 pub struct WriterTree {
     tree: Tree<WBranch>,
     callbacks: Vec<Box<dyn FnMut(StateCallBack)>>,
+    /// Default basket size (in bytes) assigned to newly created branches.
+    basket_size: i32,
 }
 
 /// Argument for callbacks called before and during writing branches. Callbacks are mainly used to
@@ -66,6 +71,7 @@ impl WriterTree {
                 ..Default::default()
             },
             callbacks: Vec::new(),
+            basket_size: DEFAULT_BASKET_SIZE,
         }
     }
 
@@ -101,6 +107,56 @@ impl WriterTree {
         S: AsRef<str>,
     {
         let wbranchwb = WBranch::new::<T>(name.as_ref(), provider, self);
+        self.tree.branches.push(wbranchwb);
+    }
+
+    /// Return the default basket size (in bytes) used for newly created branches.
+    ///
+    /// See [`with_basket_size`](#method.with_basket_size) and
+    /// [`set_basket_size`](#method.set_basket_size) to change it. The default
+    /// is [`DEFAULT_BASKET_SIZE`] (`32 * 1024` bytes), the same value ROOT's
+    /// `TBranch` constructors use.
+    pub fn basket_size(&self) -> i32 {
+        self.basket_size
+    }
+
+    /// Set the default basket size (in bytes) for subsequent branches (builder style).
+    ///
+    /// Values smaller than ROOT 6.32.24's minimum basket size (100 bytes, see
+    /// `TBranch.cxx`) are clamped up to that minimum. Branches created before
+    /// this call keep their previously assigned basket size.
+    pub fn with_basket_size(mut self, basket_size: i32) -> Self {
+        self.set_basket_size(basket_size);
+        self
+    }
+
+    /// Set the default basket size (in bytes) for subsequent branches.
+    ///
+    /// Values smaller than ROOT 6.32.24's minimum basket size (100 bytes, see
+    /// `TBranch.cxx`) are clamped up to that minimum. Branches created before
+    /// this call keep their previously assigned basket size.
+    pub fn set_basket_size(&mut self, basket_size: i32) {
+        self.basket_size = clamp_basket_size(basket_size);
+    }
+
+    /// Add a new branch to the tree with an explicit basket size (in bytes),
+    /// overriding the tree's default basket size for this branch only.
+    ///
+    /// Values smaller than ROOT 6.32.24's minimum basket size (100 bytes, see
+    /// `TBranch.cxx`) are clamped up to that minimum. Previously created
+    /// branches keep their basket size. See also
+    /// [`new_branch`](#method.new_branch) for the tree-default variant.
+    pub fn new_branch_with_basket_size<T, S>(
+        &mut self,
+        name: S,
+        provider: impl Iterator<Item = T> + 'static,
+        basket_size: i32,
+    ) where
+        T: Marshaler + 'static,
+        S: AsRef<str>,
+    {
+        let wbranchwb =
+            WBranch::new_with_basket_size::<T>(name.as_ref(), provider, self, basket_size);
         self.tree.branches.push(wbranchwb);
     }
 
@@ -301,5 +357,59 @@ impl Named for WriterTree {
 impl RVersioner for WriterTree {
     fn rversion(&self) -> i16 {
         rvers::TREE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh `WriterTree` defaults to `DEFAULT_BASKET_SIZE`,
+    /// `with_basket_size` / `set_basket_size` update the default with
+    /// clamping, and `new_branch` vs `new_branch_with_basket_size` assign the
+    /// expected `basket_size` to each branch without mutating previously
+    /// created branches.
+    #[test]
+    fn writer_tree_basket_size_default_clamp_and_propagation() {
+        // default
+        let tree = WriterTree::new("t");
+        assert_eq!(tree.basket_size(), DEFAULT_BASKET_SIZE);
+
+        // builder style with clamping
+        let tree = WriterTree::new("t").with_basket_size(256);
+        assert_eq!(tree.basket_size(), 256);
+        let tree = tree.with_basket_size(-5);
+        assert_eq!(tree.basket_size(), MIN_BASKET_SIZE);
+
+        // mutable setter with clamping
+        let mut tree = WriterTree::new("t");
+        tree.set_basket_size(512);
+        assert_eq!(tree.basket_size(), 512);
+        tree.set_basket_size(0);
+        assert_eq!(tree.basket_size(), MIN_BASKET_SIZE);
+        tree.set_basket_size(1024);
+
+        // propagation to branches: default vs per-branch override, and no
+        // mutation of previously created branches
+        let mut tree = WriterTree::new("t"); // default 32 * 1024
+        tree.new_branch("v_default", 0..10i32);
+        tree.set_basket_size(256);
+        tree.new_branch("v_after_set", 0..10i32);
+        tree.new_branch_with_basket_size("v_override", 0..10i32, 512);
+        tree.new_branch_with_basket_size("v_clamped", 0..10i32, -1);
+
+        let sizes: Vec<i32> = tree
+            .tree
+            .branches
+            .iter()
+            .map(|b| b.branch().tbranch().basket_size)
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![DEFAULT_BASKET_SIZE, 256, 512, MIN_BASKET_SIZE],
+            "each branch must carry the basket size in effect when it was created"
+        );
+        // the tree default itself is untouched by per-branch overrides
+        assert_eq!(tree.basket_size(), 256);
     }
 }

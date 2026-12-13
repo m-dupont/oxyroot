@@ -5,6 +5,9 @@ mod tbranch_props;
 pub(crate) mod wbranch;
 
 pub(crate) use crate::rtree::branch::tbranch::TBranch;
+#[cfg(test)]
+pub(crate) use crate::rtree::branch::tbranch::MIN_BASKET_SIZE;
+pub(crate) use crate::rtree::branch::tbranch::{clamp_basket_size, DEFAULT_BASKET_SIZE};
 pub(crate) use crate::rtree::branch::tbranch_element::TBranchElement;
 use std::fmt::Debug;
 

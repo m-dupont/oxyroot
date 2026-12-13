@@ -2,7 +2,7 @@ use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{MarshallerKind, RVersioner};
 use crate::rdict::streamers::make_streamer_for_marshaler_type;
 use crate::rtree::basket::Basket;
-use crate::rtree::branch::tbranch::{DEFAULT_BASKET_SIZE, DEFAULT_MAX_BASKETS};
+use crate::rtree::branch::tbranch::{clamp_basket_size, DEFAULT_MAX_BASKETS};
 use crate::rtree::branch::{TBranch, TBranchElement};
 use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::WriterTree;
@@ -89,6 +89,22 @@ impl WBranch {
     where
         U: Marshaler + 'static,
     {
+        Self::new_with_basket_size(name, it, tree, tree.basket_size())
+    }
+
+    /// Create a branch with an explicit basket size (in bytes), overriding the
+    /// tree's default basket size for this branch only. Values below ROOT
+    /// 6.32.24's minimum ([`MIN_BASKET_SIZE`](crate::rtree::branch::tbranch::MIN_BASKET_SIZE))
+    /// are clamped up via [`clamp_basket_size`].
+    pub(crate) fn new_with_basket_size<U>(
+        name: &str,
+        it: impl Iterator<Item = U> + 'static,
+        tree: &mut WriterTree,
+        basket_size: i32,
+    ) -> Self
+    where
+        U: Marshaler + 'static,
+    {
         trace!(";WBranch.new.name:{:?}", name);
         trace!(";WBranch.new.code:{:?}", U::root_code());
 
@@ -96,7 +112,7 @@ impl WBranch {
 
         tbanch.iobits = tree.iobits();
         // branch.compress = f.compression();
-        tbanch.basket_size = DEFAULT_BASKET_SIZE;
+        tbanch.basket_size = clamp_basket_size(basket_size);
         tbanch.max_baskets = DEFAULT_MAX_BASKETS;
         tbanch.basket_entry.push(0);
 
@@ -223,6 +239,22 @@ impl WBranch {
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         trace!(";WBranch.flush.call:{:?}", true);
         let basket = self.basket.as_mut().unwrap();
+
+        // Skip a spurious empty trailing basket: when the final entry of the
+        // iterator triggers the mid-write flush in `WBranch::write`, a fresh
+        // empty `WBasket` is allocated and the iterator is then exhausted
+        // before anything is buffered in it. Writing it would append a basket
+        // with 0 entries (and, for `Slice`/`String` branches whose `offsets`
+        // are pre-sized to `entry_offset_len`, a bogus `nev_buf + 1` offset
+        // table). ROOT's own writer never persists such a basket, so skip it.
+        // The `write_basket > 0` condition keeps a branch with zero entries
+        // (whose only basket has never been flushed) behaving exactly as
+        // before.
+        if basket.basket.nev_buf == 0 && self.branch.tbranch().write_basket > 0 {
+            trace!(";WBranch.flush.skip_empty_trailing_basket:{:?}", true);
+            return Ok(());
+        }
+
         let b = basket.write_to_file(file)?;
         trace!(";WBranch.flush.basket_bytes_writter:{:?}", b);
         let BasketBytesWritten {

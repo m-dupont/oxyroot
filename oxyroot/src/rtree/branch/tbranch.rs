@@ -19,6 +19,25 @@ pub(crate) const DEFAULT_BASKET_SIZE: i32 = 32 * 1024;
 // pub(crate) const DEFAULT_SPLIT_LEVEL: i32 = 99;
 pub(crate) const DEFAULT_MAX_BASKETS: i32 = 10;
 
+/// Minimum basket size (in bytes) accepted by ROOT 6.32.24.
+///
+/// ROOT's `TBranch` constructors clamp the requested basket size up to 100
+/// bytes: `fBasketSize((basketsize < 100) ? 100 : basketsize)`
+/// (`root-6.32.24/tree/tree/src/TBranch.cxx`, both `TBranch::TBranch`
+/// constructors). Note `TBranch::SetBasketSize` uses a stricter runtime floor
+/// (`100 + fName.Length() + fEntryOffsetLen`), but the constructor floor is
+/// what `oxyroot` mirrors here.
+pub(crate) const MIN_BASKET_SIZE: i32 = 100;
+
+/// Clamp a requested basket size up to [`MIN_BASKET_SIZE`], mirroring ROOT
+/// 6.32.24's `TBranch` constructor behavior (`TBranch.cxx`:
+/// `fBasketSize((basketsize < 100) ? 100 : basketsize)`). Values at or above
+/// the floor are returned unchanged; negative or zero values can never
+/// underflow a basket buffer.
+pub(crate) fn clamp_basket_size(size: i32) -> i32 {
+    size.max(MIN_BASKET_SIZE)
+}
+
 #[derive(Default, Debug)]
 pub struct TBranch {
     pub(crate) named: rbase::Named,
@@ -895,5 +914,21 @@ mod tests {
             matches!(err, crate::rbytes::Error::Misc(_)),
             "expected Error::Misc, got {err:?}"
         );
+    }
+
+    /// `clamp_basket_size` must clamp negative values, `0`, and
+    /// `MIN_BASKET_SIZE - 1` up to `MIN_BASKET_SIZE`, and preserve
+    /// `MIN_BASKET_SIZE`, `DEFAULT_BASKET_SIZE`, and larger values unchanged.
+    #[test]
+    fn clamp_basket_size_clamps_below_min_preserves_above() {
+        assert_eq!(clamp_basket_size(i32::MIN), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(-1), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(0), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(1), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(MIN_BASKET_SIZE - 1), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(MIN_BASKET_SIZE), MIN_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(256), 256);
+        assert_eq!(clamp_basket_size(DEFAULT_BASKET_SIZE), DEFAULT_BASKET_SIZE);
+        assert_eq!(clamp_basket_size(i32::MAX), i32::MAX);
     }
 }
