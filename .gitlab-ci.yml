@@ -36,7 +36,7 @@ variables:
 
 lint:
   stage: lint
-  image: rust:latest
+  image: rust:1.100.0
   <<: *cargo_cache
   script:
     - *install_cmake
@@ -48,7 +48,7 @@ lint:
 
 build_rust-latest:
   stage: build
-  image: rust:latest
+  image: rust:1.100.0
   <<: *cargo_cache
   <<: *feature_matrix
   script:
@@ -59,6 +59,8 @@ build_rust-latest:
 build_rust-nightly:
   stage: build
   image: rustlang/rust:nightly
+  variables:
+    RUSTUP_TOOLCHAIN: nightly
   <<: *cargo_cache
   script:
     - *install_cmake
@@ -68,7 +70,7 @@ build_rust-nightly:
 
 test_rust-latest:
   stage: test
-  image: rust:latest
+  image: rust:1.100.0
   <<: *cargo_cache
   <<: *feature_matrix
   script:
@@ -79,6 +81,8 @@ test_rust-latest:
 test_rust-nightly:
   stage: test
   image: rustlang/rust:nightly
+  variables:
+    RUSTUP_TOOLCHAIN: nightly
   <<: *cargo_cache
   script:
     - *install_cmake
@@ -103,7 +107,7 @@ test_rust-nightly:
 
 test_full:
   <<: *test_full_template
-  image: rust:latest
+  image: rust:1.100.0
   parallel:
     matrix:
       - ROOT_VERSION:
@@ -116,5 +120,6 @@ test_full_nightly:
   <<: *test_full_template
   image: rustlang/rust:nightly
   variables:
+    RUSTUP_TOOLCHAIN: nightly
     ROOT_VERSION: "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
   allow_failure: true
