@@ -308,8 +308,13 @@ impl StreamerInfo {
 
     pub(crate) fn new_from_streamerq(name: String, elems: Vec<Streamer>) -> Self {
         let mut s = StreamerInfo::default();
-        s.named = s.named.with_name(name);
+        s.named = s.named.with_name(name.clone());
         s.elems.list = elems;
+        // Compute the ROOT 6.32.24-faithful fCheckSum (TStreamerInfo::
+        // GetCheckSum streamer-element recomputation) instead of leaving the
+        // Default-derived 0, so dynamically generated StreamerInfos carry the
+        // checksum ROOT expects when reading the file back.
+        set_streamer_info_checksum(&mut s, &name);
         s
     }
 }
@@ -757,6 +762,9 @@ impl RVersioner for StreamerElement {
 }
 
 pub mod streamers;
+
+mod checksum;
+pub(crate) use checksum::set_streamer_info_checksum;
 
 mod error;
 
