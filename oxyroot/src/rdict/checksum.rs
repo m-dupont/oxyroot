@@ -526,8 +526,8 @@ pub(crate) fn compute_streamer_info_checksum(name: &str, elements: &[Streamer]) 
         id = fold_str(id, &type_name);
 
         let dim = element.arr_dim.max(0) as usize;
-        for i in 0..dim {
-            id = fold_num(id, element.max_idx[i]);
+        for &max_idx in element.max_idx.iter().take(dim) {
+            id = fold_num(id, max_idx);
         }
 
         id = fold_range_comment(id, element.title());
