@@ -683,7 +683,10 @@ impl RootFile {
         }
 
         if self.header.seek_info != 0 {
-            unimplemented!("f.seek_info != 0")
+            return Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "overwriting an existing StreamerInfo record (seek_info != 0) is not supported",
+            )));
         }
 
         trace!(
@@ -1033,6 +1036,42 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 mod tests {
     use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
     use crate::rdict::StreamerInfo;
+    use crate::riofs::Error;
+    use std::io::ErrorKind;
+
+    /// `RootFile::write_streamer_info` must return a clean `Err` — not
+    /// panic — when the file header already carries a non-zero `seek_info`
+    /// (i.e. a StreamerInfo record was already written): overwriting it is
+    /// unsupported, and the error must use an existing `riofs::Error`
+    /// variant (`Error::Io` wrapping an `ErrorKind::Unsupported` io error).
+    #[test]
+    fn write_streamer_info_with_existing_seek_info_returns_err() {
+        // Temporary file (cleaned up below); the writer must never reach
+        // the disk in this code path, but `RootFile::create` needs one.
+        let path = std::env::temp_dir().join("oxyroot_test_write_streamer_info_seek_info.root");
+
+        // Build a temporary RootFile with a non-zero private header field
+        // (the child test module can access `header.seek_info` directly).
+        let mut f = RootFile::create(&path).expect("create temp RootFile");
+        f.header.seek_info = 12345;
+
+        // The guard must fire before any writing happens: call the private
+        // method directly and assert the explicit Err, not a panic.
+        let err = f.write_streamer_info().unwrap_err();
+        match err {
+            Error::Io(io) => assert_eq!(
+                io.kind(),
+                ErrorKind::Unsupported,
+                "expected ErrorKind::Unsupported, got {:?}",
+                io.kind()
+            ),
+            other => panic!("expected Error::Io, got {:?}", other),
+        }
+
+        // Clean up the temporary file (both possible paths).
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+    }
 
     /// Pushing into a `RootFileStreamerInfoContext` that has clones must not
     /// panic: `Rc::make_mut` clones the shared inner `Vec` instead of
