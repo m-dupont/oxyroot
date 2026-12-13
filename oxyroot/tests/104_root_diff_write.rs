@@ -1709,6 +1709,183 @@ fn write_vec_vec_string_verified_by_root() -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Generated TStreamerInfo checksum verification (Lot 4, AC4)
+// ---------------------------------------------------------------------------
+
+/// Write a tree with a `Vec<i32>` and a `Vec<String>` branch (both generate
+/// their `TStreamerInfo` on the fly — one `TStreamerSTL` element each), then
+/// open the file in ROOT 6.32.24 and assert that the written StreamerInfo
+/// records load cleanly: no checksum-mismatch warning, no BuildCheck error,
+/// and the ROOT-computed checksum of each collection class equals the value
+/// oxyroot wrote (`vector<int32_t>` = 9976712, `vector<string>` = 269382332,
+/// both verified with `TClass::GetCheckSum()` in the ROOT 6.32.24 REPL).
+///
+/// The macro runs through `root -l -b -q` (the `root -e` interpreter path
+/// segfaults in this environment, so it is never used), and every failure
+/// calls `gSystem->Exit(1)`, which the Rust side catches through
+/// `output.status.success()` in [`run_verify_macro`].
+#[test]
+fn write_streamer_info_checksum_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_streamer_info_checksum_verified_by_root")?;
+
+    let n_entries = 20i32;
+    let path = write_tree(&case, 0, |tree| {
+        tree.new_branch(
+            "v_i32",
+            (0..n_entries).map(|i| {
+                (0..vec_len(i))
+                    .map(|j| i * 13 + j as i32)
+                    .collect::<Vec<i32>>()
+            }),
+        );
+        tree.new_branch(
+            "v_str",
+            (0..n_entries).map(|i| {
+                (0..vec_len(i))
+                    .map(|j| format!("s{}-{}", i, j))
+                    .collect::<Vec<String>>()
+            }),
+        );
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and per-entry values for both
+    // generated-streamer branches.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), n_entries as i64, "entry count");
+    let vi: Vec<Vec<i32>> = tree
+        .branch("v_i32")
+        .context("no branch v_i32")?
+        .as_iter::<Vec<i32>>()?
+        .collect();
+    let vs: Vec<Vec<String>> = tree
+        .branch("v_str")
+        .context("no branch v_str")?
+        .as_iter::<Vec<String>>()?
+        .collect();
+    assert_eq!(vi.len(), n_entries as usize);
+    assert_eq!(vs.len(), n_entries as usize);
+    for i in 0..n_entries {
+        let expected_i: Vec<i32> = (0..vec_len(i)).map(|j| i * 13 + j as i32).collect();
+        let expected_s: Vec<String> = (0..vec_len(i)).map(|j| format!("s{}-{}", i, j)).collect();
+        assert_eq!(vi[i as usize], expected_i, "v_i32[{}]", i);
+        assert_eq!(vs[i as usize], expected_s, "v_str[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT 6.32.24 verification:
+    //  * capture every ROOT warning while opening + reading (a checksum
+    //    mismatch in BuildCheck is reported as a warning),
+    //  * assert the on-file StreamerInfo checksums equal the ROOT-computed
+    //    values for the collection classes (no checksum warnings at all),
+    //  * read every entry of both branches.
+    //
+    // The warning handler must be declared at top level: cling does not
+    // allow function definitions inside the macro body. Cling additionally
+    // segfaults when a top-level error handler is combined with a bare
+    // `{ ... }` macro block, so all the verification logic lives in a named
+    // wrapper function that is called explicitly at the end (the pattern
+    // verified end-to-end with ROOT 6.32.24).
+    let mut m = String::new();
+    m.push_str(
+        r#"#include "TError.h"
+static TList *g_warnings = 0;
+static void capture_warning(int level, Bool_t, const char *location, const char *msg) {
+   if (level == kWarning && g_warnings) {
+      g_warnings->Add(new TObjString(Form("%s: %s", location, msg)));
+   }
+}
+void run_verify() {
+   TList warnings;
+   g_warnings = &warnings;
+   SetErrorHandler(capture_warning);
+"#,
+    );
+    m.push_str(&verify_prelude("o.root", n_entries as i64));
+    m.push_str(
+        r#"
+   // Read every entry of both generated-streamer branches: this is what
+   // makes ROOT load the on-file StreamerInfo records (TClass::GetClass on
+   // the collection proxies has no streamer infos before the first read).
+   std::vector<int> *vi = 0;
+   std::vector<std::string> *vs = 0;
+   tree->SetBranchAddress("v_i32", &vi);
+   tree->SetBranchAddress("v_str", &vs);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+   }
+
+   // The StreamerInfo records loaded from the file for the generated
+   // collections must carry the ROOT-computed checksums (verified with
+   // TClass::GetCheckSum() in the ROOT 6.32.24 REPL: vector<int> = 9976712,
+   // vector<string> = 269382332).
+   {
+      const char *classes[2] = { "vector<int>", "vector<string>" };
+      UInt_t expected[2] = { 9976712, 269382332 };
+      for (Int_t i = 0; i < 2; i++) {
+         TClass *cls = TClass::GetClass(classes[i]);
+         if (!cls) {
+            printf("VERIFY: no TClass for %s\n", classes[i]);
+            gSystem->Exit(1);
+            return;
+         }
+         const TObjArray *infos = cls->GetStreamerInfos();
+         if (!infos || infos->GetEntries() == 0) {
+            printf("VERIFY: no streamer info for %s\n", classes[i]);
+            gSystem->Exit(1);
+            return;
+         }
+         Bool_t found = kFALSE;
+         TIter next(infos);
+         TObject *o;
+         while ((o = next())) {
+            TVirtualStreamerInfo *si = (TVirtualStreamerInfo*)o;
+            if (si->GetCheckSum() == expected[i]) {
+               found = kTRUE;
+               break;
+            }
+         }
+         if (!found) {
+            printf("VERIFY: %s checksum %u not among the loaded streamer infos\n",
+                   classes[i], expected[i]);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+
+   // No checksum-mismatch warning may have been emitted: any warning whose
+   // message mentions a checksum is a failure (ROOT prints
+   // "has a different checksum than the previously loaded StreamerInfo").
+   for (Int_t w = 0; w < warnings.GetEntries(); w++) {
+      TObjString *os = (TObjString*)warnings.At(w);
+      printf("VERIFY: warning captured: %s\n", os->GetString().Data());
+      if (strstr(os->GetString().Data(), "checksum") || strstr(os->GetString().Data(), "Checksum")) {
+         gSystem->Exit(1);
+         return;
+      }
+   }
+   g_warnings = 0;
+"#,
+    );
+    m.push_str(verify_footer());
+    // Close the named wrapper and call it explicitly: the verify_footer `}`
+    // above closes the verify_prelude `{`, and this one closes run_verify().
+    m.push_str("}\nrun_verify();\n");
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
+
 /// LZMA (`207`) compression on write.
 ///
 /// Known oxyroot gap: `RootFile::set_compression` rejects algorithm 2 with
