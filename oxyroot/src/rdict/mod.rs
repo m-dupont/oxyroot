@@ -138,8 +138,29 @@ impl Object for Streamer {
 impl Named for Streamer {}
 
 impl RVersioner for Streamer {
+    /// ROOT `TStreamer*` class version of this streamer element.
+    ///
+    /// Mirrors ROOT 6.32.24: each `TStreamer*` subclass has its own
+    /// `ClassDef` version (see `oxyroot/src/rvers.rs`). Note that
+    /// `StreamerSTLstring` reports `rvers::STREAMER_STLSTRING` (the
+    /// `TStreamerSTLstring` `ClassDef` version) and not the version of the
+    /// wrapped `TStreamerSTL`.
     fn rversion(&self) -> i16 {
-        todo!()
+        match self {
+            Streamer::String(a) => a.rversion(),
+            // Deliberately NOT delegating to `StreamerSTL::rversion()`
+            // (which reports the wrapped TStreamerSTL version 3): the
+            // on-file version of a `TStreamerSTLstring` object is
+            // `STREAMER_STLSTRING`.
+            Streamer::STLstring(_) => rvers::STREAMER_STLSTRING,
+            Streamer::BasicType(a) => a.rversion(),
+            Streamer::BasicPointer(a) => a.rversion(),
+            Streamer::ObjectAny(a) => a.rversion(),
+            Streamer::Stl(a) => a.rversion(),
+            Streamer::Base(a) => a.rversion(),
+            Streamer::Object(a) => a.rversion(),
+            Streamer::ObjectPointer(a) => a.rversion(),
+        }
     }
 }
 
@@ -746,3 +767,99 @@ use streamers::streamer_types::{
     StreamerBase, StreamerBasicPointer, StreamerBasicType, StreamerObject, StreamerObjectAny,
     StreamerObjectPointer, StreamerSTL, StreamerSTLstring, StreamerString,
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::rbytes::RVersioner;
+    use crate::rdict::streamers::streamer_types::{
+        StreamerBase, StreamerBasicPointer, StreamerBasicType, StreamerObject, StreamerObjectAny,
+        StreamerObjectPointer, StreamerSTL, StreamerSTLstring, StreamerString,
+    };
+    use crate::rdict::{Streamer, StreamerElement};
+    use crate::rmeta::{Enum, EnumNamed};
+    use crate::rvers;
+
+    /// Build a `StreamerElement` for a streamer-variant test: name + type.
+    fn element(name: &str, etype: Enum, esize: i32) -> StreamerElement {
+        let mut element = StreamerElement::new(name, etype, esize, 0);
+        element.ename = "x".to_string();
+        element
+    }
+
+    /// `Streamer::rversion()` must return the exact `rvers::STREAMER_*`
+    /// `ClassDef` version for every one of the 9 `Streamer` enum variants,
+    /// without panicking. In particular `STLstring` reports
+    /// `rvers::STREAMER_STLSTRING` (2) directly and NOT the version of the
+    /// wrapped `TStreamerSTL` (3), which is the `TStreamerSTLstring`
+    /// `ClassDef` version.
+    #[test]
+    fn rversion_matches_root_classdef_versions() {
+        let string = Streamer::String(StreamerString {
+            element: element("fS", Enum::Named(EnumNamed::TString), 4),
+        });
+        assert_eq!(string.rversion(), rvers::STREAMER_STRING);
+
+        let stlstring = Streamer::STLstring(StreamerSTLstring {
+            streamer_stl: StreamerSTL {
+                element: element("v", Enum::Named(EnumNamed::Stl), 24),
+                vtype: crate::rmeta::ESTLType::STLvector,
+                ctype: Enum::Named(EnumNamed::Object),
+            },
+        });
+        assert_eq!(stlstring.rversion(), rvers::STREAMER_STLSTRING);
+        assert_ne!(stlstring.rversion(), rvers::STREAMER_STL);
+
+        let basic = Streamer::BasicType(StreamerBasicType {
+            element: element("fB", Enum::Named(EnumNamed::Int), 4),
+        });
+        assert_eq!(basic.rversion(), rvers::STREAMER_BASIC_TYPE);
+
+        let basic_pointer = Streamer::BasicPointer(StreamerBasicPointer {
+            element: element("fP", Enum::Named(EnumNamed::Counter), 4),
+            cvers: 1,
+            cname: "n".to_string(),
+            ccls: "T".to_string(),
+        });
+        assert_eq!(basic_pointer.rversion(), rvers::STREAMER_BASIC_POINTER);
+
+        let object_any = Streamer::ObjectAny(StreamerObjectAny {
+            element: element("fA", Enum::Named(EnumNamed::Any), 8),
+        });
+        assert_eq!(object_any.rversion(), rvers::STREAMER_OBJECT_ANY);
+
+        let stl = Streamer::Stl(StreamerSTL {
+            element: element("v", Enum::Named(EnumNamed::Stl), 24),
+            vtype: crate::rmeta::ESTLType::STLvector,
+            ctype: Enum::Named(EnumNamed::Object),
+        });
+        assert_eq!(stl.rversion(), rvers::STREAMER_STL);
+
+        let base = Streamer::Base(StreamerBase {
+            element: element("TObject", Enum::Named(EnumNamed::Base), 0),
+            vbase: 1,
+        });
+        assert_eq!(base.rversion(), rvers::STREAMER_BASE);
+
+        let object = Streamer::Object(StreamerObject {
+            element: element("fO", Enum::Named(EnumNamed::Object), 8),
+        });
+        assert_eq!(object.rversion(), rvers::STREAMER_OBJECT);
+
+        let object_pointer = Streamer::ObjectPointer(StreamerObjectPointer {
+            element: element("fOP", Enum::Named(EnumNamed::ObjectP), 8),
+        });
+        assert_eq!(object_pointer.rversion(), rvers::STREAMER_OBJECT_POINTER);
+    }
+
+    /// The 9 `rvers` constants are pairwise distinct except where ROOT
+    /// reuses a version (STREAMER_BASE == STREAMER_STL == 3; the version-2
+    /// family is intentionally shared by ROOT's `ClassDef` versions).
+    #[test]
+    fn stl_and_stlstring_versions_differ() {
+        assert_eq!(rvers::STREAMER_BASE, 3);
+        assert_eq!(rvers::STREAMER_STL, 3);
+        assert_eq!(rvers::STREAMER_STLSTRING, 2);
+        assert_eq!(rvers::STREAMER_STRING, 2);
+        assert_ne!(rvers::STREAMER_STLSTRING, rvers::STREAMER_STL);
+    }
+}
