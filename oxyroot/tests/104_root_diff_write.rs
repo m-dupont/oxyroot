@@ -2194,7 +2194,7 @@ void verify() {
     );
     m.push_str(verify_footer());
 
-    // m.push_str("}\nrun_verify();\n");
+    m.push_str("}\n");
     fs::write(case.join("verify.C"), m)?;
     run_verify_macro(&case, "verify.C")?;
 
