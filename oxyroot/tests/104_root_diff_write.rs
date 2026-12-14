@@ -2115,7 +2115,7 @@ static void capture_warning(int level, Bool_t, const char *location, const char 
       g_warnings->Add(new TObjString(Form("%s: %s", location, msg)));
    }
 }
-void run_verify() {
+void verify() {
    TList warnings;
    g_warnings = &warnings;
    SetErrorHandler(capture_warning);
@@ -2193,9 +2193,8 @@ void run_verify() {
 "#,
     );
     m.push_str(verify_footer());
-    // Close the named wrapper and call it explicitly: the verify_footer `}`
-    // above closes the verify_prelude `{`, and this one closes run_verify().
-    m.push_str("}\nrun_verify();\n");
+
+    // m.push_str("}\nrun_verify();\n");
     fs::write(case.join("verify.C"), m)?;
     run_verify_macro(&case, "verify.C")?;
 
