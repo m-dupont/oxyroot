@@ -1,10 +1,10 @@
-// Must fail: String fields are not supported.
+// Must fail: &str is a reference type, not a String member; the diagnostic
+// must mention the supported `String` alternative.
 use oxyroot::Marshaler;
 
 #[derive(Marshaler)]
-struct HasString {
-    a: i32,
-    s: String,
+struct HasStrRef {
+    r: &'static str,
 }
 
 fn main() {}

@@ -479,6 +479,12 @@ pub struct StreamerSTL {
     pub(crate) ctype: rmeta::Enum,
 }
 
+impl StreamerSTL {
+    pub fn element(&self) -> &StreamerElement {
+        &self.element
+    }
+}
+
 impl Marshaler for StreamerSTL {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
         let len = w.len().saturating_sub(1);
@@ -563,9 +569,44 @@ pub struct StreamerSTLstring {
     pub(crate) streamer_stl: StreamerSTL,
 }
 
+impl RVersioner for StreamerSTLstring {
+    /// On-file class version of a `TStreamerSTLstring` record is
+    /// `rvers::STREAMER_STLSTRING` (2), the `TStreamerSTLstring`
+    /// `ClassDef` version — not the wrapped `TStreamerSTL` version (3).
+    /// Verified empirically against a ROOT 6.40.06-written `TStreamerInfo`
+    /// record (probe1.root): the `label` element is written with header
+    /// version 2, and the inner `TStreamerSTL` header carries version 3.
+    fn rversion(&self) -> i16 {
+        rvers::STREAMER_STLSTRING
+    }
+}
+
 impl Marshaler for StreamerSTLstring {
-    fn marshal(&self, _w: &mut WBuffer) -> crate::rbytes::Result<i64> {
-        todo!()
+    fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+        let len = w.len().saturating_sub(1);
+        let beg = w.pos();
+        trace!(";StreamerSTLstring.marshal.a{}.beg:{}", beg, beg);
+        trace!(
+            ";StreamerSTLstring.marshal.a{}.vtype:{:?}",
+            beg,
+            self.streamer_stl.vtype
+        );
+
+        let hdr = w.write_header(self.class(), Self::rversion(self))?;
+        trace!(
+            ";StreamerSTLstring.marshal.a{beg}.buf.len_after_hdr:{:?}",
+            w.p()[len..].len()
+        );
+        trace!(
+            ";StreamerSTLstring.marshal.a{beg}.buf.pos_element:{:?}",
+            w.pos()
+        );
+        // The wrapped `TStreamerSTL` writes its own header (version
+        // `STREAMER_STL` = 3), its element and its `fSTLtype`/`fCtype`
+        // trailing i32s, exactly as a `TStreamerSTL` record does.
+        w.write_object(&self.streamer_stl)?;
+
+        w.set_header(hdr)
     }
 }
 

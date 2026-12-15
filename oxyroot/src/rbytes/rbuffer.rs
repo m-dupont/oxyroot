@@ -474,6 +474,55 @@ impl<'a> RBuffer<'a> {
         Ok(s)
     }
 
+    /// Read one `std::string` data member of a flat custom struct, the mirror
+    /// of [`WBuffer::write_stl_string_member`](crate::rbytes::wbuffer::WBuffer::write_stl_string_member):
+    ///
+    /// ```text
+    /// [masked u32 byte count][00][0A][length][raw UTF-8 bytes]
+    /// ```
+    ///
+    /// The masked u32 count is verified against the bytes consumed by the
+    /// string block (`00 0A` + length prefix + raw bytes) and the `00 0A`
+    /// marker is checked, so a corrupt stream fails loudly instead of
+    /// silently misframing the following members.
+    ///
+    /// `pub` so the test-suite closures (which decode raw struct entries
+    /// member by member) can call it.
+    pub fn read_stl_string_member(&mut self) -> Result<String> {
+        let count = self.read_u32()?;
+        let cnt = (count & !(kByteCountMask as u32)) as usize;
+
+        let beg = self.r.c;
+
+        // Two-byte streamer marker prefix of every STL-string member.
+        let m0 = self.read_u8()?;
+        let m1 = self.read_u8()?;
+        if m0 != 0 || m1 != 0x0A {
+            return Err(Error::Misc(format!(
+                "rbytes: read_stl_string_member: expected 00 0A marker, got {m0:02x} {m1:02x}"
+            )));
+        }
+
+        // Length encoding: one byte for len < 255, or 0xFF + 4-byte BE count.
+        let len = match self.read_u8()? {
+            255 => self.read_u32()? as usize,
+            n => n as usize,
+        };
+
+        let bytes = self.r.extract_n(len)?;
+        let s = from_utf8(bytes)?.to_string();
+
+        // The masked count must cover exactly the string block consumed.
+        let consumed = self.r.c - beg;
+        if consumed != cnt {
+            return Err(Error::Misc(format!(
+                "rbytes: read_stl_string_member: byte count {cnt} != consumed {consumed}"
+            )));
+        }
+
+        Ok(s)
+    }
+
     pub fn read_cstring(&mut self, n: usize) -> Result<&'a str> {
         let buf = self.r.extract_until(n, |a| *a == 0)?;
         Ok(from_utf8(buf)?)
@@ -823,5 +872,61 @@ mod tests {
         // Exactly-at-boundary reads still succeed.
         let mut r = RBuffer::new(&buf, 0);
         assert_eq!(r.read_u8().unwrap(), 0);
+    }
+
+    /// `read_stl_string_member` is the exact mirror of
+    /// `WBuffer::write_stl_string_member`: it must decode every length class
+    /// (empty, ASCII, long >254 bytes, multi-byte UTF-8) written by the
+    /// writer, and reject a stream whose masked count does not cover the
+    /// consumed block.
+    #[test]
+    fn read_stl_string_member_roundtrips_every_length_class() -> Result<()> {
+        let cases: [String; 5] = [
+            String::new(),
+            "hi".to_string(),
+            "x".repeat(300),
+            "héllo 🚀".to_string(),
+            "y".repeat(255),
+        ];
+
+        for s in &cases {
+            // write with the writer helper
+            let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+            w.write_stl_string_member(s).unwrap();
+            let bytes = w.buffer();
+
+            // read back with the reader helper
+            let mut r = RBuffer::new(&bytes, 0);
+            let got = r.read_stl_string_member().unwrap();
+            assert_eq!(&got, s, "round-trip of {:?}", &s[..s.len().min(8)]);
+            assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+        }
+
+        Ok(())
+    }
+
+    /// `read_stl_string_member` must reject a corrupt stream: a masked count
+    /// that does not cover the consumed string block.
+    #[test]
+    fn read_stl_string_member_rejects_bad_count() {
+        // valid block for "hi" with the count field corrupted (0x40000006
+        // instead of 0x40000005): the block consumes 5 bytes but the count
+        // declares 6.
+        let mut bytes = vec![0x40, 0x00, 0x00, 0x06, 0x00, 0x0A, 0x02, b'h', b'i'];
+        let mut r = RBuffer::new(&bytes, 0);
+        let err = r.read_stl_string_member().unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // also reject a missing 00 0A marker
+        bytes = vec![0x40, 0x00, 0x00, 0x05, 0x01, 0x0A, 0x02, b'h', b'i'];
+        let mut r = RBuffer::new(&bytes, 0);
+        let err = r.read_stl_string_member().unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
     }
 }

@@ -1,25 +1,28 @@
-//! `#[derive(Marshaler)]` for flat custom structs (Lot 5b1).
+//! `#[derive(Marshaler)]` for flat custom structs (Lot 5b1 / 5b2).
 //!
 //! The derived `impl oxyroot::Marshaler` makes a struct writable as ONE
 //! unsplit (`splitlevel = 0`) `TBranchElement` branch of a `TTree`, with a
 //! generated ROOT-compliant `TStreamerInfo` (one `TStreamerBasicType` element
-//! per field, `kOffsetL`-based `fType` for `[T; N]` array fields,
-//! `fClassVersion = 1` and the exact ROOT `TClass::GetCheckSum` value).
+//! per primitive field, one `TStreamerSTLstring` element per `String` field,
+//! `kOffsetL`-based `fType` for `[T; N]` array fields, `fClassVersion = 1`
+//! and the exact ROOT `TClass::GetCheckSum` value).
 //!
 //! Supported shape:
 //!
 //! * named-field struct only (no tuple / unit / generic struct, no enum, no
 //!   union),
-//! * field types: the Rust primitives (`i8`..`u64`, `f32`, `f64`, `bool`)
-//!   and 1D fixed-size arrays `[T; N]` of those primitives,
+//! * field types: the Rust primitives (`i8`..`u64`, `f32`, `f64`, `bool`),
+//!   `String` (written through the `TStreamerSTLstring` framing
+//!   `WBuffer::write_stl_string_member`), and 1D fixed-size arrays `[T; N]`
+//!   of primitives,
 //! * struct-level `#[oxyroot(class_name = "MyData")]` to override the ROOT
 //!   class name (default: the struct ident),
 //! * field-level `#[oxyroot(rename = "fB")]` to override the ROOT data-member
 //!   name (default: the field ident).
 //!
-//! Everything else (String, Vec, nested structs, enums, unions, 2D arrays,
-//! references, unknown `#[oxyroot(...)]` keys) is rejected with a clear
-//! `syn::Error` at compile time.
+//! Everything else (Vec, nested structs, enums, unions, 2D arrays,
+//! references, `[String; N]` arrays, unknown `#[oxyroot(...)]` keys) is
+//! rejected with a clear `syn::Error` at compile time.
 
 use darling::{ast, FromDeriveInput, FromField};
 use quote::quote;
@@ -40,11 +43,12 @@ struct FieldOpts {
     rename: Option<String>,
 }
 
-/// A supported field shape: a scalar primitive, or a 1D fixed-size array of a
-/// primitive. The `&'static str` is the ROOT C++ type name recorded in
-/// `TStreamerElement::fTypeName`.
+/// A supported field shape: a scalar primitive, a `String` member, or a 1D
+/// fixed-size array of a primitive. The `&'static str` is the ROOT C++ type
+/// name recorded in `TStreamerElement::fTypeName`.
 enum FieldKind {
     Scalar(&'static str),
+    String,
     Array(&'static str, usize),
 }
 
@@ -102,9 +106,15 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
 
     let s = type_to_string(ty);
 
+    // String member: supported, written through the `TStreamerSTLstring`
+    // framing (`WBuffer::write_stl_string_member`).
+    if matches!(last_path_segment(&s), Some("String")) {
+        return Ok(Some(Ok(FieldKind::String)));
+    }
+
     // Array shapes: `[T; N]` (supported when T is a primitive and N a
-    // positive literal), `[T]`, `[[T; N]; M]` and others (rejected with a
-    // precise message).
+    // positive literal), `[T]`, `[[T; N]; M]`, `[String; N]` and others
+    // (rejected with a precise message).
     if let Some(rest) = s.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let inner = &rest[..close];
@@ -127,18 +137,28 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
                 }
                 return Ok(Some(Err(format!(
                     "array element type `{elem}` is not supported (#[derive(Marshaler)] \
-                     supports only 1D fixed-size arrays `[T; N]` of primitives)"
+                     supports only 1D fixed-size arrays `[T; N]` of primitives and `String` \
+                     members; `[String; N]` arrays are not supported)"
                 ))));
             }
             return Ok(Some(Err(format!(
                 "type `{s}` is not supported (#[derive(Marshaler)] supports only 1D \
-                 fixed-size arrays `[T; N]` of primitives)"
+                 fixed-size arrays `[T; N]` of primitives and `String` members)"
             ))));
         }
     }
 
     // References: `&T`, `&'a mut T`, `&'a T`.
-    if matches!(ty, Type::Reference(_)) {
+    if let Type::Reference(r) = ty {
+        // `&str` gets a tailored hint: it is the shape users most often try
+        // for a `std::string` member.
+        let inner = type_to_string(&r.elem);
+        if last_path_segment(&inner) == Some("str") {
+            return Ok(Some(Err(format!(
+                "type `{s}` is not supported (use `String` instead: &str and other \
+                 references are not allowed in #[derive(Marshaler)] structs)"
+            ))));
+        }
         return Ok(Some(Err(format!(
             "type `{s}` is not supported (references are not allowed in \
              #[derive(Marshaler)] structs)"
@@ -146,10 +166,10 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
     }
 
     match last_path_segment(&s) {
-        Some("String") | Some("str") => {
+        Some("str") => {
             return Ok(Some(Err(format!(
-                "type `{s}` is not supported (String fields are not supported yet by \
-                 #[derive(Marshaler)])"
+                "type `{s}` is not supported (use `String` instead: &str and other \
+                 references are not allowed in #[derive(Marshaler)] structs)"
             ))))
         }
         Some("Vec") => {
@@ -264,7 +284,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                     format!(
                         "field `{ident}` has a type that is not supported by \
                          #[derive(Marshaler)] (supported: primitives i8..u64, f32, f64, \
-                         bool, and 1D fixed-size arrays [T; N] of those primitives)"
+                         bool, String, and 1D fixed-size arrays [T; N] of those primitives)"
                     ),
                 )
                 .to_compile_error()
@@ -288,6 +308,21 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 });
                 marshal_stmts.push(quote! {
                     oxyroot::Marshaler::marshal(&self.#ident, w)?;
+                });
+            }
+            FieldKind::String => {
+                // `std::string` member: the TStreamerSTLstring framing
+                // (`WBuffer::write_stl_string_member`), not the standalone
+                // `TLeafC` format produced by `String::marshal`.
+                field_descs.push(quote! {
+                    oxyroot::StructField {
+                        name: #root_name,
+                        root_type: "string",
+                        array_len: None,
+                    }
+                });
+                marshal_stmts.push(quote! {
+                    oxyroot::WBuffer::write_stl_string_member(w, &self.#ident)?;
                 });
             }
             FieldKind::Array(root_type, n) => {

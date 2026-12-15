@@ -1,5 +1,5 @@
 use crate::rbytes::{MarshallerKind, MarshallerKindStd, StructField};
-use crate::rdict::streamers::streamer_types::{StreamerBasicType, StreamerSTL};
+use crate::rdict::streamers::streamer_types::{StreamerBasicType, StreamerSTL, StreamerSTLstring};
 use crate::rdict::StreamerElement;
 use crate::rdict::{Streamer, StreamerInfo};
 use crate::rmeta::{ESTLType, EnumNamed};
@@ -66,13 +66,17 @@ fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
     }
 }
 
-/// Build the `TStreamerInfo` of a flat custom struct (primitive fields and 1D
-/// fixed-size arrays of primitives only) from its field descriptors.
+/// Build the `TStreamerInfo` of a flat custom struct (primitive fields, 1D
+/// fixed-size arrays of primitives and `std::string` members) from its field
+/// descriptors.
 ///
 /// The record mirrors what ROOT 6.40.06 writes for an equivalent plain C++
 /// struct (verified empirically, see the module tests):
 ///
-/// * one `TStreamerBasicType` element per field, in declaration order;
+/// * one element per field, in declaration order:
+///   * a primitive field -> one `TStreamerBasicType` element,
+///   * a `std::string` field -> one `TStreamerSTLstring` element
+///     (`root_type == "string"`, see [`string_streamer_info`]);
 /// * scalar field: `fType` = the basic ctype (e.g. 3 `kInt`, 18 `kBool`),
 ///   `fArrayDim = 0`, `fArrayLength = 0`, `fMaxIndex = [0; 5]`,
 ///   `fSize` = element size;
@@ -89,11 +93,23 @@ fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
 ///   the class name, then per element the member name, the `ResolveTypedef`-
 ///   resolved type name and the array dimensions — bit-for-bit equal to
 ///   ROOT's `TClass::GetCheckSum()` (verified: 1374275442 for the reference
-///   `MyData` struct above).
+///   `MyData` struct above; 3422124623 for the mixed `SData` struct with a
+///   `std::string` member).
 pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]) -> StreamerInfo {
     let elems = fields
         .iter()
         .map(|f| {
+            // `std::string` member: a dedicated `TStreamerSTLstring` element
+            // (verified against a ROOT 6.40.06-written `SData` struct:
+            // `fType = 500 (kStreamer)`, `fTypeName = "string"`, `fSize = 32`
+            // = `sizeof(std::string)`, inner `fSTLtype = fCtype = 365`). The
+            // `std::string` spelling is accepted too: the checksum folds the
+            // normalized `string` name either way, and ROOT writes the short
+            // spelling on file for a foreign struct.
+            if f.root_type == "string" || f.root_type == "std::string" {
+                return string_streamer_info(f.name);
+            }
+
             let (basic, elem_size) = basic_type_info(f.root_type).unwrap_or_else(|| {
                 panic!(
                     "unsupported struct field type '{}' for field '{}' of struct {}",
@@ -140,6 +156,39 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
     // built by its dictionary (verified `TClass::GetClass("MyData")->
     // GetClassVersion() == 1` in the ROOT 6.40.06 REPL).
     StreamerInfo::new_from_streamerq_with_clsver(class_name.to_string(), elems, 1)
+}
+
+/// Build the `TStreamerSTLstring` streamer element of a `std::string` data
+/// member of a flat custom struct, exactly as ROOT 6.40.06 writes it (decoded
+/// from the on-file streamer info of a ROOT-written `SData` struct, whose
+/// `label` member is a `std::string`):
+///
+/// * element `fType` = 500 (`kStreamer`, the `TStreamerSTLstring` streamer
+///   class itself), `fSize` = 32 (`sizeof(std::string)`), `fArrayDim = 0`,
+///   `fArrayLength = 0`, `fMaxIndex = [0; 5]`, `fTypeName` = `"string"`,
+///   title `""`;
+/// * the wrapped `TStreamerSTL` carries `fSTLtype = fCtype = 365`
+///   (`kSTLstring` / `ESTLType::STLstdstring`).
+///
+/// The `fTypeName = "string"` spelling is what ROOT folds into the
+/// `TStreamerInfo` checksum (empirically verified: the fold of
+/// `"SDataidintlabelstringweightdouble"` equals the on-file `fCheckSum`
+/// 3422124623), and `normalize_type_name` maps `std::string` -> `string` as
+/// well, so both spellings fold identically.
+fn string_streamer_info(name: &str) -> Streamer {
+    let mut element = StreamerElement::new(name, EnumNamed::Streamer.into(), 32, 0);
+    element.ename = "string".to_string();
+    element.arr_dim = 0;
+    element.arr_len = 0;
+    element.max_idx = [0; 5];
+    element.esize = 32;
+
+    let stl = StreamerSTL {
+        element,
+        vtype: ESTLType::STLstdstring,
+        ctype: EnumNamed::STLstring.into(),
+    };
+    Streamer::STLstring(StreamerSTLstring { streamer_stl: stl })
 }
 
 pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
@@ -227,7 +276,7 @@ mod tests {
     use crate::rdict::streamers::make_streamer_for_marshaler_type;
     use crate::rdict::streamers::make_struct_streamer_info;
     use crate::rdict::streamers::streamer_types::StreamerSTL;
-    use crate::rdict::{Streamer, StreamerInfo};
+    use crate::rdict::{Streamer, StreamerElement, StreamerInfo};
     use crate::rmeta::{ESTLType, Enum, EnumNamed};
     use crate::root::traits::{Named, Object};
 
@@ -570,6 +619,173 @@ mod tests {
         assert_eq!(
             compute_streamer_info_checksum("CustomName", &si2.elems.list),
             si2.chksum()
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Flat custom struct with a std::string member (Lot 5b2)
+    // ------------------------------------------------------------------
+
+    /// A `String` field must produce one `TStreamerSTLstring` element with
+    /// exactly the metadata ROOT 6.40.06 writes for a `std::string` data
+    /// member (decoded from the on-file streamer info of a ROOT-written
+    /// `SData` struct: element `fType = 500` (`kStreamer`), `fTypeName =
+    /// "string"`, `fSize = 32` (`sizeof(std::string)`), `fArrayDim = 0`,
+    /// `fArrayLength = 0`, `fMaxIndex = [0; 5]`, title `""`; wrapped
+    /// `TStreamerSTL` `fSTLtype = fCtype = 365` (`kSTLstring`)).
+    #[test]
+    fn make_struct_streamer_info_string_field_matches_root_6_40_06() {
+        let fields = vec![field("label", "string", None)];
+        let si = make_struct_streamer_info("SData", &fields);
+        assert_eq!(si.elems.list.len(), 1);
+
+        match &si.elems.list[0] {
+            Streamer::STLstring(stlstring) => {
+                let el = stlstring.streamer_stl.element();
+                assert_eq!(el.name(), "label");
+                assert_eq!(
+                    el.etype().to_i32(),
+                    500,
+                    "element fType must be kStreamer (500)"
+                );
+                assert_eq!(el.esize, 32, "fSize must be sizeof(std::string) = 32");
+                assert_eq!(el.ename, "string", "fTypeName must be 'string'");
+                assert_eq!(el.arr_dim, 0);
+                assert_eq!(el.arr_len, 0);
+                assert_eq!(el.max_idx, [0; 5]);
+
+                let stl = &stlstring.streamer_stl;
+                assert!(
+                    matches!(stl.vtype, ESTLType::STLstdstring),
+                    "vtype must be STLstdstring (365), got {:?}",
+                    stl.vtype
+                );
+                assert_eq!(
+                    stl.ctype,
+                    Enum::Named(EnumNamed::STLstring),
+                    "ctype must be kSTLstring (365)"
+                );
+            }
+            other => panic!("expected Streamer::STLstring, got {}", other.class()),
+        }
+    }
+
+    /// The checksum of a mixed struct with a `std::string` member must be
+    /// bit-for-bit equal to the ROOT 6.40.06 value (3422124623, measured
+    /// with `TClass::GetCheckSum()` on the ROOT-written `SData` struct
+    /// `int32_t id; std::string label; double weight;`), for both the
+    /// `string` and the `std::string` element type-name spellings (the
+    /// checksum normalization maps both to `string`).
+    #[test]
+    fn make_struct_streamer_info_string_checksum_parity_with_root() {
+        use crate::rdict::checksum::compute_streamer_info_checksum;
+
+        let fields = vec![
+            field("id", "int", None),
+            field("label", "string", None),
+            field("weight", "double", None),
+        ];
+        let si = make_struct_streamer_info("SData", &fields);
+        assert_eq!(
+            si.chksum(),
+            3422124623,
+            "SData checksum must match the ROOT 6.40.06 value"
+        );
+        assert_eq!(
+            compute_streamer_info_checksum("SData", &si.elems.list),
+            3422124623
+        );
+
+        // A `std::string`-spelled field type name folds identically.
+        let fields_std = vec![
+            field("id", "int", None),
+            field("label", "std::string", None),
+            field("weight", "double", None),
+        ];
+        let si_std = make_struct_streamer_info("SData", &fields_std);
+        assert_eq!(
+            si_std.chksum(),
+            3422124623,
+            "std::string spelling must fold to the same checksum"
+        );
+    }
+
+    /// A struct mixing primitives, arrays and `String` fields must emit one
+    /// element per field in declaration order with the right streamer class.
+    #[test]
+    fn make_struct_streamer_info_mixed_fields() {
+        let fields = vec![
+            field("id", "int", None),
+            field("vals", "float", Some(2)),
+            field("label", "string", None),
+            field("weight", "double", None),
+        ];
+        let si = make_struct_streamer_info("Mixed", &fields);
+        assert_eq!(si.elems.list.len(), 4, "one element per field");
+
+        let classes: Vec<&str> = si.elems.list.iter().map(|s| s.class()).collect();
+        assert_eq!(
+            classes,
+            vec![
+                "TStreamerBasicType",
+                "TStreamerBasicType",
+                "TStreamerSTLstring",
+                "TStreamerBasicType"
+            ]
+        );
+
+        let names: Vec<&str> = si.elems.list.iter().map(|s| s.name()).collect();
+        assert_eq!(names, vec!["id", "vals", "label", "weight"]);
+
+        // The array element keeps its kOffsetL-based fType.
+        assert_eq!(si.elems.list[1].element().etype().to_i32(), 25);
+        assert_eq!(si.elems.list[1].element().esize, 8);
+    }
+
+    /// `StreamerSTLstring::marshal` must write the record the way ROOT does:
+    /// header version 2 (`STREAMER_STLSTRING`), then the wrapped
+    /// `TStreamerSTL` record (header version 3, element, `fSTLtype`,
+    /// `fCtype`), and `unmarshal` must decode it back exactly.
+    #[test]
+    fn streamer_stlstring_marshal_roundtrip() {
+        use crate::rbytes::{Marshaler, RVersioner, Unmarshaler};
+        use crate::rdict::streamers::streamer_types::StreamerSTLstring;
+
+        let mut element = StreamerElement::new("label", EnumNamed::Streamer.into(), 32, 0);
+        element.ename = "string".to_string();
+        let stlstring = StreamerSTLstring {
+            streamer_stl: StreamerSTL {
+                element,
+                vtype: ESTLType::STLstdstring,
+                ctype: EnumNamed::STLstring.into(),
+            },
+        };
+
+        // The class version of the record is STREAMER_STLSTRING (2), not the
+        // wrapped TStreamerSTL version (3).
+        assert_eq!(stlstring.rversion(), crate::rvers::STREAMER_STLSTRING);
+
+        // marshal must not panic (it used to be todo!()) and produce bytes.
+        let mut w = crate::rbytes::WBuffer::new(0);
+        let n = stlstring.marshal(&mut w).expect("marshal");
+        assert!(n > 0);
+
+        // The header of the record carries version 2.
+        let bytes = w.buffer();
+        let vers = u16::from_be_bytes([bytes[4], bytes[5]]);
+        assert_eq!(vers, crate::rvers::STREAMER_STLSTRING as u16);
+
+        // unmarshal must decode it back exactly.
+        let mut r = crate::RBuffer::new(&bytes, 0);
+        let mut decoded = StreamerSTLstring::default();
+        decoded.unmarshal(&mut r).expect("unmarshal");
+        assert_eq!(decoded.streamer_stl.element.name(), "label");
+        assert_eq!(decoded.streamer_stl.element.ename, "string");
+        assert_eq!(decoded.streamer_stl.element.esize, 32);
+        assert!(matches!(decoded.streamer_stl.vtype, ESTLType::STLstdstring));
+        assert_eq!(
+            decoded.streamer_stl.ctype,
+            Enum::Named(EnumNamed::STLstring)
         );
     }
 }

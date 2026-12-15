@@ -186,6 +186,68 @@ impl WBuffer {
         self.write_array_u8(bytes)
     }
 
+    /// Write one `std::string` data member of a flat custom struct, exactly as
+    /// ROOT 6.40.06 frames it inside an unsplit `TBranchElement` basket entry
+    /// (`TStreamerInfoActions` member-wise write of a `TStreamerSTLstring`
+    /// element, verified empirically against a ROOT-written basket):
+    ///
+    /// ```text
+    /// [masked u32 byte count of the string block][string block]
+    /// ```
+    ///
+    /// where the string block is
+    ///
+    /// ```text
+    /// [00][0A][length][raw UTF-8 bytes]
+    /// ```
+    ///
+    /// * `00 0A` is the two-byte streamer marker prefix written in front of
+    ///   every STL-string member (ROOT 6.40.06 empirical dump: every
+    ///   `std::string` member of an unsplit struct entry is preceded by
+    ///   `00 0A`),
+    /// * `length` is a single byte when `len < 255`, or `0xFF` followed by a
+    ///   4-byte big-endian `u32` when `len >= 255` (`TBufferFile::WriteString`
+    ///   length encoding, `io/io/src/TBufferFile.cxx`),
+    /// * the masked u32 count covers the WHOLE string block, `00 0A` included
+    ///   (ROOT `TBufferFile::SetByteCount` / `WriteBuffer` semantics: the
+    ///   count is the number of bytes written between the count field and the
+    ///   next member).
+    ///
+    /// The raw bytes are written verbatim (no NUL terminator). This is the
+    /// in-struct `std::string` framing; it is deliberately distinct from
+    /// [`WBuffer::write_string`], which is the standalone `TLeafC` format.
+    pub fn write_stl_string_member(&mut self, s: &str) -> Result<()> {
+        let bytes = s.as_bytes();
+        let len = bytes.len();
+
+        // Length encoding of the string block (TBufferFile::WriteString):
+        // one length byte for len < 255, or 0xFF + a 4-byte BE count.
+        let len_prefix: &[u8] = if len < 255 {
+            &[len as u8]
+        } else {
+            // 0xFF escape + u32 BE byte count.
+            &[0xFFu8]
+        };
+
+        // The whole string block: marker `00 0A` + length prefix + raw bytes.
+        // The length prefix is 1 byte for len < 255, or 5 bytes
+        // (0xFF escape + 4-byte BE count) for len >= 255.
+        let block_len = if len < 255 { 3 + len } else { 7 + len };
+
+        // Masked u32 byte count covering the whole string block.
+        let count = encode_byte_count(block_len)?;
+        self.write_u32(count)?;
+
+        // String block: `00 0A` marker, length prefix, raw bytes.
+        self.write_u8(0)?;
+        self.write_u8(0x0A)?;
+        self.write_array_u8(len_prefix)?;
+        if len >= 255 {
+            self.write_u32(len as u32)?;
+        }
+        self.write_array_u8(bytes)
+    }
+
     pub(crate) fn write_header(&mut self, class: &str, vers: i16) -> crate::rbytes::Result<Header> {
         let hdr = Header {
             _name: String::from(class),
@@ -552,5 +614,75 @@ mod tests {
         hdr.pos = 16; // pretend the header lives at offset 16
         let r = w.set_header(hdr);
         assert!(matches!(r, Err(Error::Misc(_))), "got {r:?}");
+    }
+
+    /// `write_stl_string_member` must emit the ROOT 6.40.06 in-struct
+    /// `std::string` framing, verified byte-for-byte against a ROOT-written
+    /// basket (compression 0, `frame.root`, decoded in the investigation):
+    ///
+    /// * `"hi"` (len 2) -> `40 00 00 05 00 0A 02 68 69` (masked count 5 =
+    ///   the whole `00 0A 02 68 69` block, one length byte, no NUL),
+    /// * `""` (empty) -> `40 00 00 03 00 0A 00` (count 3),
+    /// * a 300-byte string (len > 254) -> count `40 00 01 33` (307 = 2 + 5 +
+    ///   300), `00 0A FF 00 00 01 2C` then the raw bytes.
+    #[test]
+    fn write_stl_string_member_matches_root_6_40_06_framing() {
+        let long_expected: Vec<u8> = [
+            &[
+                0x40, 0x00, 0x01, 0x33, 0x00, 0x0A, 0xFF, 0x00, 0x00, 0x01, 0x2C,
+            ][..],
+            &[b'x'; 300][..],
+        ]
+        .concat();
+        let long_s = "x".repeat(300);
+
+        let cases: [(&str, &[u8]); 3] = [
+            (
+                "hi",
+                &[0x40, 0x00, 0x00, 0x05, 0x00, 0x0A, 0x02, b'h', b'i'],
+            ),
+            ("", &[0x40, 0x00, 0x00, 0x03, 0x00, 0x0A, 0x00]),
+            (&long_s, &long_expected),
+        ];
+
+        for (s, expected) in cases {
+            let mut w = WBuffer::new(0);
+            w.write_stl_string_member(s).expect("write");
+            let bytes = w.buffer();
+            assert_eq!(
+                bytes.as_slice(),
+                expected,
+                "framing of {:?}",
+                &s[..s.len().min(8)]
+            );
+        }
+    }
+
+    /// The masked u32 count written by `write_stl_string_member` must cover
+    /// exactly the string block that follows (marker + length prefix + raw
+    /// bytes) — including the `00 0A` marker — for every length class
+    /// (empty, short, exactly-255 boundary, long, multi-byte UTF-8).
+    #[test]
+    fn write_stl_string_member_count_covers_whole_block() {
+        let cases: [&str; 5] = ["", "h", &"a".repeat(254), &"a".repeat(255), "héllo 🚀"];
+
+        for s in cases {
+            let mut w = WBuffer::new(0);
+            w.write_stl_string_member(s).expect("write");
+            let bytes = w.buffer();
+
+            let count = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            // mask bit set, lower 30 bits = block length
+            assert_eq!(count & kByteCountMask as u32, kByteCountMask as u32);
+            let cnt = (count & !kByteCountMask as u32) as usize;
+            assert_eq!(
+                cnt,
+                bytes.len() - 4,
+                "count must cover the whole block for {:?}",
+                &s[..s.len().min(8)]
+            );
+            // the block starts with the 00 0A marker
+            assert_eq!(&bytes[4..6], &[0x00, 0x0A]);
+        }
     }
 }
