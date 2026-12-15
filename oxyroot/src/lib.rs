@@ -214,7 +214,15 @@ pub use rbytes::rbuffer::RBuffer;
 pub use rbytes::Unmarshaler;
 pub use rbytes::UnmarshalerInto;
 
+pub use rbytes::Error as MarshallerError;
 pub use rbytes::Marshaler;
+pub use rbytes::Result as MarshallerResult;
+
+pub use rbytes::MarshallerKind;
+pub use rbytes::StructField;
+
+#[doc(hidden)]
+pub use rbytes::wbuffer::WBuffer;
 
 pub use rusty::SizedSlice;
 pub use rusty::Slice;
@@ -227,7 +235,7 @@ pub use error::Result;
 /// Derive macro available if oxyroot is built with `features = ["derive"]`.
 #[cfg(feature = "derive")]
 #[cfg_attr(doc_cfg, doc(cfg(feature = "derive")))]
-pub use oxyroot_derive::{ReadFromTree, WriteToTree};
+pub use oxyroot_derive::{Marshaler, ReadFromTree, WriteToTree};
 
 pub use rtree::tree::branch_name::BranchName;
 pub use rtree::tree::StateCallBack;

@@ -132,6 +132,21 @@ impl TBranchElement {
         self.stype
     }
 
+    /// Set the ROOT `TBranchElement::fCheckSum` / `fClassVersion` metadata of
+    /// this branch (written as `chksum` / `clsver` in the marshalled
+    /// `TBranchElement`), from the branch class's `TStreamerInfo`.
+    ///
+    /// ROOT writes the checksum and class version of the branch's class on
+    /// the branch itself (`TBranchElement::SetObject` / `TBranchElement::
+    /// Build`, `tree/tree/src/TBranchElement.cxx`); a branch carrying 0/0
+    /// cannot be matched against its `TStreamerInfo` by ROOT when reading
+    /// the file back (ROOT verifies `fCheckSum`/`fClassVersion` against the
+    /// streamer info during `GetEntry`).
+    pub(crate) fn set_class_metadata(&mut self, chksum: u32, clsver: i16) {
+        self.chksum = chksum as i32;
+        self.clsver = clsver;
+    }
+
     /// ROOT 6.32.24 `TBranchElement::GetType()` (`TBranchElement.h`): the
     /// authoritative `EBranchElementType` of this branch, from the `btype`
     /// (`fType`) field. Non-standard values (e.g. `-1`, custom streamer) are

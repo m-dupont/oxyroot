@@ -11,6 +11,8 @@ use syn::Expr;
 use syn::{parse_macro_input, parse_quote, Fields, GenericParam, Generics};
 use syn::{Data, DeriveInput};
 
+mod marshaler;
+
 #[derive(FromDeriveInput, Debug)]
 #[darling(attributes(oxyroot))]
 struct GOpts {
@@ -735,6 +737,33 @@ fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> TokenStream {
 /// f.close().unwrap();
 /// ```
 ///
+/// Derive the [`oxyroot::Marshaler`] trait for a flat custom struct, making
+/// it writable as ONE unsplit (`splitlevel = 0`) `TBranchElement` branch of a
+/// `TTree` with a generated ROOT-compliant `TStreamerInfo`.
+///
+/// Supported field types: the Rust primitives (`i8`..`u64`, `f32`, `f64`,
+/// `bool`) and 1D fixed-size arrays `[T; N]` of those primitives. Customise
+/// with `#[oxyroot(class_name = "...")]` (struct level) and
+/// `#[oxyroot(rename = "...")]` (field level).
+///
+/// ```no_run
+/// use oxyroot::Marshaler;
+///
+/// #[derive(Marshaler)]
+/// #[oxyroot(class_name = "MyData")]
+/// struct MyData {
+///     b: bool,
+///     i: i32,
+///     arr: [f32; 4],
+///     #[oxyroot(rename = "fDoub")]
+///     d: f64,
+/// }
+/// ```
+#[proc_macro_derive(Marshaler, attributes(oxyroot))]
+pub fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    marshaler::derive_marshaller(input)
+}
+
 #[proc_macro_derive(WriteToTree)]
 pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

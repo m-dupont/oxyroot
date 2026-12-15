@@ -69,13 +69,46 @@ pub enum MarshallerKindStd {
     Vector { class_name: String },
 }
 
+/// Field descriptor of a flat custom struct written as an unsplit
+/// `TBranchElement` branch (ROOT `TStreamerInfo` `TStreamerBasicType`
+/// element).
+///
+/// Produced by [`Marshaler::kind`] for `MarshallerKind::Struct` types
+/// (typically by `#[derive(Marshaler)]`, or by a manual `impl Marshaler`):
+/// one descriptor per struct field, in declaration order. `root_type` is the
+/// C++ type name ROOT writes in `TStreamerElement::fTypeName` (e.g. `bool`,
+/// `int`, `float`, `double`, `int8_t`, `uint16_t`, `Long64_t`, ...);
+/// `array_len` is `Some(N)` for a 1D fixed-size array `[T; N]` field (ROOT
+/// `fArrayDim = 1`, `fArrayLength = N`, `fType = kOffsetL + basic`) and
+/// `None` for a scalar field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructField {
+    /// Data-member name as recorded in `TStreamerElement::fName`.
+    pub name: &'static str,
+    /// C++ type name as recorded in `TStreamerElement::fTypeName`.
+    pub root_type: &'static str,
+    /// `Some(N)` for a `[T; N]` field, `None` for a scalar field.
+    pub array_len: Option<usize>,
+}
+
 #[derive(Debug)]
 pub enum MarshallerKind {
     Primitive,
-    Array { shape: Vec<i32>, tys: String },
-    Slice { std: MarshallerKindStd },
+    Array {
+        shape: Vec<i32>,
+        tys: String,
+    },
+    Slice {
+        std: MarshallerKindStd,
+    },
     String,
-    Struct,
+    /// Flat custom struct (primitive fields and 1D fixed-size arrays of
+    /// primitives only) written as an unsplit (`splitlevel = 0`)
+    /// `TBranchElement` branch, carrying one field descriptor per struct
+    /// field (see [`StructField`]).
+    Struct {
+        fields: Vec<StructField>,
+    },
 }
 
 /// Trait that permits writing a type to an ROOT file.

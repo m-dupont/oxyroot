@@ -84,7 +84,9 @@ impl Streamer {
         }
     }
 
-    fn element(&self) -> &StreamerElement {
+    /// The streamer element of this `Streamer` (ROOT `TStreamerElement`),
+    /// shared by every variant.
+    pub fn element(&self) -> &StreamerElement {
         match self {
             Streamer::String(a) => &a.element,
             Streamer::STLstring(a) => &a.streamer_stl.element,

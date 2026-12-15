@@ -1,11 +1,13 @@
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
-use crate::rbytes::{ensure_maximum_supported_version, MarshallerKind, RVersioner, Unmarshaler};
+use crate::rbytes::{
+    ensure_maximum_supported_version, Marshaler, MarshallerKind, RVersioner, Unmarshaler,
+};
 use crate::root::traits::Named;
 use crate::root::traits::Object;
 use crate::rtree::branch::TBranch;
 use crate::rtypes::FactoryItemRead;
-use crate::{factory_all_for_register_impl, rbase, Marshaler};
+use crate::{factory_all_for_register_impl, rbase};
 use crate::{factory_fn_register_impl, rvers};
 use log::trace;
 use std::any::type_name;
@@ -122,9 +124,24 @@ impl Leaf {
                 Leaf::Element(LeafElement::new(tleaf))
             }
             MarshallerKind::String => make_leaf(tleaf, "String"),
-            MarshallerKind::Struct => {
-                unimplemented!("ty = {}", tys)
-            }
+            // A flat custom struct is written as ONE unsplit TBranchElement
+            // entry whose payload is the bare raw member sequence, exactly as
+            // ROOT's `TBranchElement::FillLeavesMember` writes it for a
+            // non-split top-level branch (`0 <= fType <= 2`): that path runs
+            // `ApplySequence(*fFillActionSequence, fObject)` with the
+            // class's member-wise write actions
+            // (`TStreamerInfo::GetWriteMemberWiseActions(kFALSE)`), i.e. one
+            // raw member write per data member — NO per-entry count or class
+            // version prefix (those only appear on the object-wise
+            // `WriteClassBuffer`/`WriteObjectAny` path, which branch fills
+            // never use). Verified against a ROOT 6.40.06-written basket:
+            // entry offsets `68 101 134` (33-byte entries = raw members, no
+            // framing). The `LeafElement` object is still used for the
+            // on-file branch/leaf structure (`TLeafElement`, fLen = 1, as
+            // written by ROOT for an unsplit struct branch), but the entry
+            // payload is written without framing — see
+            // `Leaf::write_to_buffer`.
+            MarshallerKind::Struct { .. } => Leaf::Element(LeafElement::new(tleaf)),
         };
 
         trace!(";Leaf.new.leaf:{:?}", leaf);
@@ -181,16 +198,41 @@ impl Leaf {
         }
     }
 
-    pub(crate) fn write_to_buffer(
+    pub(crate) fn write_to_buffer<T: Marshaler>(
         &mut self,
         w: &mut WBuffer,
-        value: &impl Marshaler,
+        value: &T,
     ) -> crate::rbytes::Result<i64> {
+        // The entry payload of a `Leaf::Element` branch: a flat custom struct
+        // (`MarshallerKind::Struct`) writes its bare raw members (ROOT
+        // `FillLeavesMember` member-wise sequence), everything else goes
+        // through the framed `LeafElement` path.
         match self {
             Leaf::Base(_) => Err(crate::rbytes::Error::Misc(
                 "not yet implemented: Leaf::write_to_buffer for TLeaf (Base)".to_string(),
             )),
-            Leaf::Element(l) => l.write_to_buffer(w, value),
+            // A flat custom struct (`MarshallerKind::Struct`) is written per
+            // entry as the bare raw member sequence, exactly as ROOT's
+            // `TBranchElement::FillLeavesMember` does for a non-split
+            // top-level branch: `ApplySequence` with the member-wise write
+            // actions of the class streamer — one raw member write per data
+            // member, with NO per-entry count or class version prefix (those
+            // belong to the object-wise `WriteClassBuffer`/`WriteObjectAny`
+            // path that branch fills never use). Verified against a ROOT
+            // 6.40.06-written basket: entry offsets `68 101 134` (33-byte
+            // raw members, no framing) and the basket buffer starts directly
+            // with the raw members (`01 FFFFFFD6 3FC00000 ...`). The value
+            // is a struct implementing `Marshaler` (typically
+            // `#[derive(Marshaler)]`), whose `marshal` writes exactly those
+            // raw members.
+            Leaf::Element(l) => match T::kind() {
+                MarshallerKind::Struct { .. } => {
+                    let beg = w.pos();
+                    value.marshal(w)?;
+                    Ok(w.pos() - beg)
+                }
+                _ => l.write_to_buffer(w, value),
+            },
             Leaf::I(_) => w.write_object(value),
             Leaf::S(_) => w.write_object(value),
             Leaf::D(_) => w.write_object(value),

@@ -140,8 +140,24 @@ impl WBranch {
                 tbanch.entry_offset_len = 1000;
                 Branch::Base(tbanch)
             }
-            MarshallerKind::Struct => {
-                todo!()
+            MarshallerKind::Struct { .. } => {
+                tbanch.entry_offset_len = 1000;
+                let class_name = U::class_name();
+                trace!(";WBranch.new.struct.class_name:{:?}", class_name);
+                let streamer = make_streamer_for_marshaler_type::<U>();
+                tree.add_streamer(streamer.clone());
+
+                // ROOT writes the branch class checksum and class version on
+                // the branch itself (`TBranchElement::SetObject`,
+                // `tree/tree/src/TBranchElement.cxx`): an unsplit struct
+                // branch carries the `TStreamerInfo` checksum/class version
+                // so ROOT can verify the branch against the streamer info
+                // when reading the file back.
+                let (chksum, clsver) = (streamer.chksum(), streamer.clsver());
+                let mut branch = TBranchElement::new(class_name, tbanch);
+                branch.set_class_metadata(chksum, clsver as i16);
+
+                Branch::Element(branch)
             }
             MarshallerKind::Array { .. } => Branch::Base(tbanch),
         };
