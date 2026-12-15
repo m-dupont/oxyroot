@@ -406,6 +406,9 @@ impl RootFile {
         self.write_streamer_info()?;
         self.write_free_segments()?;
         self.write_header()?;
+        // Flush the `BufWriter` so small files reach disk even though the
+        // buffered data is below the 8 KiB write-through threshold.
+        self.flush()?;
 
         Ok(())
     }
@@ -434,6 +437,22 @@ impl RootFile {
     pub(crate) fn write_at(&mut self, buf: &[u8], start: u64) -> Result<()> {
         let writer = self.writer()?;
         writer.write_at(buf, start)
+    }
+
+    /// Flush any buffered file data to disk. `RootFileWriter` wraps its
+    /// handle in a `BufWriter` (8 KiB): for small files the data can stay
+    /// buffered past `close` (the header, for instance), leaving a truncated
+    /// or empty file on disk. Every close path must flush explicitly.
+    pub(crate) fn flush(&mut self) -> Result<()> {
+        use std::io::Write;
+        match &mut self.inner {
+            RootFileInner::Writer(w) => {
+                let buf = w.writer.as_mut().ok_or(Error::FileIsNotOpened)?;
+                buf.flush()?;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn read_header(&mut self) -> Result<()> {
