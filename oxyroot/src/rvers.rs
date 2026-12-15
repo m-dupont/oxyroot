@@ -8,6 +8,16 @@ pub const ATT_FILL: i16 = 2;
 /// ROOT version for TAttLine
 pub const ATT_LINE: i16 = 2;
 pub const ATT_MARKER: i16 = 2;
+/// Maximum `TAttMarker` version oxyroot can read.
+///
+/// ROOT 6.40.06 bumps `TAttMarker` to version 3
+/// (`ClassDef(TAttMarker,3)`), but the on-disk layout is unchanged:
+/// verified empirically against both ROOT builds, the serialized record
+/// is byte-identical (color `Short_t`, style `Short_t`, size `Float_t`)
+/// and only the version byte differs. Reading accepts up to this version;
+/// writing stays at `ATT_MARKER` (version 2) for backward compatibility
+/// with ROOT 6.26-6.32.
+pub const ATT_MARKER_MAX_READ: i16 = 3;
 // ROOT version for TAttMarker
 pub const _DATIME: i16 = 1;
 // ROOT version for TDatime
@@ -67,8 +77,21 @@ pub const OBJ_ARRAY: i16 = 3;
 // RefArray                 = 1  // ROOT version for TRefArray
 // RefTable                 = 3  // ROOT version for TRefTable
 // SeqCollection            = 0  // ROOT version for TSeqCollection
-/// ROOT version for TStreamerInfo
+/// ROOT version for TStreamerInfo (write version).
+///
+/// oxyroot always writes `TStreamerInfo` records at version 9, the ROOT
+/// 6.32.24 `ClassDef` version, which ROOT 6.40.06 (and 6.26-6.32) read
+/// cleanly: since version 2 the on-disk layout is identical (`TNamed`,
+/// `fCheckSum`, `fClassVersion`, `fElements` — see `TStreamerInfo::Streamer`
+/// in `io/io/src/TStreamerInfo.cxx` of both 6.32.24 and 6.40.06); the
+/// version 10 bump only changed class-level semantics.
 pub const STREAMER_INFO: i16 = 9;
+/// Maximum `TStreamerInfo` version oxyroot can read.
+///
+/// ROOT 6.40.06 writes `TStreamerInfo` records at version 10
+/// (`ClassDefOverride(TStreamerInfo, 10)`) with the exact same on-disk
+/// layout as version 9, so reading accepts versions up to this one.
+pub const STREAMER_INFO_MAX_READ: i16 = 10;
 /// ROOT version for TStreamerElement
 pub const STREAMER_ELEMENT: i16 = 4;
 /// ROOT version for TStreamerBase

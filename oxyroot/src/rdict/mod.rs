@@ -306,6 +306,12 @@ impl StreamerInfo {
         self.clsver
     }
 
+    /// The ROOT-computed `fCheckSum` carried by this `StreamerInfo`
+    /// (`TStreamerInfo::GetCheckSum`).
+    pub(crate) fn chksum(&self) -> u32 {
+        self.chksum
+    }
+
     pub(crate) fn new_from_streamerq(name: String, elems: Vec<Streamer>) -> Self {
         let mut s = StreamerInfo::default();
         s.named = s.named.with_name(name.clone());
@@ -315,6 +321,25 @@ impl StreamerInfo {
         // Default-derived 0, so dynamically generated StreamerInfos carry the
         // checksum ROOT expects when reading the file back.
         set_streamer_info_checksum(&mut s, &name);
+        s
+    }
+
+    /// Same as [`StreamerInfo::new_from_streamerq`] but with an explicit
+    /// `fClassVersion` (`clsver`) instead of the `Default`-derived `0`.
+    ///
+    /// ROOT (6.32.24 and 6.40.06, on both `libstdc++` and `libc++`) writes
+    /// STL collection-proxy `TStreamerInfo` records (e.g. `vector<int>`)
+    /// with `fClassVersion = 6`; a record carrying `0` is rejected by
+    /// `TFile::ReadStreamerInfo` with `illegal uid=-2` (see
+    /// `io/io/src/TFile.cxx`), so dynamically generated STL streamers must
+    /// carry the class version ROOT expects.
+    pub(crate) fn new_from_streamerq_with_clsver(
+        name: String,
+        elems: Vec<Streamer>,
+        clsver: i32,
+    ) -> Self {
+        let mut s = StreamerInfo::new_from_streamerq(name, elems);
+        s.clsver = clsver;
         s
     }
 }
@@ -335,11 +360,16 @@ impl Unmarshaler for StreamerInfo {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
         let hdr = r.read_header(self.class())?;
 
-        if hdr.vers > rvers::STREAMER_INFO {
+        // ROOT 6.40.06 writes TStreamerInfo records at version 10 with the
+        // exact same on-disk layout as version 9 (TNamed, fCheckSum,
+        // fClassVersion, fElements), so reading accepts up to
+        // rvers::STREAMER_INFO_MAX_READ. Versions above that remain
+        // unsupported and are rejected.
+        if hdr.vers > rvers::STREAMER_INFO_MAX_READ {
             return Err(crate::rbytes::Error::VersionTooHigh {
                 class: self.class().into(),
                 version_read: hdr.vers,
-                max_expected: rvers::STREAMER_INFO,
+                max_expected: rvers::STREAMER_INFO_MAX_READ,
             });
         }
 
@@ -359,6 +389,8 @@ impl Unmarshaler for StreamerInfo {
         }
 
         // self.elems.append(&mut self.objarr.objs);
+
+        r.check_header(&hdr)?;
 
         Ok(())
 
@@ -783,7 +815,7 @@ mod tests {
         StreamerBase, StreamerBasicPointer, StreamerBasicType, StreamerObject, StreamerObjectAny,
         StreamerObjectPointer, StreamerSTL, StreamerSTLstring, StreamerString,
     };
-    use crate::rdict::{Streamer, StreamerElement};
+    use crate::rdict::{Streamer, StreamerElement, StreamerInfo};
     use crate::rmeta::{Enum, EnumNamed};
     use crate::rvers;
 
@@ -869,5 +901,105 @@ mod tests {
         assert_eq!(rvers::STREAMER_STLSTRING, 2);
         assert_eq!(rvers::STREAMER_STRING, 2);
         assert_ne!(rvers::STREAMER_STLSTRING, rvers::STREAMER_STL);
+    }
+
+    /// Write the on-disk `TStreamerInfo` payload (everything after the
+    /// version header: TNamed, fCheckSum, fClassVersion, fElements) with the
+    /// oxyroot writer, then patch the 2-byte version field at offset 6 to
+    /// `vers` and return the full buffer. The byte count written by
+    /// `set_header` covers the payload only, exactly like ROOT's
+    /// `TBufferFile::WriteVersion` + `SetByteCount`.
+    fn streamer_info_record(vers: i16) -> Vec<u8> {
+        use crate::rbytes::Marshaler;
+
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        // Version header: 4 bytes of (patched-later) byte count + 2 bytes
+        // of version. `marshal` writes the header itself; overwrite the
+        // version bytes afterwards.
+        let mut si = StreamerInfo::new("vector<int>", 9976712, 6);
+        // Distinct, non-colliding ids: `StreamerInfo::marshal` registers the
+        // fElements array under `RefKey::Id(self.id)` and `Streamers::marshal`
+        // writes each element under `RefKey::Id(element.id)`; if both were 0
+        // the element write would hit the `refs_p` entry of the array itself
+        // and emit a forward reference instead of a new-class record (the
+        // production path avoids this by assigning ids from the global atomic
+        // `db::ID`, see `rdict/streamers/db.rs`).
+        si.id = crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut elem = element("This", Enum::Named(EnumNamed::Stl), 24);
+        elem.id = crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        si.elems.push(Streamer::Stl(StreamerSTL {
+            element: elem,
+            vtype: crate::rmeta::ESTLType::STLvector,
+            ctype: Enum::Named(EnumNamed::Object),
+        }));
+        si.marshal(&mut w).unwrap();
+        let mut buf = w.buffer();
+        // Bytes 4..6 hold the version (bytes 0..4 hold the byte count).
+        buf[4..6].copy_from_slice(&(vers as u16).to_be_bytes());
+        buf
+    }
+
+    /// `StreamerInfo::unmarshal` must accept version 9 (ROOT 6.32.24,
+    /// `ClassDefOverride(TStreamerInfo, 9)`) and version 10 (ROOT 6.40.06,
+    /// `ClassDefOverride(TStreamerInfo, 10)`), which share the exact same
+    /// on-disk layout (TNamed, fCheckSum, fClassVersion, fElements — see
+    /// `TStreamerInfo::Streamer` in both ROOT sources), and must validate
+    /// the header byte count (`r.check_header`).
+    #[test]
+    fn streamer_info_unmarshal_accepts_v9_and_v10() {
+        for vers in [rvers::STREAMER_INFO, rvers::STREAMER_INFO_MAX_READ] {
+            let buf = streamer_info_record(vers);
+            let mut r = crate::rbytes::rbuffer::RBuffer::new(&buf, 0);
+            let mut si = StreamerInfo::default();
+            crate::rbytes::Unmarshaler::unmarshal(&mut si, &mut r).unwrap();
+            use crate::root::traits::Named;
+            assert_eq!(si.name(), "vector<int>");
+            assert_eq!(si.clsver(), 6);
+            assert_eq!(si.chksum(), 9976712);
+            assert_eq!(si.elems.list.len(), 1, "one streamer element");
+            assert_eq!(r.pos() as usize, buf.len(), "all bytes consumed");
+        }
+    }
+
+    /// A `TStreamerInfo` record at version 11 (beyond
+    /// `rvers::STREAMER_INFO_MAX_READ`) must be rejected with
+    /// `VersionTooHigh`, never silently misparsed.
+    #[test]
+    fn streamer_info_unmarshal_rejects_v11() {
+        let buf = streamer_info_record(rvers::STREAMER_INFO_MAX_READ + 1);
+        let mut r = crate::rbytes::rbuffer::RBuffer::new(&buf, 0);
+        let mut si = StreamerInfo::default();
+        let err = crate::rbytes::Unmarshaler::unmarshal(&mut si, &mut r).unwrap_err();
+        match err {
+            crate::rbytes::Error::VersionTooHigh {
+                class,
+                version_read,
+                max_expected,
+            } => {
+                assert_eq!(class, "TStreamerInfo");
+                assert_eq!(version_read, 11);
+                assert_eq!(max_expected, rvers::STREAMER_INFO_MAX_READ);
+            }
+            other => panic!("expected VersionTooHigh, got {other:?}"),
+        }
+    }
+
+    /// `StreamerInfo::marshal` must keep writing version 9
+    /// (`rvers::STREAMER_INFO`), the ROOT 6.32.24 `ClassDef` version, so
+    /// files written by oxyroot stay readable by ROOT 6.26-6.32 (and 6.40.06
+    /// reads v9 cleanly too: the on-disk layout is unchanged since v2).
+    #[test]
+    fn streamer_info_marshal_writes_v9() {
+        use crate::rbytes::Marshaler;
+
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        let si = StreamerInfo::new("vector<int>", 9976712, 6);
+        si.marshal(&mut w).unwrap();
+        let buf = w.buffer();
+        assert_eq!(
+            u16::from_be_bytes([buf[4], buf[5]]),
+            rvers::STREAMER_INFO as u16,
+            "written TStreamerInfo version must stay 9"
+        );
     }
 }

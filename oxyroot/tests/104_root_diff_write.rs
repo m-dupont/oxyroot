@@ -237,6 +237,98 @@ const VERIFY_BOOL_LEAF_SNIPPET: &str = r#"
    }
 "#;
 
+/// C++ snippet asserting that the collection-proxy `TStreamerInfo` records
+/// **on file** (`f->GetStreamerInfoList()`, i.e. the records as read from the
+/// file's cycle — not the live `TClass::GetStreamerInfos()` cache) carry the
+/// expected `fClassVersion` and exact `fCheckSum` values. ROOT rejects a
+/// collection-proxy record with an unexpected `fClassVersion` in
+/// `TFile::ReadStreamerInfo` ("illegal uid=-2", `io/io/src/TFile.cxx`), so the
+/// class version must be asserted explicitly on top of the checksum: a record
+/// could otherwise slip through with the right checksum and a wrong class
+/// version.
+///
+/// Fails the macro with `gSystem->Exit(1)` on any mismatch.
+fn verify_stl_streamer_info_snippet(
+    classes: &[&str],
+    class_versions: &[i32],
+    checksums: &[u32],
+) -> String {
+    let mut s = String::from(
+        r##"
+   // On-file streamer-info records for the generated collection proxies:
+   // fClassVersion must be exactly the ROOT collection-proxy class version
+   // (6, verified in the ROOT 6.32.24 and 6.40.06 REPLs through
+   // TClass::GetClass("vector<...>")->GetClassVersion()) and fCheckSum must
+   // equal the ROOT-computed checksum (9976712 / 269382332). The on-file list
+   // (f->GetStreamerInfoList()) is checked directly, not only through the
+   // TClass::GetStreamerInfos() cache.
+   {
+      const char *classes[] = {
+"##,
+    );
+    for c in classes {
+        s.push('"');
+        s.push_str(c);
+        s.push_str("\", ");
+    }
+    s.push_str(
+        r##"};
+      Int_t versions[] = {
+"##,
+    );
+    for v in class_versions {
+        s.push_str(&v.to_string());
+        s.push_str(", ");
+    }
+    s.push_str(
+        r##"};
+      UInt_t checksums[] = {
+"##,
+    );
+    for c in checksums {
+        s.push_str(&c.to_string());
+        s.push_str(", ");
+    }
+    s.push_str(
+        r##"};
+      TList *sils = file->GetStreamerInfoList();
+      if (!sils || sils->GetEntries() == 0) {
+         printf("VERIFY: file carries no streamer info list\n");
+         gSystem->Exit(1);
+         return;
+      }
+      for (Int_t c = 0; c < 2; c++) {
+         Bool_t found = kFALSE;
+         for (Int_t k = 0; k < sils->GetEntries(); k++) {
+            TVirtualStreamerInfo *si = (TVirtualStreamerInfo*)sils->At(k);
+            if (strcmp(si->GetName(), classes[c]) != 0) continue;
+            if (si->GetClassVersion() != versions[c]) {
+               printf("VERIFY: on-file %s fClassVersion %d != %d\n",
+                      classes[c], si->GetClassVersion(), versions[c]);
+               gSystem->Exit(1);
+               return;
+            }
+            if (si->GetCheckSum() != checksums[c]) {
+               printf("VERIFY: on-file %s fCheckSum %u != %u\n",
+                      classes[c], si->GetCheckSum(), checksums[c]);
+               gSystem->Exit(1);
+               return;
+            }
+            found = kTRUE;
+            break;
+         }
+         if (!found) {
+            printf("VERIFY: on-file streamer info list has no record for %s\n", classes[c]);
+            gSystem->Exit(1);
+            return;
+         }
+      }
+   }
+"##,
+    );
+    s
+}
+
 // ---------------------------------------------------------------------------
 // Step 3.1: full supported scalar / string / vector matrix
 // ---------------------------------------------------------------------------
@@ -2032,11 +2124,14 @@ fn write_vec_vec_string_verified_by_root() -> Result<()> {
 
 /// Write a tree with a `Vec<i32>` and a `Vec<String>` branch (both generate
 /// their `TStreamerInfo` on the fly — one `TStreamerSTL` element each), then
-/// open the file in ROOT 6.32.24 and assert that the written StreamerInfo
-/// records load cleanly: no checksum-mismatch warning, no BuildCheck error,
-/// and the ROOT-computed checksum of each collection class equals the value
-/// oxyroot wrote (`vector<int32_t>` = 9976712, `vector<string>` = 269382332,
-/// both verified with `TClass::GetCheckSum()` in the ROOT 6.32.24 REPL).
+/// open the file in ROOT 6.32.24 and 6.40.06 and assert that the written
+/// StreamerInfo records load cleanly: no checksum-mismatch warning, no
+/// BuildCheck error, and the on-file records (`f->GetStreamerInfoList()`)
+/// carry the exact expected `fClassVersion` (6 — the ROOT collection-proxy
+/// class version, without which `TFile::ReadStreamerInfo` rejects the record
+/// with `illegal uid=-2`) and `fCheckSum` (`vector<int>` = 9976712,
+/// `vector<string>` = 269382332, both verified with `TClass::GetCheckSum()`
+/// in the ROOT 6.32.24 and 6.40.06 REPLs) for both collection classes.
 ///
 /// The macro runs through `root -l -b -q` (the `root -e` interpreter path
 /// segfaults in this environment, so it is never used), and every failure
@@ -2138,46 +2233,19 @@ void verify() {
          return;
       }
    }
-
-   // The StreamerInfo records loaded from the file for the generated
-   // collections must carry the ROOT-computed checksums (verified with
-   // TClass::GetCheckSum() in the ROOT 6.32.24 REPL: vector<int> = 9976712,
-   // vector<string> = 269382332).
-   {
-      const char *classes[2] = { "vector<int>", "vector<string>" };
-      UInt_t expected[2] = { 9976712, 269382332 };
-      for (Int_t i = 0; i < 2; i++) {
-         TClass *cls = TClass::GetClass(classes[i]);
-         if (!cls) {
-            printf("VERIFY: no TClass for %s\n", classes[i]);
-            gSystem->Exit(1);
-            return;
-         }
-         const TObjArray *infos = cls->GetStreamerInfos();
-         if (!infos || infos->GetEntries() == 0) {
-            printf("VERIFY: no streamer info for %s\n", classes[i]);
-            gSystem->Exit(1);
-            return;
-         }
-         Bool_t found = kFALSE;
-         TIter next(infos);
-         TObject *o;
-         while ((o = next())) {
-            TVirtualStreamerInfo *si = (TVirtualStreamerInfo*)o;
-            if (si->GetCheckSum() == expected[i]) {
-               found = kTRUE;
-               break;
-            }
-         }
-         if (!found) {
-            printf("VERIFY: %s checksum %u not among the loaded streamer infos\n",
-                   classes[i], expected[i]);
-            gSystem->Exit(1);
-            return;
-         }
-      }
-   }
-
+"#,
+    );
+    // The on-file record names are the Rust value-class names (`Vec<i32>`
+    // marshals as `vector<int32_t>`, exactly like the names the writer emits
+    // for the branch class), not ROOT's `vector<int>` spelling; the checksum
+    // is the ROOT-computed one for the canonicalized proxy name.
+    m.push_str(&verify_stl_streamer_info_snippet(
+        &["vector<int32_t>", "vector<string>"],
+        &[6, 6],
+        &[9976712, 269382332],
+    ));
+    m.push_str(
+        r#"
    // No checksum-mismatch warning may have been emitted: any warning whose
    // message mentions a checksum is a failure (ROOT prints
    // "has a different checksum than the previously loaded StreamerInfo").

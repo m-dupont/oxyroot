@@ -27,11 +27,15 @@ impl Unmarshaler for AttMarker {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
         let hdr = r.read_header(self.class())?;
 
-        if hdr.vers > rvers::ATT_MARKER {
+        // ROOT 6.40.06 writes TAttMarker records at version 3 with the same
+        // on-disk layout as version 2 (color Short_t, style Short_t, size
+        // Float_t; verified byte-for-byte against both ROOT builds), so
+        // reading accepts up to rvers::ATT_MARKER_MAX_READ.
+        if hdr.vers > rvers::ATT_MARKER_MAX_READ {
             return Err(crate::rbytes::Error::VersionTooHigh {
                 class: self.class().into(),
                 version_read: hdr.vers,
-                max_expected: rvers::ATT_MARKER,
+                max_expected: rvers::ATT_MARKER_MAX_READ,
             });
         }
 
