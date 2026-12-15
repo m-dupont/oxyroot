@@ -3,6 +3,7 @@ stages:
   - build
   - test
   - test_full
+  
 
 default:
   interruptible: true
@@ -114,7 +115,7 @@ test_rust-nightly:
   <<: *cargo_cache
   script:
     - cat /etc/os-release
-    - apt-get update && apt-get install -y --no-install-recommends g++ cmake curl wget ca-certificates libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
+    - apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl wget ca-certificates libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
     - g++ --version
     - export PATH="$CARGO_HOME/bin:$PATH"
     - |
@@ -145,7 +146,7 @@ test_full_legacy:
           - "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.28.12.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
-          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
+          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
 
 test_full_nightly:
   <<: *test_full_debian13_template
