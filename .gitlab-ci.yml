@@ -10,10 +10,12 @@ default:
 variables:
   CARGO_HOME: $CI_PROJECT_DIR/.cargo
   CARGO_TERM_COLOR: always
+  DEBIAN_FRONTEND: noninteractive
 
 .cargo_cache: &cargo_cache
   cache:
     key:
+      prefix: $CI_JOB_IMAGE
       files:
         - Cargo.lock
     paths:
@@ -36,7 +38,7 @@ variables:
 
 lint:
   stage: lint
-  image: rust:1.100.0
+  image: rust:1.100.0-trixie
   <<: *cargo_cache
   script:
     - *install_cmake
@@ -48,7 +50,7 @@ lint:
 
 build_rust-latest:
   stage: build
-  image: rust:1.100.0
+  image: rust:1.100.0-trixie
   <<: *cargo_cache
   <<: *feature_matrix
   script:
@@ -70,7 +72,7 @@ build_rust-nightly:
 
 test_rust-latest:
   stage: test
-  image: rust:1.100.0
+  image: rust:1.100.0-trixie
   <<: *cargo_cache
   <<: *feature_matrix
   script:
@@ -90,13 +92,13 @@ test_rust-nightly:
     - cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
   allow_failure: true
 
-.test_full_template: &test_full_template
+.test_full_debian13_template: &test_full_debian13_template
   stage: test_full
   <<: *cargo_cache
   script:
     - cat /etc/os-release
-    - gcc --version
-    - apt-get update && apt-get install -y --no-install-recommends cmake libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
+    - g++ --version
+    - apt-get update && apt-get install -y --no-install-recommends cmake wget ca-certificates libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
     - wget --no-verbose "$ROOT_VERSION" -O /tmp/root.tar.gz
     - tar -xzf /tmp/root.tar.gz -C /opt
     - rm -f /tmp/root.tar.gz
@@ -105,21 +107,50 @@ test_rust-nightly:
     - cargo test --workspace -- --nocapture
     - cargo test --workspace --all-features -- --nocapture
 
-test_full:
-  <<: *test_full_template
-  image: rust:1.100.0
+.test_full_ubuntu22_template: &test_full_ubuntu22_template
+  stage: test_full
+  variables:
+    RUSTUP_HOME: $CI_PROJECT_DIR/.rustup
+  <<: *cargo_cache
+  script:
+    - cat /etc/os-release
+    - apt-get update && apt-get install -y --no-install-recommends g++ cmake curl wget ca-certificates libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
+    - g++ --version
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - |
+      if ! command -v cargo >/dev/null 2>&1; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+      fi
+    - rustc --version
+    - wget --no-verbose "$ROOT_VERSION" -O /tmp/root.tar.gz
+    - tar -xzf /tmp/root.tar.gz -C /opt
+    - rm -f /tmp/root.tar.gz
+    - source /opt/root/bin/thisroot.sh
+    - root --version
+    - cargo test --workspace -- --nocapture
+    - cargo test --workspace --all-features -- --nocapture
+
+test_full_640:
+  <<: *test_full_debian13_template
+  image: rust:1.100.0-trixie
+  variables:
+    ROOT_VERSION: "https://root.cern/download/root_v6.40.06.Linux-debian13-x86_64-gcc14.2.tar.gz"
+
+test_full_legacy:
+  <<: *test_full_ubuntu22_template
+  image: ubuntu:22.04
   parallel:
     matrix:
       - ROOT_VERSION:
           - "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
           - "https://root.cern/download/root_v6.28.12.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
-          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22-x86_64-gcc11.4.tar.gz"
+          - "https://root.cern/download/root_v6.26.14.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
 
 test_full_nightly:
-  <<: *test_full_template
+  <<: *test_full_debian13_template
   image: rustlang/rust:nightly
   variables:
     RUSTUP_TOOLCHAIN: nightly
-    ROOT_VERSION: "https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz"
+    ROOT_VERSION: "https://root.cern/download/root_v6.40.06.Linux-debian13-x86_64-gcc14.2.tar.gz"
   allow_failure: true
