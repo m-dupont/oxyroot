@@ -1,0 +1,9 @@
+[book]
+title = "The oxyroot Guide"
+authors = ["oxyroot contributors"]
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://gitlab.in2p3.fr/mdupont/oxyroot"
+edit-url-template = "https://gitlab.in2p3.fr/mdupont/oxyroot/-/edit/master/docs/{path}"
