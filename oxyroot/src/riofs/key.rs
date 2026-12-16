@@ -276,7 +276,7 @@ impl Key {
             key.rvers += 1000;
         }
 
-        key.buffer = rcompress::compress(buf, f.compression())?;
+        key.buffer = rcompress::compress(buf, f.raw_compression())?;
         // trace!(
         //     ";KEY.new_from_buffer.{indent}.buf.after_compression:{:?}",
         //     key.buffer
@@ -371,7 +371,7 @@ impl Key {
             ";KEY.new_from_object.buf.len.before_compression:{:?}",
             buf.len()
         );
-        let buf = rcompress::compress(buf.buffer(), f.compression())?;
+        let buf = rcompress::compress(buf.buffer(), f.raw_compression())?;
         trace!(
             ";KEY.new_from_object.buf.len.after_compression:{:?}",
             buf.len()

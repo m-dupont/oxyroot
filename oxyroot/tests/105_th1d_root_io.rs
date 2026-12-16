@@ -465,8 +465,15 @@ fn oxyroot_to_root_labeled() -> Result<()> {
 #[test]
 fn oxyroot_to_root_compression_matrix() -> Result<()> {
     let guard = TempDirGuard::new("o2r_comp")?;
-    for comp in [0, 101, 404, 505, 207] {
-        let fname = format!("comp_{comp}.root");
+    for comp in [
+        oxyroot::Compression::None,
+        oxyroot::Compression::Zlib(1),
+        oxyroot::Compression::Lz4(4),
+        oxyroot::Compression::Zstd(5),
+        oxyroot::Compression::Lzma(7),
+    ] {
+        let code = comp.to_root_code()?;
+        let fname = format!("comp_{code}.root");
         let path = guard.path().join(&fname);
         let mut h = TH1D::new("hc", "Compressed", 8, 0.0, 8.0);
         for i in 0..8 {
@@ -474,14 +481,14 @@ fn oxyroot_to_root_compression_matrix() -> Result<()> {
         }
 
         {
-            let mut f = RootFile::create(&path)?;
-            f.set_compression(comp)?;
+            let mut f = RootFile::create_with_compression(&path, comp)?;
             h.write(&mut f)?;
             f.close()?;
         }
 
         {
             let mut f = RootFile::open(&path)?;
+            assert_eq!(f.compression(), Some(comp), "oxyroot header comp={comp}");
             let got = f.get_th1d("hc")?;
             assert_eq!(got.values(), h.values(), "oxyroot readback comp={comp}");
         }
@@ -500,7 +507,7 @@ fn oxyroot_to_root_compression_matrix() -> Result<()> {
 }}
 "#
         );
-        run_root_macro(guard.path(), &format!("verify_{comp}.C"), &verify)?;
+        run_root_macro(guard.path(), &format!("verify_{code}.C"), &verify)?;
     }
 
     // Also verify writing a TH1D and a WriterTree into the same RootFile.

@@ -87,10 +87,9 @@ with uproot.recreate("out.root", compression=uproot.ZSTD(5)) as f:
 
 **oxyroot (Rust)**
 ```rust
-use oxyroot::{RootFile, WriterTree};
+use oxyroot::{Compression, RootFile, WriterTree};
 
-let mut f = RootFile::create("out.root")?;
-f.set_compression(505)?; // ZSTD level 5
+let mut f = RootFile::create_with_compression("out.root", Compression::Zstd(5))?;
 let mut tree = WriterTree::new("events");
 tree.new_branch("id", 0..10_i32);
 tree.new_branch("hits", (0..10).map(|i| vec![i as f32, (i * 2) as f32]));

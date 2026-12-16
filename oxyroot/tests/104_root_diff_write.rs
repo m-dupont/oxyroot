@@ -118,7 +118,7 @@ impl Drop for CaseDir {
 /// The `RootFile` is scoped so its `BufWriter` is flushed (and the file
 /// finalised) before the caller reads it back — the same pattern the existing
 /// `100__write_auto_read_primitives.rs` tests use.
-fn write_tree<F>(dir: &Path, compression: i32, add_branches: F) -> Result<PathBuf>
+fn write_tree<F>(dir: &Path, compression: oxyroot::Compression, add_branches: F) -> Result<PathBuf>
 where
     F: FnOnce(&mut oxyroot::WriterTree),
 {
@@ -336,7 +336,7 @@ macro_rules! scalar_test {
         #[test]
         fn $name() -> Result<()> {
             let case = CaseDir::new(stringify!($name))?;
-            let path = write_tree(&case, 0, |tree| {
+            let path = write_tree(&case, oxyroot::Compression::None, |tree| {
                 tree.new_branch($branch, (0..100i32).map($gen));
             })?;
 
@@ -483,7 +483,7 @@ scalar_test!(
 #[test]
 fn write_bool_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_bool_verified_by_root")?;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_b", (0..100i32).map(|i| i % 2 == 0));
     })?;
 
@@ -548,7 +548,7 @@ const STRINGS: [&str; 3] = ["", "ascii only", "\u{e9}\u{4e2d}\u{1f600} utf8"];
 #[test]
 fn write_string_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_string_verified_by_root")?;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch(
             "v_s",
             (0..30i32).map(|i| STRINGS[(i % 3) as usize].to_string()),
@@ -627,7 +627,7 @@ fn write_vec_i32_verified_by_root() -> Result<()> {
             .collect::<Vec<i32>>()
     };
 
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..VEC_N).map(gen));
     })?;
 
@@ -702,7 +702,7 @@ fn write_vec_f64_verified_by_root() -> Result<()> {
             .collect::<Vec<f64>>()
     };
 
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..VEC_N).map(gen));
     })?;
 
@@ -782,7 +782,7 @@ fn write_vec_u8_verified_by_root() -> Result<()> {
             .collect::<Vec<u8>>()
     };
 
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..VEC_N).map(gen));
     })?;
 
@@ -857,7 +857,11 @@ fn write_vec_u8_verified_by_root() -> Result<()> {
 /// this exercises repeated `WBasket` flushes. Note the basket size is *not*
 /// configurable through the public write API — `WBranch::new` hard-codes it —
 /// so multi-basket behaviour is reached through entry volume.
-fn compression_roundtrip(name: &str, n_entries: i32, compression: i32) -> Result<()> {
+fn compression_roundtrip(
+    name: &str,
+    n_entries: i32,
+    compression: oxyroot::Compression,
+) -> Result<()> {
     let case = CaseDir::new(name)?;
     let path = write_tree(&case, compression, |tree| {
         tree.new_branch("v_i", (0..n_entries).map(|i| i * 13));
@@ -910,62 +914,110 @@ fn compression_roundtrip(name: &str, n_entries: i32, compression: i32) -> Result
 // Every supported write compression crossed with the three cardinalities.
 #[test]
 fn write_zero_entries_raw_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_zero_entries_raw_verified_by_root", 0, 0)
+    compression_roundtrip(
+        "write_zero_entries_raw_verified_by_root",
+        0,
+        oxyroot::Compression::None,
+    )
 }
 
 #[test]
 fn write_one_entry_raw_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_one_entry_raw_verified_by_root", 1, 0)
+    compression_roundtrip(
+        "write_one_entry_raw_verified_by_root",
+        1,
+        oxyroot::Compression::None,
+    )
 }
 
 #[test]
 fn write_multibasket_raw_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_multibasket_raw_verified_by_root", 50000, 0)
+    compression_roundtrip(
+        "write_multibasket_raw_verified_by_root",
+        50000,
+        oxyroot::Compression::None,
+    )
 }
 
 #[test]
 fn write_zero_entries_zlib_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_zero_entries_zlib_verified_by_root", 0, 101)
+    compression_roundtrip(
+        "write_zero_entries_zlib_verified_by_root",
+        0,
+        oxyroot::Compression::Zlib(1),
+    )
 }
 
 #[test]
 fn write_one_entry_zlib_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_one_entry_zlib_verified_by_root", 1, 101)
+    compression_roundtrip(
+        "write_one_entry_zlib_verified_by_root",
+        1,
+        oxyroot::Compression::Zlib(1),
+    )
 }
 
 #[test]
 fn write_multibasket_zlib_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_multibasket_zlib_verified_by_root", 50000, 101)
+    compression_roundtrip(
+        "write_multibasket_zlib_verified_by_root",
+        50000,
+        oxyroot::Compression::Zlib(1),
+    )
 }
 
 #[test]
 fn write_zero_entries_lz4_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_zero_entries_lz4_verified_by_root", 0, 404)
+    compression_roundtrip(
+        "write_zero_entries_lz4_verified_by_root",
+        0,
+        oxyroot::Compression::Lz4(4),
+    )
 }
 
 #[test]
 fn write_one_entry_lz4_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_one_entry_lz4_verified_by_root", 1, 404)
+    compression_roundtrip(
+        "write_one_entry_lz4_verified_by_root",
+        1,
+        oxyroot::Compression::Lz4(4),
+    )
 }
 
 #[test]
 fn write_multibasket_lz4_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_multibasket_lz4_verified_by_root", 50000, 404)
+    compression_roundtrip(
+        "write_multibasket_lz4_verified_by_root",
+        50000,
+        oxyroot::Compression::Lz4(4),
+    )
 }
 
 #[test]
 fn write_zero_entries_zstd_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_zero_entries_zstd_verified_by_root", 0, 505)
+    compression_roundtrip(
+        "write_zero_entries_zstd_verified_by_root",
+        0,
+        oxyroot::Compression::Zstd(5),
+    )
 }
 
 #[test]
 fn write_one_entry_zstd_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_one_entry_zstd_verified_by_root", 1, 505)
+    compression_roundtrip(
+        "write_one_entry_zstd_verified_by_root",
+        1,
+        oxyroot::Compression::Zstd(5),
+    )
 }
 
 #[test]
 fn write_multibasket_zstd_verified_by_root() -> Result<()> {
-    compression_roundtrip("write_multibasket_zstd_verified_by_root", 50000, 505)
+    compression_roundtrip(
+        "write_multibasket_zstd_verified_by_root",
+        50000,
+        oxyroot::Compression::Zstd(5),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,8 +1066,8 @@ where
     {
         let mut file = oxyroot::RootFile::create(&path)
             .with_context(|| format!("create {}", path.display()))?;
-        file.set_compression(0)
-            .with_context(|| "set_compression(0)")?;
+        file.set_compression(oxyroot::Compression::None)
+            .with_context(|| "set_compression(None)")?;
         let mut tree = oxyroot::WriterTree::new("mytree").with_basket_size(basket_size);
         add_branches(&mut tree);
         tree.write(&mut file).context("write tree")?;
@@ -1334,7 +1386,7 @@ mod derive_write {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = WriterTree::new("mytree");
                 Mixed::to_branch_tree((0..N).map(mixed), &mut tree, None)
                     .context("Mixed::to_branch_tree")?;
@@ -1583,7 +1635,7 @@ mod derive_write {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -1718,7 +1770,7 @@ mod derive_write {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = oxyroot::WriterTree::new("mytree");
                 tree.new_branch("data", (0..40i32).map(value));
                 tree.write(&mut file).context("write tree")?;
@@ -1921,7 +1973,7 @@ mod derive_write {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -2226,7 +2278,7 @@ struct Outer {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -2879,7 +2931,7 @@ static void capture_warning(int level, Bool_t, const char *location, const char 
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -3035,7 +3087,7 @@ static void capture_warning(int level, Bool_t, const char *location, const char 
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -3703,7 +3755,7 @@ int main() {
             {
                 let mut file = oxyroot::RootFile::create(&path)
                     .with_context(|| format!("create {}", path.display()))?;
-                file.set_compression(0)?;
+                file.set_compression(oxyroot::Compression::None)?;
                 let mut tree = match basket_size {
                     None => oxyroot::WriterTree::new("mytree"),
                     Some(bs) => oxyroot::WriterTree::new("mytree").with_basket_size(bs),
@@ -4018,7 +4070,7 @@ fn write_vec_string_tdd_red() -> Result<()> {
     }
 
     let n_entries = 20i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
@@ -4141,7 +4193,7 @@ fn write_vec_bool_verified_by_root() -> Result<()> {
     }
 
     let n_entries = 20i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
@@ -4257,7 +4309,7 @@ fn write_vec_vec_i32_verified_by_root() -> Result<()> {
     }
 
     let n_entries = 24i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
@@ -4403,7 +4455,7 @@ fn write_vec_vec_f64_verified_by_root() -> Result<()> {
     }
 
     let n_entries = 24i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
@@ -4524,7 +4576,7 @@ fn write_vec_vec_string_verified_by_root() -> Result<()> {
     }
 
     let n_entries = 20i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch("v_vec", (0..n_entries).map(expected));
     })?;
 
@@ -4662,7 +4714,7 @@ fn write_streamer_info_checksum_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_streamer_info_checksum_verified_by_root")?;
 
     let n_entries = 20i32;
-    let path = write_tree(&case, 0, |tree| {
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
         tree.new_branch(
             "v_i32",
             (0..n_entries).map(|i| {
@@ -4790,18 +4842,22 @@ void verify() {
     Ok(())
 }
 
-/// LZMA (`207`) compression on write.
+/// LZMA (`Compression::Lzma(7)`) compression on write.
 ///
 /// `rcompress::compress` produces ROOT LZMA blocks (9-byte `'X','Z',0`
 /// header + `.xz` stream, mirroring `R__zipLZMA` in `core/lzma/src/ZipLZMA.c`)
-/// for algorithm 2, and `RootFile::set_compression` accepts `200..=209`. The
-/// read side (`103_root_diff_read.rs`) exercises ROOT-written 207 files; this
+/// for algorithm 2, and `RootFile::set_compression` accepts `Compression::Lzma(1..=9)`.
+/// The read side (`103_root_diff_read.rs`) exercises ROOT-written 207 files; this
 /// test exercises oxyroot-written ones.
 #[test]
 fn write_lzma_compression_tdd_red() -> Result<()> {
     // Strict assertion: this must either write a valid 207 file (with ROOT
     // verifying all 2000 entries) or fail loudly.
-    compression_roundtrip("write_lzma_compression_tdd_red", 2000, 207)?;
+    compression_roundtrip(
+        "write_lzma_compression_tdd_red",
+        2000,
+        oxyroot::Compression::Lzma(7),
+    )?;
     Ok(())
 }
 

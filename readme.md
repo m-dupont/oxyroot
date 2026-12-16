@@ -34,15 +34,15 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
 | Custom struct (`splitlevel = 0`) | `Branch::get_basket(closure)` | `#[derive(Marshaler)]` (incl. nested structs, `[Inner; N]`, `Vec<Inner>`) |
 
-### Compression (`RootFile::set_compression`)
+### Compression (`Compression` / `RootFile::set_compression`)
 
-| `fCompress` setting | Algorithm | Read | Write |
+| `Compression` variant | ROOT `fCompress` | Read | Write |
 |---|---|---|---|
-| `0` (or `<= 0`) | Uncompressed | Yes | Yes |
-| `1`..=`9` / `101`..=`109` | Zlib (`1` is default) | Yes | Yes |
-| `201`..=`209` | LZMA | Yes | Yes |
-| `401`..=`409` | LZ4 | Yes | Yes |
-| `501`..=`509` | ZSTD | Yes | Yes |
+| `Compression::None` | `0` (or `<= 0`) | Yes | Yes |
+| `Compression::Zlib(1..=9)` *(default: `Zlib(1)`)* | `1`..=`9` / `101`..=`109` | Yes | Yes |
+| `Compression::Lzma(1..=9)` | `201`..=`209` | Yes | Yes |
+| `Compression::Lz4(1..=9)` | `401`..=`409` | Yes | Yes |
+| `Compression::Zstd(1..=9)` | `501`..=`509` | Yes | Yes |
 
 ---
 
@@ -51,11 +51,10 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 ### Read and write a `TTree`
 
 ```rust
-use oxyroot::{RootFile, WriterTree};
+use oxyroot::{Compression, RootFile, WriterTree};
 
 // Write
-let mut file = RootFile::create("/tmp/simple.root").unwrap();
-file.set_compression(505).unwrap(); // ZSTD level 5
+let mut file = RootFile::create_with_compression("/tmp/simple.root", Compression::Zstd(5)).unwrap();
 let mut tree = WriterTree::new("mytree");
 tree.new_branch("it", 0..15_i32);
 tree.write(&mut file).unwrap();

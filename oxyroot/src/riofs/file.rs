@@ -1,3 +1,4 @@
+use crate::rcompress::Compression;
 use crate::rdict::streamers::db::{try_streamer_info, DBSTREAMER};
 use crate::riofs::consts;
 use crate::rtree::tree::reader::ReaderTree;
@@ -161,9 +162,10 @@ enum RootFileInner {
 ///
 /// Construct a reader with [`RootFile::open`] (then read keys via
 /// [`RootFile::get_tree`], [`RootFile::get_th1d`], or [`RootFile::get`]),
-/// or construct a writer with [`RootFile::create`] (configure compression with
-/// [`RootFile::set_compression`], write objects via [`WriterTree::write`](crate::WriterTree::write)
-/// or [`RootFile::put`], and finalize with [`RootFile::close`]).
+/// or construct a writer with [`RootFile::create`] or [`RootFile::create_with_compression`]
+/// (configure compression with [`RootFile::set_compression`], write objects via
+/// [`WriterTree::write`](crate::WriterTree::write) or [`RootFile::put`], and finalize
+/// with [`RootFile::close`]).
 #[derive(Default)]
 pub struct RootFile {
     inner: RootFileInner,
@@ -210,11 +212,30 @@ impl RootFile {
         Ok(f)
     }
 
-    /// Create a new writable ROOT file at `path` (defaulting to ROOT legacy zlib compression `1`).
+    /// Create a new writable ROOT file at `path` (defaulting to [`Compression::Zlib(1)`](Compression::Zlib)).
     pub fn create<P>(path: P) -> Result<Self>
     where
         P: AsRef<Path>,
     {
+        Self::create_with_compression(path, Compression::default())
+    }
+
+    /// Create a new writable ROOT file at `path` with the given [`Compression`] setting.
+    ///
+    /// Validates `compression` before creating the file on disk so an invalid
+    /// compression level leaves no partial file behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the compression level is not in `1..=9`
+    /// ([`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel))
+    /// or if the file cannot be created.
+    pub fn create_with_compression<P>(path: P, compression: Compression) -> Result<Self>
+    where
+        P: AsRef<Path>,
+    {
+        let raw_compression = compression.to_root_code()?;
+
         let s = path.as_ref().to_str().unwrap().to_string();
         let writer = RootFileWriter::new(path)?;
 
@@ -225,7 +246,7 @@ impl RootFile {
             begin: consts::kBEGIN,
             end: consts::kBEGIN,
             units: 4,
-            compression: 1,
+            compression: raw_compression,
             ..Default::default()
         };
 
@@ -305,40 +326,16 @@ impl RootFile {
         Ok(f)
     }
 
-    /// Set the compression setting used when writing this file, in the ROOT
-    /// `fCompress` convention: `alg = settings / 100`, `level = settings % 100`
-    /// (clamped to 9). `settings <= 0` disables compression. Algorithm `0`
-    /// (ROOT legacy zlib, e.g. `1`), algorithm `1` (explicit zlib,
-    /// `101..=109`), algorithm `2` (LZMA, `201..=209`), algorithm `4` (LZ4,
-    /// `401..=409`) and algorithm `5` (ZSTD, `501..=509`) select compression
-    /// supported on write; any other algorithm with a non-zero level is
-    /// rejected with `rcompress::Error::UnsupportedCompressionAlgorithm`
-    /// on write.
+    /// Set the [`Compression`] algorithm and level used when writing this file.
     ///
-    /// This is strictly additive: [`RootFile::create`] keeps its default
-    /// setting (`1`, ROOT legacy zlib).
+    /// On error, the existing compression setting is left unchanged.
     ///
     /// # Errors
     ///
-    /// Returns `riofs::Error::RCompress` if the setting is invalid
-    /// (algorithm outside `0..=5`, or an algorithm without write support —
-    /// OldCompression `3` or unknown — with a non-zero level).
-    pub fn set_compression(&mut self, settings: i32) -> riofs::Result<()> {
-        if settings > 0 {
-            let alg = settings / 100;
-            let level = settings % 100;
-            if !(0..=5).contains(&alg) {
-                return Err(Error::RCompress(
-                    crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
-                ));
-            }
-            if level > 0 && alg != 0 && alg != 1 && alg != 2 && alg != 4 && alg != 5 {
-                return Err(Error::RCompress(
-                    crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
-                ));
-            }
-        }
-        self.header.compression = settings;
+    /// Returns an error if the compression level is not in `1..=9`
+    /// ([`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)).
+    pub fn set_compression(&mut self, compression: Compression) -> riofs::Result<()> {
+        self.header.compression = compression.to_root_code()?;
         Ok(())
     }
 
@@ -1088,8 +1085,14 @@ impl RootFile {
     fn title(&self) -> &str {
         self.dir().dir().named().title()
     }
-    /// Return the ROOT `fCompress` setting configured on this file.
-    pub fn compression(&self) -> i32 {
+    /// Return the decoded [`Compression`] setting configured on this file, or
+    /// `None` if the file header stores a legacy/unknown `fCompress` code.
+    pub fn compression(&self) -> Option<Compression> {
+        Compression::from_root_code(self.header.compression).ok()
+    }
+
+    /// Return the raw ROOT `fCompress` integer code configured on this file.
+    pub fn raw_compression(&self) -> i32 {
         self.header.compression()
     }
 }
@@ -1222,6 +1225,7 @@ mod tests {
     use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
     use crate::rdict::StreamerInfo;
     use crate::riofs::Error;
+    use crate::Compression;
     use std::io::ErrorKind;
 
     /// `RootFile::write_streamer_info` must return a clean `Err` — not
@@ -1322,48 +1326,76 @@ mod tests {
         assert_eq!(&last_magic, b"root");
     }
 
-    /// `RootFile::set_compression` must return `Err(RCompress(..))` — never
-    /// panic or assert — when rejecting an algorithm without write support
-    /// (OldCompression `3`, unknown `>5`) with a non-zero level, and must
-    /// leave the setting unchanged on rejection. LZMA (`2xx`), LZ4 (`4xx`)
-    /// and ZSTD (`5xx`) must be accepted alongside zlib.
+    /// `RootFile::set_compression` and `RootFile::create_with_compression` must
+    /// return `Err(RCompress(InvalidCompressionLevel(_)))` when given a level
+    /// outside `1..=9`, leaving the current setting (and the filesystem)
+    /// untouched. Valid `Compression` variants update both `compression()` and
+    /// `raw_compression()`, while unknown raw header codes yield `compression() == None`.
     #[test]
-    fn set_compression_rejects_unsupported_algorithms_with_err() {
+    fn compression_api_validation_and_getters() {
         let mut f = RootFile::default();
+        assert_eq!(f.raw_compression(), 0);
+        assert_eq!(f.compression(), Some(Compression::None));
 
-        // algorithms without write support with level > 0: 305
-        // (OldCompression), 601 (unknown alg)
-        for settings in [305, 601] {
-            let err = f.set_compression(settings).unwrap_err();
+        for bad in [
+            Compression::Zlib(0),
+            Compression::Zlib(10),
+            Compression::Lzma(0),
+            Compression::Lz4(10),
+            Compression::Zstd(0),
+            Compression::Zstd(255),
+        ] {
+            let err = f.set_compression(bad).unwrap_err();
             assert!(
                 matches!(
                     err,
                     crate::riofs::Error::RCompress(
-                        crate::rcompress::Error::UnsupportedCompressionAlgorithm(_)
+                        crate::rcompress::Error::InvalidCompressionLevel(_)
                     )
                 ),
-                "settings {} -> {:?}",
-                settings,
-                err
+                "{bad:?} -> {err:?}"
             );
-            // the rejected setting must not have been applied
-            assert_eq!(
-                f.compression(),
-                0,
-                "settings {} must not be applied",
-                settings
-            );
+            assert_eq!(f.raw_compression(), 0);
+            assert_eq!(f.compression(), Some(Compression::None));
         }
 
-        // accepted settings: 0/-1 (off), legacy zlib 1/6, explicit zlib
-        // 100 (level 0), 101, 109, LZMA 200 (level 0) / 201 / 207 / 209,
-        // LZ4 400 (level 0) / 401 / 404, ZSTD 500 (level 0) / 501 / 505
-        for settings in [
-            -1, 0, 1, 6, 100, 101, 109, 200, 201, 207, 209, 400, 401, 404, 500, 501, 505,
+        for (comp, expected_raw) in [
+            (Compression::None, 0),
+            (Compression::Zlib(1), 101),
+            (Compression::Zlib(9), 109),
+            (Compression::Lzma(7), 207),
+            (Compression::Lz4(4), 404),
+            (Compression::Zstd(5), 505),
         ] {
-            f.set_compression(settings)
-                .unwrap_or_else(|e| panic!("settings {} must be accepted: {:?}", settings, e));
-            assert_eq!(f.compression(), settings);
+            f.set_compression(comp).unwrap();
+            assert_eq!(f.compression(), Some(comp));
+            assert_eq!(f.raw_compression(), expected_raw);
         }
+
+        // Legacy/unknown header codes return None from compression() while preserving raw_compression()
+        for unknown in [305, 601] {
+            f.header.compression = unknown;
+            assert_eq!(f.compression(), None);
+            assert_eq!(f.raw_compression(), unknown);
+        }
+
+        // create_with_compression validates before creating a file on disk
+        let bad_path = std::env::temp_dir().join(format!(
+            "oxyroot_test_invalid_comp_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&bad_path);
+        let err = match RootFile::create_with_compression(&bad_path, Compression::Zstd(20)) {
+            Ok(_) => panic!("invalid compression level must fail"),
+            Err(e) => e,
+        };
+        assert!(matches!(
+            err,
+            crate::riofs::Error::RCompress(crate::rcompress::Error::InvalidCompressionLevel(20))
+        ));
+        assert!(
+            !bad_path.exists(),
+            "invalid compression must not create file"
+        );
     }
 }

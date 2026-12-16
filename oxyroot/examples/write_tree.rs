@@ -1,7 +1,7 @@
 //! Create a ZSTD-compressed `.root` file containing a `TTree` with scalar,
 //! `String`, and `Vec<i32>` branches, then read it back and verify the values.
 
-use oxyroot::{RootFile, WriterTree};
+use oxyroot::{Compression, RootFile, WriterTree};
 
 fn main() -> oxyroot::Result<()> {
     let path = std::env::temp_dir().join(format!(
@@ -10,9 +10,8 @@ fn main() -> oxyroot::Result<()> {
     ));
 
     {
-        let mut file = RootFile::create(&path).expect("cannot create file");
-        // Select ZSTD compression level 5 (0 = raw, 101..=109 = zlib, 201..=209 = LZMA, 401..=409 = LZ4).
-        file.set_compression(505).expect("invalid compression");
+        let mut file = RootFile::create_with_compression(&path, Compression::Zstd(5))
+            .expect("cannot create file");
 
         let mut tree = WriterTree::new("events");
         tree.new_branch("id", 0..5_i32);
@@ -26,6 +25,7 @@ fn main() -> oxyroot::Result<()> {
 
     {
         let mut file = RootFile::open(&path).expect("cannot open written file");
+        assert_eq!(file.compression(), Some(Compression::Zstd(5)));
         let tree = file.get_tree("events").expect("missing tree");
         tree.show();
 

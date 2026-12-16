@@ -37,13 +37,13 @@ fn expected_f64(i: i32) -> f64 {
     (i as f64) * 0.5 + 1.25
 }
 
-fn write_tree(path: &Path, compression: Option<i32>) -> Result<()> {
-    let mut f =
-        oxyroot::RootFile::create(path).with_context(|| format!("create {}", path.display()))?;
-    if let Some(c) = compression {
-        f.set_compression(c)
-            .with_context(|| format!("set_compression({})", c))?;
-    }
+fn write_tree(path: &Path, compression: Option<oxyroot::Compression>) -> Result<()> {
+    let mut f = if let Some(c) = compression {
+        oxyroot::RootFile::create_with_compression(path, c)
+            .with_context(|| format!("create_with_compression({}, {})", path.display(), c))?
+    } else {
+        oxyroot::RootFile::create(path).with_context(|| format!("create {}", path.display()))?
+    };
 
     let mut tree = oxyroot::WriterTree::new("mytree");
     tree.new_branch("v_i32", (0..N).map(expected_i32));
@@ -55,9 +55,15 @@ fn write_tree(path: &Path, compression: Option<i32>) -> Result<()> {
     Ok(())
 }
 
-fn read_back_and_verify(path: &Path) -> Result<()> {
+fn read_back_and_verify(path: &Path, expected_comp: oxyroot::Compression) -> Result<()> {
     let mut f =
         oxyroot::RootFile::open(path).with_context(|| format!("open {}", path.display()))?;
+    assert_eq!(
+        f.compression(),
+        Some(expected_comp),
+        "unexpected compression in {}",
+        path.display()
+    );
     let tree = f.get_tree("mytree")?;
     assert_eq!(
         tree.entries(),
@@ -212,10 +218,10 @@ fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     let compressed_path = out.join("compressed.root");
     let uncompressed_path = out.join("uncompressed.root");
 
-    // zlib level 1 (explicit algorithm 1)
-    write_tree(&compressed_path, Some(101))?;
+    // zlib level 1
+    write_tree(&compressed_path, Some(oxyroot::Compression::Zlib(1)))?;
     // same tree, no compression
-    write_tree(&uncompressed_path, Some(0))?;
+    write_tree(&uncompressed_path, Some(oxyroot::Compression::None))?;
 
     let compressed_size = fs::metadata(&compressed_path)?.len();
     let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
@@ -227,8 +233,8 @@ fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     );
 
     // oxyroot must read back exact values
-    read_back_and_verify(&compressed_path)?;
-    read_back_and_verify(&uncompressed_path)?;
+    read_back_and_verify(&compressed_path, oxyroot::Compression::Zlib(1))?;
+    read_back_and_verify(&uncompressed_path, oxyroot::Compression::None)?;
 
     // ROOT 6.32.24 must read back exact values too
     let macro_path = write_verify_macro(&out, "compressed.root")?;
@@ -240,12 +246,21 @@ fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
         return Ok(());
     }
 
-    // also verify with a second compression level (legacy alg 0, level 6)
+    // also verify with a second compression level (Zlib level 6 via set_compression)
     let legacy_path = out.join("legacy.root");
-    write_tree(&legacy_path, Some(6))?;
+    {
+        let mut f = oxyroot::RootFile::create(&legacy_path)?;
+        f.set_compression(oxyroot::Compression::Zlib(6))?;
+        let mut tree = oxyroot::WriterTree::new("mytree");
+        tree.new_branch("v_i32", (0..N).map(expected_i32));
+        tree.new_branch("v_f64", (0..N).map(expected_f64));
+        tree.new_branch("v_vec", (0..N).map(make_vec));
+        tree.write(&mut f)?;
+        f.close()?;
+    }
     let legacy_size = fs::metadata(&legacy_path)?.len();
     assert!(legacy_size < uncompressed_size);
-    read_back_and_verify(&legacy_path)?;
+    read_back_and_verify(&legacy_path, oxyroot::Compression::Zlib(6))?;
 
     // cleanup temp files
     fs::remove_dir_all(&out)?;
@@ -253,7 +268,7 @@ fn compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
 }
 
 /// End-to-end test for ROOT-compatible LZ4 compression on write
-/// (`set_compression(404)`, alg 4 = LZ4).
+/// (`Compression::Lz4(4)`).
 ///
 /// Same guarantees as the zlib test: the compressed file is strictly smaller
 /// than the uncompressed one, `oxyroot` reads back every branch value exactly,
@@ -269,10 +284,10 @@ fn lz4_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     let lz4_path = out.join("lz4.root");
     let uncompressed_path = out.join("uncompressed.root");
 
-    // LZ4 level 4 (explicit algorithm 4)
-    write_tree(&lz4_path, Some(404))?;
+    // LZ4 level 4
+    write_tree(&lz4_path, Some(oxyroot::Compression::Lz4(4)))?;
     // same tree, no compression
-    write_tree(&uncompressed_path, Some(0))?;
+    write_tree(&uncompressed_path, Some(oxyroot::Compression::None))?;
 
     let lz4_size = fs::metadata(&lz4_path)?.len();
     let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
@@ -284,7 +299,7 @@ fn lz4_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     );
 
     // oxyroot must read back exact values
-    read_back_and_verify(&lz4_path)?;
+    read_back_and_verify(&lz4_path, oxyroot::Compression::Lz4(4))?;
 
     // ROOT 6.32.24 must read back exact values too
     let macro_path = write_verify_macro(&out, "lz4.root")?;
@@ -296,7 +311,7 @@ fn lz4_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
 }
 
 /// End-to-end test for ROOT-compatible ZSTD compression on write
-/// (`set_compression(505)`, alg 5 = ZSTD).
+/// (`Compression::Zstd(5)`).
 ///
 /// Same guarantees as the zlib test: the compressed file is strictly smaller
 /// than the uncompressed one, `oxyroot` reads back every branch value exactly,
@@ -312,10 +327,10 @@ fn zstd_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     let zstd_path = out.join("zstd.root");
     let uncompressed_path = out.join("uncompressed.root");
 
-    // ZSTD level 5 (explicit algorithm 5)
-    write_tree(&zstd_path, Some(505))?;
+    // ZSTD level 5
+    write_tree(&zstd_path, Some(oxyroot::Compression::Zstd(5)))?;
     // same tree, no compression
-    write_tree(&uncompressed_path, Some(0))?;
+    write_tree(&uncompressed_path, Some(oxyroot::Compression::None))?;
 
     let zstd_size = fs::metadata(&zstd_path)?.len();
     let uncompressed_size = fs::metadata(&uncompressed_path)?.len();
@@ -327,7 +342,7 @@ fn zstd_compressed_root_file_is_smaller_and_root_readable() -> Result<()> {
     );
 
     // oxyroot must read back exact values
-    read_back_and_verify(&zstd_path)?;
+    read_back_and_verify(&zstd_path, oxyroot::Compression::Zstd(5))?;
 
     // ROOT 6.32.24 must read back exact values too
     let macro_path = write_verify_macro(&out, "zstd.root")?;

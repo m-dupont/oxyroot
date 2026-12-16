@@ -18,7 +18,7 @@ The `TTree` API is iterator-based:
 
 # Compression
 
-[`RootFile::create`](RootFile::create) defaults to ROOT legacy zlib (`1`), and [`RootFile::set_compression`](RootFile::set_compression) supports uncompressed (`0`), zlib (`1` / `101..=109`), LZMA (`201..=209`), LZ4 (`401..=409`), and ZSTD (`501..=509`).
+[`RootFile::create`] defaults to [`Compression::Zlib(1)`](Compression::Zlib). Use [`RootFile::create_with_compression`] or [`RootFile::set_compression`] to select [`Compression::None`], [`Compression::Zlib`], [`Compression::Lzma`], [`Compression::Lz4`], or [`Compression::Zstd`].
 
 # Example: Iter over a branch tree containing `i32` values
 
@@ -220,6 +220,8 @@ mod rusty;
 mod rvers;
 mod utils;
 
+pub use rcompress::Compression;
+pub use rcompress::Error as CompressionError;
 pub use rhist::{TAxis, TH1D};
 pub use riofs::file::RootFile;
 pub use riofs::{ReadableObject, WritableObject};

@@ -1,27 +1,36 @@
 # Compression
 
-`oxyroot` supports reading and writing all modern ROOT compression algorithms using ROOT's `fCompress` integer convention (`algorithm * 100 + level`, where `level` is `1..=9`).
+`oxyroot` supports reading and writing all modern ROOT compression algorithms through the [`Compression`](https://docs.rs/oxyroot/latest/oxyroot/enum.Compression.html) enum.
 
 ## Selecting Compression on Write
 
-`RootFile::create` defaults to `1` (ROOT legacy zlib, level 1). Call `RootFile::set_compression` before writing trees or histograms:
+`RootFile::create` defaults to `Compression::Zlib(1)`. Either pass a `Compression` directly to `RootFile::create_with_compression`, or call `RootFile::set_compression` before writing trees or histograms:
 
 ```rust
-use oxyroot::RootFile;
+use oxyroot::{Compression, RootFile};
 
-let mut file = RootFile::create("/tmp/compressed.root")?;
-file.set_compression(505)?; // ZSTD, level 5
+// At file creation:
+let mut file = RootFile::create_with_compression("/tmp/compressed.root", Compression::Zstd(5))?;
+
+// Or on an already created writer:
+let mut file2 = RootFile::create("/tmp/compressed2.root")?;
+file2.set_compression(Compression::Lz4(4))?;
 ```
 
 ## Supported Settings
 
-| `fCompress` | Algorithm | Notes |
+| `Compression` variant | ROOT `fCompress` | Notes |
 |---|---|---|
-| `<= 0` (e.g. `0`) | Uncompressed | Fastest write, largest files |
-| `1`..=`9` | Zlib (legacy algorithm `0`) | Default is `1` |
-| `101`..=`109` | Zlib (explicit algorithm `1`) | Pure-Rust `miniz_oxide` by default, or `zlib-ng` with feature `zlib-ng` |
-| `201`..=`209` | LZMA (`xz2`) | Highest compression ratio, slower |
-| `401`..=`409` | LZ4 (`lz4`) | Very fast compression/decompression (includes ROOT's 8-byte xxHash checksum prefix) |
-| `501`..=`509` | ZSTD (`zstd`) | Best speed/ratio balance |
+| `Compression::None` | `0` (or `<= 0`) | Fastest write, largest files |
+| `Compression::Zlib(level)` (`1..=9`) | `1`..=`9` / `101`..=`109` | Default is `Compression::Zlib(1)`. Uses pure-Rust `miniz_oxide`, or `zlib-ng` with feature `zlib-ng` |
+| `Compression::Lzma(level)` (`1..=9`) | `201`..=`209` | Highest compression ratio, slower (`xz2`) |
+| `Compression::Lz4(level)` (`1..=9`) | `401`..=`409` | Very fast compression/decompression (`lz4`, with ROOT's 8-byte xxHash checksum prefix) |
+| `Compression::Zstd(level)` (`1..=9`) | `501`..=`509` | Best speed/ratio balance (`zstd`) |
 
-Invalid algorithms (such as `3xx` OldCompression or `>= 600` with a non-zero level) are rejected with an error without modifying the current compression setting.
+## Validation & Interoperability with ROOT `fCompress` Codes
+
+- Levels outside `1..=9` (e.g. `Compression::Zstd(0)` or `Compression::Zstd(12)`) are rejected with `CompressionError::InvalidCompressionLevel` without modifying the current compression setting or creating a file on disk.
+- To inspect the compression of an opened file:
+  - `file.compression()` returns `Option<Compression>` (`None` if the header holds a legacy/unknown `fCompress` code).
+  - `file.raw_compression()` returns the raw `i32` header `fCompress` value.
+- To convert between `Compression` and numeric ROOT `fCompress` codes explicitly, use `Compression::from_root_code(code)` (or `TryFrom<i32>`) and `compression.to_root_code()`.
