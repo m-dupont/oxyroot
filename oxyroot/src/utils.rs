@@ -13,7 +13,7 @@ pub(crate) fn is_core_type(name: &str) -> bool {
     CORE_TYPES.contains(&name)
 }
 
-const CXX_BUILTINS: [&str; 53] = [
+const CXX_BUILTINS: [&str; 54] = [
     "bool",
     "int8_t",
     "uint8_t",
@@ -24,7 +24,9 @@ const CXX_BUILTINS: [&str; 53] = [
     "int64_t",
     "uint64_t",
     // C/C++ builtins
-    "unsigned",       //:       reflect.TypeOf(uint32(0)),
+    "unsigned",    //:       reflect.TypeOf(uint32(0)),
+    "signed char", //:  reflect.TypeOf(int8(0)) — canonical ROOT
+    //:        spelling of a `signed char` vector element
     "unsigned char",  //:  reflect.TypeOf(uint8(0)),
     "unsigned short", //: reflect.TypeOf(uint16(0)),
     "unsigned int",   //:   reflect.TypeOf(uint32(0)),

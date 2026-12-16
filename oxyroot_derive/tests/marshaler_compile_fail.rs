@@ -16,7 +16,15 @@ use std::process::Command;
 /// One fixture: file name and the diagnostic substring the macro must emit.
 const CASES: &[(&str, &str)] = &[
     ("marshaler_reject_string", "use `String` instead"),
-    ("marshaler_reject_vec", "Vec fields are not supported"),
+    ("marshaler_reject_vec", "supports only 1D `Vec<T>` members"),
+    (
+        "marshaler_reject_vec_nested",
+        "supports only 1D `Vec<T>` members",
+    ),
+    (
+        "marshaler_reject_vec_custom_struct",
+        "supports only 1D `Vec<T>` members",
+    ),
     (
         "marshaler_reject_nested",
         "field `inner` has a type that is not supported",

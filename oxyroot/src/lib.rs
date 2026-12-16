@@ -220,6 +220,7 @@ pub use rbytes::Result as MarshallerResult;
 
 pub use rbytes::MarshallerKind;
 pub use rbytes::StructField;
+pub use rbytes::StructVecElement;
 
 #[doc(hidden)]
 pub use rbytes::wbuffer::WBuffer;

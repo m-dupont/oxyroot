@@ -13,16 +13,19 @@
 //!   union),
 //! * field types: the Rust primitives (`i8`..`u64`, `f32`, `f64`, `bool`),
 //!   `String` (written through the `TStreamerSTLstring` framing
-//!   `WBuffer::write_stl_string_member`), and 1D fixed-size arrays `[T; N]`
-//!   of primitives,
+//!   `WBuffer::write_stl_string_member`), 1D fixed-size arrays `[T; N]` of
+//!   primitives, and 1D `Vec<T>` / `std::vec::Vec<T>` / `::std::vec::Vec<T>`
+//!   collections (written as `TStreamerSTL` elements with the ROOT 6.40.06
+//!   in-struct vector framing `WBuffer::write_stl_vec_*`),
 //! * struct-level `#[oxyroot(class_name = "MyData")]` to override the ROOT
 //!   class name (default: the struct ident),
 //! * field-level `#[oxyroot(rename = "fB")]` to override the ROOT data-member
 //!   name (default: the field ident).
 //!
-//! Everything else (Vec, nested structs, enums, unions, 2D arrays,
-//! references, `[String; N]` arrays, unknown `#[oxyroot(...)]` keys) is
-//! rejected with a clear `syn::Error` at compile time.
+//! Everything else (nested `Vec<Vec<T>>` / `Vec<CustomStruct>`, `Option<T>`,
+//! nested structs, enums, unions, 2D arrays, references, `[String; N]`
+//! arrays, unknown `#[oxyroot(...)]` keys) is rejected with a clear
+//! `syn::Error` at compile time.
 
 use darling::{ast, FromDeriveInput, FromField};
 use quote::quote;
@@ -43,13 +46,18 @@ struct FieldOpts {
     rename: Option<String>,
 }
 
-/// A supported field shape: a scalar primitive, a `String` member, or a 1D
-/// fixed-size array of a primitive. The `&'static str` is the ROOT C++ type
-/// name recorded in `TStreamerElement::fTypeName`.
+/// A supported field shape: a scalar primitive, a `String` member, a 1D
+/// fixed-size array of a primitive, or a 1D `Vec<T>` collection. The
+/// `&'static str` is the ROOT C++ type name recorded in
+/// `TStreamerElement::fTypeName`.
 enum FieldKind {
     Scalar(&'static str),
     String,
     Array(&'static str, usize),
+    /// 1D `Vec<T>` member: the field type (boxed to keep the enum small),
+    /// from which the element type string is extracted (`Vec<i32>` -> `i32`)
+    /// and validated against [`vec_element_info`].
+    Vec(Box<Type>),
 }
 
 /// Map a supported primitive Rust type to its ROOT C++ type name.
@@ -89,6 +97,171 @@ fn type_to_string(ty: &Type) -> String {
 fn last_path_segment(s: &str) -> Option<&str> {
     let head = s.split('<').next()?;
     head.rsplit("::").next()
+}
+
+/// The canonical ROOT C++ element type name ROOT folds into the
+/// `TStreamerInfo` checksum inside `vector<...>` for a supported `Vec<T>`
+/// element type, as `(root_type, ctype, esize)` — exactly the
+/// [`StructVecElement`](oxyroot::StructVecElement) metadata ROOT 6.40.06
+/// writes for a `std::vector<T>` data member (verified empirically against
+/// the ROOT-written `ProbeAll` probe struct on linuxx8664gcc: `int8_t` ->
+/// `signed char` / ctype 1, `int16_t` -> `short` / 2, `int32_t` -> `int` /
+/// 3, `int64_t` -> `long` / 4, `uint8_t` -> `unsigned char` / 11,
+/// `uint16_t` -> `unsigned short` / 12, `uint32_t` -> `unsigned int` / 13,
+/// `uint64_t` -> `unsigned long` / 14, `float` -> 5, `double` -> 8, `bool`
+/// -> `vector<bool>` / 18, `string` -> `vector<string>` / kObject 61).
+///
+/// `Option::None` means the element type is not supported (nested
+/// `Vec<Vec<T>>`, `Vec<CustomStruct>`, ...).
+fn vec_element_info(elem: &str) -> Option<(&'static str, i32, i32)> {
+    match elem {
+        "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool"
+        | "String" => {}
+        _ => return None,
+    }
+    let root_type = match elem {
+        "i8" => "signed char",
+        "u8" => "unsigned char",
+        "i16" => "short",
+        "u16" => "unsigned short",
+        "i32" => "int",
+        "u32" => "unsigned int",
+        "i64" => "long",
+        "u64" => "unsigned long",
+        "f32" => "float",
+        "f64" => "double",
+        "bool" => "bool",
+        "String" => "string",
+        _ => unreachable!("filtered above"),
+    };
+    let ctype = match elem {
+        "i8" => 1,
+        "u8" => 11,
+        "i16" => 2,
+        "u16" => 12,
+        "i32" => 3,
+        "u32" => 13,
+        "i64" => 4,
+        "u64" => 14,
+        "f32" => 5,
+        "f64" => 8,
+        "bool" => 18,
+        "String" => 61,
+        _ => unreachable!("filtered above"),
+    };
+    // Element size in bytes (1 for `bool`: ROOT stores one byte per element
+    // of a `vector<bool>`, NOT bit-packed).
+    let esize = match elem {
+        "i8" | "u8" | "bool" => 1,
+        "i16" | "u16" => 2,
+        "i32" | "u32" | "f32" => 4,
+        "i64" | "u64" | "f64" => 8,
+        "String" => 0,
+        _ => unreachable!("filtered above"),
+    };
+    Some((root_type, ctype, esize))
+}
+
+/// Generate the `oxyroot::StructVecElement` value tokens for a supported
+/// `Vec<T>` element type (`T` a primitive or `String`), carrying the exact
+/// ROOT 6.40.06 `TStreamerSTL` metadata (canonical element type name folded
+/// into the checksum, `fCtype`, element size in bytes).
+fn vec_meta_tokens(elem: &str) -> proc_macro2::TokenStream {
+    let (root_type, ctype, esize) = vec_element_info(elem).expect("elem validated");
+    let root_type = syn::LitStr::new(root_type, proc_macro2::Span::call_site());
+    quote! {
+        oxyroot::StructVecElement {
+            root_type: #root_type,
+            ctype: #ctype,
+            esize: #esize,
+        }
+    }
+}
+
+/// Generate the `marshal` statement of a 1D `Vec<T>` field: the ROOT 6.40.06
+/// in-struct vector framing (`WBuffer::write_stl_vec_{primitive,string}`),
+/// NOT the standalone `Vec<T>::marshal` format (bare i32 count + elements,
+/// no byte-count header, no version bytes).
+fn vec_write_stmt(ident: &syn::Ident, elem: &str) -> proc_macro2::TokenStream {
+    let write_fn = match vec_write_fn_name(elem) {
+        Some(name) => name,
+        None => panic!("Vec field `{ident}` elem `{elem}` was validated by analyze_field_type"),
+    };
+    let write_fn = syn::Ident::new_raw(write_fn, ident.span());
+    quote! {
+        oxyroot::WBuffer::#write_fn(w, &self.#ident[..])?;
+    }
+}
+
+/// The `WBuffer::write_stl_vec_*` helper name for a `Vec<T>` field element
+/// type, or `None` for an unsupported element.
+///
+/// Signed and unsigned elements of the same width use helpers with the
+/// identical framing (big-endian element bytes inside the masked
+/// byte-count + `00 0A` + count block); only the element signature differs.
+fn vec_write_fn_name(elem: &str) -> Option<&'static str> {
+    Some(match elem {
+        "i8" => "write_stl_vec_i8",
+        "u8" => "write_stl_vec_u8",
+        "i16" => "write_stl_vec_i16",
+        "u16" => "write_stl_vec_u16",
+        "i32" => "write_stl_vec_i32",
+        "u32" => "write_stl_vec_u32",
+        "i64" => "write_stl_vec_i64",
+        "u64" => "write_stl_vec_u64",
+        "f32" => "write_stl_vec_f32",
+        "f64" => "write_stl_vec_f64",
+        "bool" => "write_stl_vec_bool",
+        "String" => "write_stl_vec_string",
+        _ => return None,
+    })
+}
+
+/// Extract the element type string of a `Vec<...>` field type spelled as
+/// `a::b::Vec<elem>` (e.g. `Vec<i32>` -> `i32`,
+/// `std::vec::Vec<String>` -> `String`).
+///
+/// Returns `None` for a malformed name (no template argument, or an unclosed
+/// argument list).
+fn vec_elem(s: &str) -> Option<&str> {
+    let open = s.find('<')?;
+    if !s.ends_with('>') {
+        return None;
+    }
+    let elem = s[open + 1..s.len() - 1].trim();
+    if elem.is_empty() {
+        return None;
+    }
+    Some(elem)
+}
+
+/// Parse a `Vec<...>` / `std::vec::Vec<...>` field type.
+///
+/// Accepts exactly a 1D `Vec<T>` with `T` a supported primitive or
+/// `String` (the `Vec` spelling may be plain, `std::vec::`- or
+/// `::std::vec::`-qualified — [`type_to_string`] normalizes them all to the
+/// last path segment `Vec`). Everything else is rejected with a tailored
+/// message: nested `Vec<Vec<T>>`, `Vec<CustomStruct>`, `Vec<Option<T>>`,
+/// `Vec<&[T]>`, ...
+fn parse_vec_field(ty: &Type) -> Result<FieldKind, String> {
+    let s = type_to_string(ty);
+    let elem = vec_elem(&s).ok_or_else(|| {
+        format!("type `{s}` is not well-formed (unclosed template argument list)")
+    })?;
+
+    // `vec_element_info` only validates the element type here; the
+    // `(root_type, ctype, esize)` metadata is re-derived from the element
+    // ident in the code generator (`FieldKind::Vec`).
+    if vec_element_info(elem).is_some() {
+        return Ok(FieldKind::Vec(Box::new(ty.clone())));
+    }
+
+    Err(format!(
+        "type `{s}` is not supported (#[derive(Marshaler)] supports only 1D \
+         `Vec<T>` members with T a primitive (i8..u64, f32, f64, bool) or \
+         `String`; nested `Vec<Vec<T>>`, `Vec<CustomStruct>`, `Option<T>` and \
+         references are not allowed)"
+    ))
 }
 
 /// Analyze a field type.
@@ -173,10 +346,7 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
             ))))
         }
         Some("Vec") => {
-            return Ok(Some(Err(format!(
-                "type `{s}` is not supported (Vec fields are not supported yet by \
-                 #[derive(Marshaler)])"
-            ))))
+            return Ok(Some(parse_vec_field(ty)));
         }
         _ => {}
     }
@@ -304,6 +474,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                         name: #root_name,
                         root_type: #root_type,
                         array_len: None,
+                        vec: None,
                     }
                 });
                 marshal_stmts.push(quote! {
@@ -319,6 +490,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                         name: #root_name,
                         root_type: "string",
                         array_len: None,
+                        vec: None,
                     }
                 });
                 marshal_stmts.push(quote! {
@@ -331,6 +503,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                         name: #root_name,
                         root_type: #root_type,
                         array_len: Some(#n),
+                        vec: None,
                     }
                 });
                 marshal_stmts.push(quote! {
@@ -338,6 +511,31 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                         oxyroot::Marshaler::marshal(item, w)?;
                     }
                 });
+            }
+            FieldKind::Vec(ty) => {
+                // 1D `Vec<T>` member: the ROOT 6.40.06 in-struct vector
+                // framing (`WBuffer::write_stl_vec_*`), NOT the standalone
+                // `Vec<T>::marshal` format (bare i32 count + elements).
+                let s = type_to_string(&ty);
+                let elem = vec_elem(&s).expect("elem validated by analyze_field_type");
+                let vec_meta = vec_meta_tokens(elem);
+                // `root_type` is unused for a Vec field (the streamer
+                // element is a `TStreamerSTL` whose `fTypeName` is built
+                // from the `vec` metadata as `vector<{root_type}>`), but
+                // `StructField` requires it: the canonical element spelling
+                // keeps the descriptor self-describing.
+                let root_type = vec_element_info(elem)
+                    .map(|(root_type, _, _)| root_type)
+                    .expect("elem validated by analyze_field_type");
+                field_descs.push(quote! {
+                    oxyroot::StructField {
+                        name: #root_name,
+                        root_type: #root_type,
+                        array_len: None,
+                        vec: Some(#vec_meta),
+                    }
+                });
+                marshal_stmts.push(vec_write_stmt(&ident, elem));
             }
         }
     }

@@ -248,6 +248,157 @@ impl WBuffer {
         self.write_array_u8(bytes)
     }
 
+    /// Write the in-struct `std::vector<T>` framing of a pre-encoded element
+    /// body:
+    ///
+    /// ```text
+    /// [masked u32 byte count][u16 version = 0x000A][i32 n_elems][body]
+    /// ```
+    ///
+    /// where `n_elems` is the element count and `body` the raw big-endian
+    /// element bytes (`n_elems * width` for fixed-width elements). The
+    /// masked u32 count covers everything AFTER the count field:
+    /// `version (2) + n_elems (4) + body` (ROOT `TBufferFile::SetByteCount`
+    /// semantics). An EMPTY vector still writes the full header:
+    /// `40 00 00 06 00 0A 00 00 00 00` (10 bytes).
+    fn write_stl_vec_raw(&mut self, n_elems: usize, body: &[u8]) -> Result<()> {
+        let count = encode_byte_count(2 + 4 + body.len())?;
+        self.write_u32(count)?;
+        self.write_u16(0x000A)?;
+        self.write_i32(n_elems as i32)?;
+        self.write_array_u8(body)
+    }
+
+    /// Write one `std::vector<T>` data member of a flat custom struct for
+    /// the integer element widths, exactly as ROOT 6.40.06 frames it inside
+    /// an unsplit `TBranchElement` basket entry (verified empirically
+    /// against a ROOT-written probe file):
+    ///
+    /// ```text
+    /// [masked u32 byte count][u16 version = 0x000A][i32 n_elems][n_elems * width raw BE elements]
+    /// ```
+    ///
+    /// * the masked u32 count covers everything AFTER the count field:
+    ///   `version (2) + n_elems (4) + n_elems * width`
+    ///   (ROOT `TBufferFile::SetByteCount` semantics),
+    /// * `00 0A` is the `TStreamerSTL` write version (10),
+    /// * an EMPTY vector still writes the full header:
+    ///   `40 00 00 06 00 0A 00 00 00 00` (10 bytes),
+    /// * elements are raw big-endian `width`-byte values (the signed and
+    ///   unsigned encodings are bit-identical).
+    ///
+    /// This is the in-struct `std::vector<T>` framing; it is deliberately
+    /// distinct from the standalone [`Vec<T>` `Marshaler`](crate::rbytes)
+    /// format (bare i32 count + elements, no header).
+    pub fn write_stl_vec_i8(&mut self, v: &[i8]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// Unsigned twin of [`WBuffer::write_stl_vec_i8`]: identical framing,
+    /// big-endian element bytes (bit-identical encoding).
+    pub fn write_stl_vec_u8(&mut self, v: &[u8]) -> Result<()> {
+        self.write_stl_vec_raw(v.len(), v)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `width` = 2.
+    pub fn write_stl_vec_i16(&mut self, v: &[i16]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// Unsigned twin of [`WBuffer::write_stl_vec_i16`].
+    pub fn write_stl_vec_u16(&mut self, v: &[u16]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `width` = 4.
+    pub fn write_stl_vec_i32(&mut self, v: &[i32]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// Unsigned twin of [`WBuffer::write_stl_vec_i32`].
+    pub fn write_stl_vec_u32(&mut self, v: &[u32]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `width` = 8.
+    pub fn write_stl_vec_i64(&mut self, v: &[i64]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// Unsigned twin of [`WBuffer::write_stl_vec_i64`].
+    pub fn write_stl_vec_u64(&mut self, v: &[u64]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `width` = 4 (float).
+    pub fn write_stl_vec_f32(&mut self, v: &[f32]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `width` = 8 (double).
+    pub fn write_stl_vec_f64(&mut self, v: &[f64]) -> Result<()> {
+        let bytes = v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// See [`WBuffer::write_stl_vec_i8`]; `bool` elements are ONE byte each
+    /// (`00`/`01`), NOT bit-packed (verified against the ROOT 6.40.06 probe:
+    /// a `vector<bool>` of 2 elements has the body `01 01`).
+    pub fn write_stl_vec_bool(&mut self, v: &[bool]) -> Result<()> {
+        let bytes = v.iter().map(|&b| b as u8).collect::<Vec<u8>>();
+        self.write_stl_vec_raw(v.len(), &bytes)
+    }
+
+    /// Write one `std::vector<std::string>` data member of a flat custom
+    /// struct, exactly as ROOT 6.40.06 frames it (verified empirically):
+    ///
+    /// ```text
+    /// [masked u32 byte count][u16 version = 0x000A][i32 n_elems][per-element WriteStdString]
+    /// ```
+    ///
+    /// where each element is the bare `TBufferFile::WriteStdString` framing
+    /// (`[u8 length]` for `len < 255`, or `[0xFF][i32 BE length]`, then the
+    /// raw UTF-8 bytes) with NO per-element `00 0A` header (the `00 0A`
+    /// appears ONCE, as the vector's version field). This is deliberately
+    /// distinct from [`WBuffer::write_stl_string_member`] (a bare
+    /// `std::string` member carries its own `00 0A` marker).
+    pub fn write_stl_vec_string(&mut self, v: &[String]) -> Result<()> {
+        // Element blocks first (to compute the count), then the header.
+        let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(v.len());
+        for s in v {
+            let bytes = s.as_bytes();
+            let len = bytes.len();
+            let mut block = Vec::with_capacity(if len < 255 { 1 + len } else { 5 + len });
+            if len < 255 {
+                block.push(len as u8);
+            } else {
+                block.push(0xFF);
+                block.extend_from_slice(&(len as u32).to_be_bytes());
+            }
+            block.extend_from_slice(bytes);
+            blocks.push(block);
+        }
+        // The byte count covers the whole block AFTER the count field:
+        // version (2) + element count (4) + all string blocks.
+        let body: usize = blocks.iter().map(|b| b.len()).sum();
+        let count = encode_byte_count(2 + 4 + body)?;
+        self.write_u32(count)?;
+        self.write_u16(0x000A)?;
+        self.write_i32(v.len() as i32)?;
+        for b in blocks {
+            self.write_array_u8(&b)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn write_header(&mut self, class: &str, vers: i16) -> crate::rbytes::Result<Header> {
         let hdr = Header {
             _name: String::from(class),
@@ -683,6 +834,125 @@ mod tests {
             );
             // the block starts with the 00 0A marker
             assert_eq!(&bytes[4..6], &[0x00, 0x0A]);
+        }
+    }
+
+    /// The `write_stl_vec_*` helpers must emit the ROOT 6.40.06 in-struct
+    /// `std::vector<T>` framing byte-for-byte, verified against the ROOT-written
+    /// `ProbeAll` probe file (compression 0, unsplit branch):
+    ///
+    /// * an empty `vector<int>` -> `40 00 00 06 00 0A 00 00 00 00` (10 bytes:
+    ///   masked count 6 = version (2) + n (4), version `00 0A`, n = 0),
+    /// * a 3-element `vector<int>` `[1, -2, 3]` -> masked count 0x12 (18 = 2 +
+    ///   4 + 12), `00 0A`, n = 3, then 12 raw BE bytes,
+    /// * a 2-element `vector<bool>` `[true, true]` -> masked count 0x08 (8 = 2
+    ///   + 4 + 2), `00 0A`, n = 2, body `01 01` (ONE byte per element, NOT
+    ///     bit-packed),
+    /// * `vector<string>` `["hi", ""]` -> masked count 0x0A (10 = 2 + 4 + 3 +
+    ///   1), `00 0A`, n = 2, then the bare `WriteStdString` blocks `02 68 69`
+    ///   and `00` (NO per-element `00 0A`).
+    #[test]
+    fn write_stl_vec_helpers_match_root_6_40_06_framing() {
+        // empty vector<int>: 10-byte header only.
+        let mut w = WBuffer::new(0);
+        w.write_stl_vec_i32(&[]).expect("write");
+        assert_eq!(
+            w.buffer().as_slice(),
+            &[0x40, 0x00, 0x00, 0x06, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00]
+        );
+
+        // vector<int> [1, -2, 3]: count 18, n = 3, 12 raw BE bytes.
+        let mut w = WBuffer::new(0);
+        w.write_stl_vec_i32(&[1, -2, 3]).expect("write");
+        let mut expected: Vec<u8> =
+            vec![0x40, 0x00, 0x00, 0x12, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x03];
+        expected.extend_from_slice(&1i32.to_be_bytes());
+        expected.extend_from_slice(&(-2i32).to_be_bytes());
+        expected.extend_from_slice(&3i32.to_be_bytes());
+        assert_eq!(w.buffer().as_slice(), expected.as_slice());
+
+        // vector<bool> [true, true]: one byte per element (01 01), count 8.
+        let mut w = WBuffer::new(0);
+        w.write_stl_vec_bool(&[true, true]).expect("write");
+        assert_eq!(
+            w.buffer().as_slice(),
+            &[0x40, 0x00, 0x00, 0x08, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x02, 0x01, 0x01]
+        );
+
+        // vector<string> ["hi", ""]: bare WriteStdString blocks, no per-
+        // element 00 0A.
+        let mut w = WBuffer::new(0);
+        w.write_stl_vec_string(&["hi".to_string(), String::new()])
+            .expect("write");
+        let expected: Vec<u8> = [
+            &[0x40, 0x00, 0x00, 0x0A, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x02][..],
+            &[0x02, b'h', b'i'][..],
+            &[0x00][..],
+        ]
+        .concat();
+        assert_eq!(w.buffer().as_slice(), expected.as_slice());
+
+        // A 300-byte string element uses the 0xFF + BE u32 length escape.
+        let mut w = WBuffer::new(0);
+        w.write_stl_vec_string(&["x".repeat(300)]).expect("write");
+        let bytes = w.buffer();
+        let count = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        // 2 + 4 + (5 + 300) = 311
+        assert_eq!(count & !kByteCountMask as u32, 311);
+        assert_eq!(&bytes[4..6], &[0x00, 0x0A]);
+        assert_eq!(&bytes[8..10], &0x0001u16.to_be_bytes()); // n = 1
+        assert_eq!(bytes[10], 0xFF);
+        assert_eq!(&bytes[11..15], &300u32.to_be_bytes());
+    }
+
+    /// A `write_stl_vec_*` helper: writes one vector member into `w`.
+    type WriteStlVecFn = fn(&mut WBuffer) -> Result<()>;
+
+    /// The masked u32 count written by every `write_stl_vec_*` helper must
+    /// cover exactly `version (2) + n (4) + body` for every element width
+    /// and length class (empty, single, multi).
+    #[test]
+    fn write_stl_vec_count_covers_whole_block() {
+        // (write closure, body length per element) pairs.
+        let cases: Vec<(WriteStlVecFn, usize)> = vec![
+            (|w| w.write_stl_vec_i8(&[]), 1),
+            (|w| w.write_stl_vec_i8(&[1, 2, 3]), 1),
+            (|w| w.write_stl_vec_u8(&[0, 255]), 1),
+            (|w| w.write_stl_vec_i16(&[1, -2]), 2),
+            (|w| w.write_stl_vec_u16(&[0, 65535]), 2),
+            (|w| w.write_stl_vec_i32(&[1, -2, 3]), 4),
+            (|w| w.write_stl_vec_u32(&[0, u32::MAX]), 4),
+            (|w| w.write_stl_vec_i64(&[1, -2, 3]), 8),
+            (|w| w.write_stl_vec_u64(&[0, u64::MAX]), 8),
+            (|w| w.write_stl_vec_f32(&[1.5, -2.5]), 4),
+            (|w| w.write_stl_vec_f64(&[1.5, -2.5, 3.5]), 8),
+            (|w| w.write_stl_vec_bool(&[true, false]), 1),
+            (
+                |w| w.write_stl_vec_string(&["hi".to_string(), String::new()]),
+                0,
+            ),
+        ];
+
+        for (write, width) in cases {
+            let mut w = WBuffer::new(0);
+            write(&mut w).expect("write");
+            let bytes = w.buffer();
+
+            let count = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            assert_eq!(count & kByteCountMask as u32, kByteCountMask as u32);
+            let cnt = (count & !kByteCountMask as u32) as usize;
+            let version = u16::from_be_bytes([bytes[4], bytes[5]]);
+            assert_eq!(version, 0x000A, "version must be 0x000A");
+            // The body length is either n * width (fixed width) or the sum
+            // of the string blocks (variable width): for the string case the
+            // count check below uses the full consumed length instead.
+            if width > 0 {
+                let n = i32::from_be_bytes([bytes[6], bytes[7], bytes[8], bytes[9]]) as usize;
+                assert_eq!(cnt, 2 + 4 + n * width, "count mismatch");
+                assert_eq!(bytes.len(), 10 + n * width, "layout mismatch");
+            } else {
+                assert_eq!(cnt, bytes.len() - 4, "count must cover the block");
+            }
         }
     }
 }

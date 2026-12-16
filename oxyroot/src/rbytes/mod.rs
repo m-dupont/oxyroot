@@ -69,6 +69,30 @@ pub enum MarshallerKindStd {
     Vector { class_name: String },
 }
 
+/// Element type of a 1D `Vec<T>` struct field, carrying the exact ROOT
+/// `TStreamerSTL` metadata ROOT 6.40.06 writes for a `std::vector<T>` data
+/// member (verified empirically, see the `make_struct_streamer_info` tests):
+///
+/// * `root_type` is the canonical C++ element type name ROOT folds into the
+///   `TStreamerInfo` checksum inside `vector<...>` (e.g. `signed char`,
+///   `unsigned short`, `long`, `unsigned long`, `bool`, `string`) — NOT the
+///   Rust/cstdint spelling;
+/// * `ctype` is the ROOT `TStreamerSTL::fCtype` (the `TDataType` code of the
+///   element type, or `kObject` = 61 for `string`);
+/// * `esize` is the element size in bytes (1 for `vector<bool>`, which ROOT
+///   stores one byte per element, NOT bit-packed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StructVecElement {
+    /// Canonical C++ element type name folded into the checksum as
+    /// `vector<{root_type}>` (e.g. `signed char`, `long`, `string`).
+    pub root_type: &'static str,
+    /// ROOT `TStreamerSTL::fCtype` (`TDataType` code, or 61 `kObject` for
+    /// `string`).
+    pub ctype: i32,
+    /// Element size in bytes (1 for `bool`).
+    pub esize: i32,
+}
+
 /// Field descriptor of a flat custom struct written as an unsplit
 /// `TBranchElement` branch (ROOT `TStreamerInfo` `TStreamerBasicType`
 /// element).
@@ -81,6 +105,11 @@ pub enum MarshallerKindStd {
 /// `array_len` is `Some(N)` for a 1D fixed-size array `[T; N]` field (ROOT
 /// `fArrayDim = 1`, `fArrayLength = N`, `fType = kOffsetL + basic`) and
 /// `None` for a scalar field.
+///
+/// A 1D `Vec<T>` field (`T` a primitive or `String`) carries `vec:
+/// Some(StructVecElement { .. })` describing the element ROOT type, and is
+/// written as a `TStreamerSTL` element (ROOT `fType = 300` / `kSTL`,
+/// `fSTLtype = 1` / `kSTLvector`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructField {
     /// Data-member name as recorded in `TStreamerElement::fName`.
@@ -89,6 +118,9 @@ pub struct StructField {
     pub root_type: &'static str,
     /// `Some(N)` for a `[T; N]` field, `None` for a scalar field.
     pub array_len: Option<usize>,
+    /// `Some(..)` for a 1D `Vec<T>` field: the ROOT element type metadata of
+    /// the `TStreamerSTL` element. `None` for scalar and `[T; N]` fields.
+    pub vec: Option<StructVecElement>,
 }
 
 #[derive(Debug)]
