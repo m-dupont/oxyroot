@@ -59,5 +59,13 @@ rustdoc-args = ["--cfg", "doc_cfg"]
 name = "open_file_for_debug"
 required-features = ["derive"]
 
+[[example]]
+name = "derive_tree"
+required-features = ["derive"]
+
+[[example]]
+name = "custom_struct_marshaler"
+required-features = ["derive"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(doc_cfg)'] }
