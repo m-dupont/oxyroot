@@ -1,5 +1,7 @@
-// Must fail: Vec<CustomStruct> is not supported (only 1D Vec<T> of
-// primitives or String).
+// Must fail: `Vec<Inner>` elements must implement `oxyroot::Marshaler`
+// (Lot 6b: vectors of custom structs ARE supported, but only when the
+// element type is a struct — here `Inner` deliberately does NOT derive
+// `Marshaler`, so rustc rejects the generated `Marshaler` trait bound).
 use oxyroot::Marshaler;
 
 struct Inner {

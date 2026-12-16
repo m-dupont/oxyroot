@@ -446,6 +446,67 @@ impl WBuffer {
         self.set_header_at(beg).map(|_| ())
     }
 
+    /// Write one `[Inner; N]` fixed-size array of custom struct data member
+    /// (Lot 6b), exactly as ROOT 6.32.24 / 6.40.06 frame an array `kAny`
+    /// (`TStreamerObjectAny`, `fType = kOffsetL + kAny` = 82) member inside
+    /// an unsplit `TBranchElement` basket entry (verified empirically against
+    /// the ROOT-written probe file: the two element frames of a
+    /// `fixed[Inner; 2]` member are CONSECUTIVE per-element
+    /// `WriteClassBuffer` frames, with NO outer array frame and no extra
+    /// wrapper).
+    ///
+    /// Each element is written through [`WBuffer::write_struct_nested_member`]
+    /// (the proven Lot 6a framing `[masked u32 count][i16 class version = 1]
+    /// [nested member sequence]`), so a nested struct whose own fields are
+    /// nested structs is handled uniformly at every array element.
+    pub fn write_struct_nested_array_member(&mut self, elements: &[impl Marshaler]) -> Result<()> {
+        for e in elements {
+            self.write_struct_nested_member(e)?;
+        }
+        Ok(())
+    }
+
+    /// Write one `std::vector<Inner>` data member of custom struct elements
+    /// (Lot 6b), exactly as ROOT 6.40.06 frames an object-wise `std::vector`
+    /// member inside an unsplit `TBranchElement` basket entry:
+    ///
+    /// ```text
+    /// [masked u32 byte count][u16 version = 0x000A][i32 n_elems][per-element WriteClassBuffer frames]
+    /// ```
+    ///
+    /// where each element is the same `[masked u32 count][i16 class version
+    /// = 1][member sequence]` frame as [`WBuffer::write_struct_nested_member`]
+    /// (ROOT read path: `ReadSTL` with the `kStreamedMemberWise` bit CLEAR ->
+    /// `ReadFastArray` -> per-element `ReadClassBuffer` -> `ReadVersion` ->
+    /// object-wise member read; oxyroot deliberately writes the OBJECT-WISE
+    /// `0x000A` framing, NOT ROOT's default member-wise `0x400A`, whose
+    /// per-element member framing carries a 4-byte quirk and requires the
+    /// collection-proxy machinery).
+    ///
+    /// The masked u32 count covers everything AFTER the count field:
+    /// `version (2) + n (4) + all element frames` (ROOT `SetByteCount`
+    /// semantics); an EMPTY vector still writes the full 10-byte header.
+    pub fn write_struct_vec_nested_member(&mut self, v: &[impl Marshaler]) -> Result<()> {
+        // Element frames first (to compute the byte count), then the header.
+        let mut blocks: Vec<Vec<u8>> = Vec::with_capacity(v.len());
+        for e in v {
+            let mut w = WBuffer::new(0);
+            w.write_struct_nested_member(e)?;
+            blocks.push(w.buffer());
+        }
+        let body: usize = blocks.iter().map(|b| b.len()).sum();
+        // The byte count covers the whole block AFTER the count field:
+        // version (2) + element count (4) + all element frames.
+        let count = encode_byte_count(2 + 4 + body)?;
+        self.write_u32(count)?;
+        self.write_u16(0x000A)?;
+        self.write_i32(v.len() as i32)?;
+        for b in blocks {
+            self.write_array_u8(&b)?;
+        }
+        Ok(())
+    }
+
     /// Patch the masked u32 byte count at `pos` so it covers every byte
     /// written between `pos + 4` and the current position (ROOT
     /// `SetByteCount` semantics), and return the number of bytes written.
@@ -1014,5 +1075,92 @@ mod tests {
                 assert_eq!(cnt, bytes.len() - 4, "count must cover the block");
             }
         }
+    }
+
+    /// A two-primitive test struct for the nested framing tests: the bare
+    /// member sequence of `marshal` is `code i32` + `pt f32` (8 bytes).
+    #[derive(Debug, PartialEq)]
+    struct SimpleNested {
+        code: i32,
+        pt: f32,
+    }
+
+    impl Marshaler for SimpleNested {
+        fn marshal(&self, w: &mut WBuffer) -> Result<i64> {
+            let beg = w.pos();
+            w.write_i32(self.code)?;
+            w.write_f32(self.pt)?;
+            Ok(w.pos() - beg)
+        }
+    }
+
+    /// `write_struct_nested_array_member` must emit N CONSECUTIVE per-element
+    /// `WriteClassBuffer` frames (`[masked u32 count][i16 version = 1][member
+    /// sequence]`) with NO outer array frame and no extra wrapper — the
+    /// layout decoded from the ROOT-written probe file for a
+    /// `fixed[Inner; 2]` member.
+    #[test]
+    fn write_struct_nested_array_member_matches_probe_framing() {
+        let elems = [
+            SimpleNested { code: 7, pt: 1.5 },
+            SimpleNested { code: -1, pt: 0.0 },
+        ];
+        let mut w = WBuffer::new(0);
+        w.write_struct_nested_array_member(&elems).expect("write");
+        let bytes = w.buffer();
+
+        // Each element frame: count = version (2) + 4 + 4 = 10, version 1,
+        // then the 8 bare member bytes.
+        let mut expected: Vec<u8> = Vec::new();
+        for e in &elems {
+            expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0A]);
+            expected.extend_from_slice(&[0x00, 0x01]);
+            expected.extend_from_slice(&e.code.to_be_bytes());
+            expected.extend_from_slice(&e.pt.to_be_bytes());
+        }
+        assert_eq!(bytes.len(), 2 * 14, "no outer array frame: 2 * 14 bytes");
+        assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
+    }
+
+    /// `write_struct_vec_nested_member` must emit the object-wise
+    /// `[masked u32 count][u16 version = 0x000A][i32 n][per-element
+    /// WriteClassBuffer frames]` framing with the count covering
+    /// `version (2) + n (4) + all element frames`, and the full 10-byte
+    /// header for an empty vector.
+    #[test]
+    fn write_struct_vec_nested_member_matches_probe_framing() {
+        // Empty vector: the full 10-byte header, nothing else.
+        let mut w = WBuffer::new(0);
+        w.write_struct_vec_nested_member(&Vec::<SimpleNested>::new())
+            .expect("write");
+        assert_eq!(
+            w.buffer().as_slice(),
+            &[0x40, 0x00, 0x00, 0x06, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00]
+        );
+
+        // Two elements: each frame is 14 bytes, count = 2 + 4 + 28 = 34.
+        let elems = [
+            SimpleNested { code: 7, pt: 1.5 },
+            SimpleNested { code: -1, pt: 0.0 },
+        ];
+        let mut w = WBuffer::new(0);
+        w.write_struct_vec_nested_member(&elems).expect("write");
+        let bytes = w.buffer();
+
+        let count = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        assert_eq!(count & kByteCountMask as u32, kByteCountMask as u32);
+        assert_eq!((count & !kByteCountMask as u32) as usize, 34);
+        assert_eq!(&bytes[4..6], &[0x00, 0x0A], "object-wise version");
+        assert_eq!(&bytes[6..10], &2i32.to_be_bytes(), "n = 2");
+
+        let mut expected: Vec<u8> =
+            vec![0x40, 0x00, 0x00, 0x22, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x02];
+        for e in &elems {
+            expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0A]);
+            expected.extend_from_slice(&[0x00, 0x01]);
+            expected.extend_from_slice(&e.code.to_be_bytes());
+            expected.extend_from_slice(&e.pt.to_be_bytes());
+        }
+        assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
     }
 }

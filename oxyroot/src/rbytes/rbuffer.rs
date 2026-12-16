@@ -573,6 +573,58 @@ impl<'a> RBuffer<'a> {
         Ok(value)
     }
 
+    /// Read one `[Inner; N]` fixed-size array of custom struct data member
+    /// (Lot 6b), the mirror of
+    /// [`WBuffer::write_struct_nested_array_member`](crate::rbytes::wbuffer::WBuffer::write_struct_nested_array_member):
+    /// `n` CONSECUTIVE per-element `[masked u32 count][i16 class version][member
+    /// sequence]` frames, with NO outer array frame and no extra wrapper
+    /// (verified empirically against the ROOT-written probe file).
+    ///
+    /// Each element is decoded by `decode` — the mirror of the nested
+    /// struct's `marshal` — so the helper is uniformly recursive.
+    pub fn read_struct_nested_array_member<T>(
+        &mut self,
+        n: usize,
+        decode: impl Fn(&mut RBuffer<'a>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(self.read_struct_nested_member(&decode)?);
+        }
+        Ok(v)
+    }
+
+    /// Read one `std::vector<Inner>` data member of custom struct elements
+    /// (Lot 6b), the mirror of
+    /// [`WBuffer::write_struct_vec_nested_member`](crate::rbytes::wbuffer::WBuffer::write_struct_vec_nested_member):
+    ///
+    /// ```text
+    /// [masked u32 byte count][u16 version = 0x000A][i32 n_elems][per-element frames]
+    /// ```
+    ///
+    /// where each element frame is the object-wise `[masked u32 count][i16
+    /// class version][member sequence]` frame read by
+    /// [`RBuffer::read_struct_nested_member`]. The masked u32 count is
+    /// verified against the whole block consumed after the count field
+    /// (`version (2) + n (4) + all element frames`).
+    pub fn read_struct_vec_nested_member<T>(
+        &mut self,
+        decode: impl Fn(&mut RBuffer<'a>) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let (count_raw, n) = self.read_stl_vec_header()?;
+        let body_beg = self.r.c;
+        let mut v = Vec::with_capacity(n);
+        for _ in 0..n {
+            v.push(self.read_struct_nested_member(&decode)?);
+        }
+        // The element frames have a variable width: the masked count covers
+        // version (2) + n (4) + all element frames, so the body length is the
+        // bytes consumed by the element reads.
+        let body = self.r.c - body_beg;
+        Self::check_stl_vec_count(count_raw, body)?;
+        Ok(v)
+    }
+
     /// Read the `[masked u32 count][u16 version][i32 n]` header of an
     /// in-struct `std::vector<T>` member.
     ///
@@ -1256,5 +1308,125 @@ mod tests {
             matches!(err, Error::Misc(_)),
             "expected Error::Misc, got {err:?}"
         );
+    }
+
+    /// A two-primitive test struct for the nested framing tests: the bare
+    /// member sequence of `marshal` is `code i32` + `pt f32` (8 bytes).
+    #[derive(Debug, PartialEq, Clone)]
+    struct SimpleNested {
+        code: i32,
+        pt: f32,
+    }
+
+    impl crate::Marshaler for SimpleNested {
+        fn marshal(&self, w: &mut crate::rbytes::wbuffer::WBuffer) -> crate::rbytes::Result<i64> {
+            let beg = w.pos();
+            w.write_i32(self.code)?;
+            w.write_f32(self.pt)?;
+            Ok(w.pos() - beg)
+        }
+    }
+
+    /// `read_struct_nested_array_member` must decode the N CONSECUTIVE
+    /// per-element `WriteClassBuffer` frames written by
+    /// `write_struct_nested_array_member` (no outer array frame), and reject
+    /// a corrupt stream (bad per-element count).
+    #[test]
+    fn read_struct_nested_array_member_roundtrips_and_rejects_corruption() {
+        let elems = [
+            SimpleNested { code: 7, pt: 1.5 },
+            SimpleNested { code: -1, pt: 0.0 },
+        ];
+
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        w.write_struct_nested_array_member(&elems).unwrap();
+        let bytes = w.buffer();
+
+        let mut r = RBuffer::new(&bytes, 0);
+        let got = r
+            .read_struct_nested_array_member(2, |r| {
+                Ok(SimpleNested {
+                    code: r.read_i32()?,
+                    pt: r.read_f32()?,
+                })
+            })
+            .unwrap();
+        assert_eq!(got, elems.to_vec());
+        assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+
+        // corrupt the first element frame's count: the read must fail.
+        let mut bad = bytes.clone();
+        bad[2] ^= 0x01;
+        let mut r = RBuffer::new(&bad, 0);
+        let err = r
+            .read_struct_nested_array_member(2, |r| {
+                Ok(SimpleNested {
+                    code: r.read_i32()?,
+                    pt: r.read_f32()?,
+                })
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "got {err:?}");
+    }
+
+    /// `read_struct_vec_nested_member` must decode the object-wise
+    /// `[masked count][u16 0x000A][i32 n][per-element frames]` block written
+    /// by `write_struct_vec_nested_member` (empty and non-empty), and reject
+    /// a corrupt stream (bad outer count).
+    #[test]
+    fn read_struct_vec_nested_member_roundtrips_and_rejects_corruption() {
+        // empty vector
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        w.write_struct_vec_nested_member(&Vec::<SimpleNested>::new())
+            .unwrap();
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let got = r
+            .read_struct_vec_nested_member(|r| {
+                Ok(SimpleNested {
+                    code: r.read_i32()?,
+                    pt: r.read_f32()?,
+                })
+            })
+            .unwrap();
+        assert!(got.is_empty());
+        assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+
+        // two elements
+        let elems = [
+            SimpleNested { code: 7, pt: 1.5 },
+            SimpleNested {
+                code: -1,
+                pt: f32::MAX,
+            },
+        ];
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        w.write_struct_vec_nested_member(&elems).unwrap();
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let got = r
+            .read_struct_vec_nested_member(|r| {
+                Ok(SimpleNested {
+                    code: r.read_i32()?,
+                    pt: r.read_f32()?,
+                })
+            })
+            .unwrap();
+        assert_eq!(got, elems.to_vec());
+        assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+
+        // corrupt the outer count: the read must fail.
+        let mut bad = bytes.clone();
+        bad[2] ^= 0x01;
+        let mut r = RBuffer::new(&bad, 0);
+        let err = r
+            .read_struct_vec_nested_member(|r| {
+                Ok(SimpleNested {
+                    code: r.read_i32()?,
+                    pt: r.read_f32()?,
+                })
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::Misc(_)), "got {err:?}");
     }
 }

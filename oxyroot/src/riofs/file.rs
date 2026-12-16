@@ -1,5 +1,4 @@
-use crate::rdict::streamers::db::streamer_info;
-use crate::rdict::streamers::db::DBSTREAMER;
+use crate::rdict::streamers::db::{try_streamer_info, DBSTREAMER};
 use crate::riofs::consts;
 use crate::rtree::tree::reader::ReaderTree;
 use crate::utils::is_cxx_builtin;
@@ -29,7 +28,7 @@ use crate::rtypes::factory::FactoryItemWrite;
 use crate::rtypes::FactoryItemRead;
 use crate::utils::is_core_type;
 use crate::{rvers, Object};
-use log::{debug, trace};
+use log::{debug, trace, warn};
 use regex::Regex;
 use std::sync::OnceLock;
 use uuid::Uuid;
@@ -937,7 +936,23 @@ impl RootFile {
         }
 
         trace!(";Rootfile.find_deep_streamer.v.len:{}", v.len());
-        v.iter().for_each(|d| {
+
+        // Snapshot of the already-registered streamer names: the tree writer
+        // registers every record of a nested struct explicitly, through
+        // `make_all_streamer_infos_for_marshaler_type` (Lot 6a/6b:
+        // user-defined nested classes referenced through
+        // `TStreamerObjectAny` / `TStreamerSTL` elements). A deep reference
+        // to an already-known name must NOT re-resolve it, and a name absent
+        // from the database must not panic either. The snapshot avoids
+        // borrowing `self` across the `add_streamer_info` calls below.
+        let known: Vec<String> = self
+            .sinfos
+            .list()
+            .iter()
+            .map(|si| si.name().to_string())
+            .collect();
+
+        for d in v.iter() {
             trace!(
                 ";Rootfile.find_deep_streamer.v.{}.name:{:?} {}",
                 d.name,
@@ -956,12 +971,26 @@ impl RootFile {
             );
 
             if is_core_type(&d.name) || is_cxx_builtin(&d.name) {
-                return;
+                continue;
             }
-
-            let si = streamer_info(&d.name, d.vers).unwrap();
-            self.add_streamer_info(si);
-        });
+            // Skip names already registered in the file (dedup), then the
+            // generated database, and degrade gracefully with a warning when
+            // neither knows the class: the record is then read back through
+            // the on-file streamer info alone.
+            if known.contains(&d.name) {
+                continue;
+            }
+            match try_streamer_info(&d.name, d.vers) {
+                Ok(si) => self.add_streamer_info(si),
+                Err(_) => {
+                    warn!(
+                        ";Rootfile.find_deep_streamer: class '{}' not found in the \
+                         streamer database, skipping",
+                        d.name
+                    );
+                }
+            }
+        }
 
         // Add the streamer infos collected through `TStreamerObjectAny`
         // elements (user-defined nested classes absent from the generated

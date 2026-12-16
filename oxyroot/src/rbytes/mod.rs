@@ -80,7 +80,13 @@ pub enum MarshallerKindStd {
 /// * `ctype` is the ROOT `TStreamerSTL::fCtype` (the `TDataType` code of the
 ///   element type, or `kObject` = 61 for `string`);
 /// * `esize` is the element size in bytes (1 for `vector<bool>`, which ROOT
-///   stores one byte per element, NOT bit-packed).
+///   stores one byte per element, NOT bit-packed);
+/// * `inner_class_name` (Lot 6b) is `Some(Inner)` for a `std::vector<Inner>`
+///   field whose element is a custom struct (`Inner` the ROOT class name of
+///   the element type, honouring `#[oxyroot(class_name = "...")]`): the
+///   streamer element then carries `fTypeName = "vector<Inner>"`, `fCtype =
+///   61` (`kObject`) and the ROOT title `" (Inner)"`. `None` for every
+///   primitive / `String` element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructVecElement {
     /// Canonical C++ element type name folded into the checksum as
@@ -91,6 +97,9 @@ pub struct StructVecElement {
     pub ctype: i32,
     /// Element size in bytes (1 for `bool`).
     pub esize: i32,
+    /// ROOT class name of the element type when the element is a custom
+    /// struct (Lot 6b), `None` for every primitive / `String` element.
+    pub inner_class_name: Option<&'static str>,
 }
 
 /// Field descriptor of a custom struct written as an unsplit

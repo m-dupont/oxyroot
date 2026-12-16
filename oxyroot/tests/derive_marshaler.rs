@@ -475,6 +475,7 @@ fn derived_kind_reports_vec_field_descriptors() {
                         root_type: "int",
                         ctype: 3,
                         esize: 4,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 },
@@ -486,6 +487,7 @@ fn derived_kind_reports_vec_field_descriptors() {
                         root_type: "bool",
                         ctype: 18,
                         esize: 1,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 },
@@ -497,6 +499,7 @@ fn derived_kind_reports_vec_field_descriptors() {
                         root_type: "string",
                         ctype: 61,
                         esize: 0,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 },
@@ -508,6 +511,7 @@ fn derived_kind_reports_vec_field_descriptors() {
                         root_type: "unsigned long",
                         ctype: 14,
                         esize: 8,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 },
@@ -519,6 +523,7 @@ fn derived_kind_reports_vec_field_descriptors() {
                         root_type: "double",
                         ctype: 8,
                         esize: 8,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 },
@@ -786,6 +791,7 @@ fn derived_kind_reports_nested_field_descriptors() {
                         root_type: "int",
                         ctype: 3,
                         esize: 4,
+                        inner_class_name: None,
                     }),
                     nested: None,
                 }
@@ -927,4 +933,194 @@ fn derived_nested_framing_roundtrips_through_reader_at_both_levels() {
 
     assert_eq!(r.read_i32().unwrap(), 3);
     assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+}
+
+// ----------------------------------------------------------------------
+// Lot 6b: `[Inner; N]` fixed arrays and `Vec<Inner>` vectors of custom
+// structs — accepted by the derive, reported with the exact nested +
+// (array_len | vec) descriptors, and written through the
+// `write_struct_nested_array_member` / `write_struct_vec_nested_member`
+// framing.
+// ----------------------------------------------------------------------
+
+/// The inner element struct of the Lot 6b test structs.
+#[derive(Marshaler, Clone, Copy, Debug, PartialEq)]
+#[oxyroot(class_name = "Inner")]
+struct InnerData {
+    code: i32,
+    pt: f64,
+}
+
+/// A struct with a `[Inner; N]` array member and a `Vec<Inner>` member,
+/// with `#[oxyroot(rename)]` applied to both: the descriptors must carry
+/// `nested` + `array_len: Some(N)` for the array and BOTH `vec` (with
+/// `inner_class_name = Some("Inner")`) and `nested` for the vector, and
+/// honour the rename attribute.
+#[derive(Marshaler)]
+#[oxyroot(class_name = "Outer6b")]
+struct WithNestedCollections {
+    id: i32,
+    #[oxyroot(rename = "fixed")]
+    fx: [InnerData; 2],
+    #[oxyroot(rename = "items")]
+    it: Vec<InnerData>,
+}
+
+/// `kind()` must report the exact Lot 6b descriptors: `[Inner; N]` as
+/// `nested` + `array_len: Some(2)` (no `vec`), `Vec<Inner>` as `vec` (with
+/// `inner_class_name = Some("Inner")`, ctype 61, esize 24) AND `nested`
+/// (the nested type's own record is registered too), with the rename
+/// attribute honoured.
+#[test]
+fn derived_kind_reports_nested_collection_descriptors() {
+    match WithNestedCollections::kind() {
+        MarshallerKind::Struct { fields } => {
+            assert_eq!(fields.len(), 3);
+            // id
+            assert_eq!(
+                fields[0],
+                StructField {
+                    name: "id",
+                    root_type: "int",
+                    array_len: None,
+                    vec: None,
+                    nested: None,
+                }
+            );
+            // fixed: [Inner; 2]
+            assert_eq!(fields[1].name, "fixed");
+            assert_eq!(fields[1].array_len, Some(2));
+            assert!(fields[1].vec.is_none());
+            let nested = fields[1].nested.as_ref().expect("nested descriptor");
+            assert_eq!(nested.class_name, "Inner");
+            assert_eq!(
+                nested.fields,
+                [
+                    StructField {
+                        name: "code",
+                        root_type: "int",
+                        array_len: None,
+                        vec: None,
+                        nested: None,
+                    },
+                    StructField {
+                        name: "pt",
+                        root_type: "double",
+                        array_len: None,
+                        vec: None,
+                        nested: None,
+                    },
+                ]
+            );
+            // items: Vec<Inner>
+            assert_eq!(fields[2].name, "items");
+            assert_eq!(fields[2].array_len, None);
+            let ve = fields[2].vec.as_ref().expect("vec descriptor");
+            assert_eq!(ve.inner_class_name, Some("Inner"));
+            assert_eq!(ve.ctype, 61);
+            assert_eq!(ve.esize, 24);
+            let nested = fields[2].nested.as_ref().expect("nested descriptor");
+            assert_eq!(nested.class_name, "Inner");
+        }
+        other => panic!("expected MarshallerKind::Struct, got {other:?}"),
+    }
+}
+
+/// `marshal()` must write a `[Inner; N]` member as N CONSECUTIVE per-element
+/// `WriteClassBuffer` frames (no outer array frame) and a `Vec<Inner>`
+/// member as the object-wise `[masked count][u16 0x000A][i32 n][frames]`
+/// block — verified byte-for-byte against the decoded probe layout.
+#[test]
+fn derived_marshal_nested_collections_uses_class_buffer_framing() {
+    let v = WithNestedCollections {
+        id: 7,
+        fx: [
+            InnerData { code: 1, pt: 0.5 },
+            InnerData { code: -1, pt: -0.5 },
+        ],
+        it: vec![InnerData { code: 9, pt: 2.5 }],
+    };
+    let mut w = oxyroot::WBuffer::new(0);
+    let n = v.marshal(&mut w).unwrap();
+    let bytes = w.buffer();
+    assert_eq!(n as usize, bytes.len());
+
+    let mut expected: Vec<u8> = vec![0x00, 0x00, 0x00, 0x07]; // id = 7
+                                                              // fixed[0]: count = 2 + 4 + 8 = 14, version 1, code, pt
+    expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0E, 0x00, 0x01]);
+    expected.extend_from_slice(&1i32.to_be_bytes());
+    expected.extend_from_slice(&0.5f64.to_be_bytes());
+    // fixed[1]: consecutive frame, no outer array wrapper
+    expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0E, 0x00, 0x01]);
+    expected.extend_from_slice(&(-1i32).to_be_bytes());
+    expected.extend_from_slice(&(-0.5f64).to_be_bytes());
+    // items: [masked count][00 0A][n = 1][one element frame]
+    // The element frame is 18 bytes (count field 4 + count value 14 =
+    // version (2) + code (4) + pt (8)), so the vector count is
+    // 2 + 4 + 18 = 24.
+    expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x18, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x01]);
+    expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0E, 0x00, 0x01]);
+    expected.extend_from_slice(&9i32.to_be_bytes());
+    expected.extend_from_slice(&2.5f64.to_be_bytes());
+    assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
+}
+
+/// The Lot 6b framing must round-trip through the reader helpers
+/// (`read_struct_nested_array_member` / `read_struct_vec_nested_member`)
+/// for the empty, single and multi-element length classes, proving the
+/// writer and reader agree.
+#[test]
+fn derived_nested_collections_roundtrip_through_reader() {
+    for (fx, it) in [
+        ([InnerData { code: 0, pt: 0.0 }; 2], Vec::new()),
+        (
+            [
+                InnerData { code: 3, pt: 1.5 },
+                InnerData { code: -3, pt: -1.5 },
+            ],
+            vec![InnerData { code: 7, pt: 2.5 }],
+        ),
+        (
+            [InnerData {
+                code: i32::MIN,
+                pt: f64::MIN,
+            }; 2],
+            vec![
+                InnerData { code: 1, pt: 0.0 },
+                InnerData { code: 2, pt: 0.0 },
+                InnerData { code: 3, pt: 0.0 },
+            ],
+        ),
+    ] {
+        let v = WithNestedCollections {
+            id: 42,
+            fx,
+            it: it.clone(),
+        };
+        let mut w = oxyroot::WBuffer::new(0);
+        v.marshal(&mut w).unwrap();
+        let bytes = w.buffer();
+
+        let mut r = oxyroot::RBuffer::new(&bytes, 0);
+        assert_eq!(r.read_i32().unwrap(), 42);
+        let got_fx = r
+            .read_struct_nested_array_member(2, |r| {
+                Ok(InnerData {
+                    code: r.read_i32()?,
+                    pt: r.read_f64()?,
+                })
+            })
+            .unwrap();
+        assert_eq!(got_fx, fx.to_vec());
+        let got_it = r
+            .read_struct_vec_nested_member(|r| {
+                Ok(InnerData {
+                    code: r.read_i32()?,
+                    pt: r.read_f64()?,
+                })
+            })
+            .unwrap();
+        assert_eq!(got_it, it);
+        assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+    }
 }

@@ -1,8 +1,9 @@
-// Must fail: `[T; N]` fixed-size arrays are only supported for primitive T
-// (Lot 6a: nested struct fields are plain path types, NOT array elements).
+// Must fail: `[Inner; N]` array elements must implement `oxyroot::Marshaler`
+// (Lot 6b: fixed-size arrays of custom structs ARE supported, but only when
+// the element type is a struct — here `Inner` deliberately does NOT derive
+// `Marshaler`, so rustc rejects the generated `Marshaler` trait bound).
 use oxyroot::Marshaler;
 
-#[derive(Marshaler)]
 struct Inner {
     x: i32,
 }

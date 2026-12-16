@@ -23,7 +23,7 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "marshaler_reject_vec_custom_struct",
-        "supports only 1D `Vec<T>` members",
+        "the trait bound `Inner: Marshaler` is not satisfied",
     ),
     (
         "marshaler_reject_nested",
@@ -31,7 +31,7 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "marshaler_reject_array_elem_nested",
-        "array element type `Inner` is not supported",
+        "the trait bound `Inner: Marshaler` is not satisfied",
     ),
     ("marshaler_reject_enum", "enums are not supported"),
     ("marshaler_reject_tuple", "tuple structs are not supported"),

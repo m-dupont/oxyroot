@@ -69,9 +69,7 @@ fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
 }
 
 /// Build the `TStreamerSTL` streamer element of a `std::vector<T>` data
-/// member of a flat custom struct, exactly as ROOT 6.40.06 writes it
-/// (decoded from the on-file streamer info of the ROOT-written `ProbeAll`
-/// probe struct, one member per supported element type):
+/// member of a custom struct, exactly as ROOT 6.40.06 writes it:
 ///
 /// * element `fType` = 300 (`kSTL`, the `TStreamerSTL` streamer class
 ///   itself), `fSize` = 24 (`sizeof(std::vector<T>)`) — except 40 for
@@ -79,13 +77,26 @@ fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
 ///   `fArrayDim = 0`, `fArrayLength = 0`, `fMaxIndex = [0; 5]`,
 ///   `fTypeName` = `vector<{root_type}>` with the canonical C++ element
 ///   spelling ROOT folds into the checksum (`signed char`, `long`, ...),
-///   title `""`;
-/// * the `TStreamerSTL` carries `fSTLtype = 1` (`kSTLvector`) and
-///   `fCtype` = the element `TDataType` code (`kObject` = 61 for `string`).
+/// * `fTypeName` = `vector<Inner>` for a `std::vector<Inner>` member holding
+///   a custom struct (`inner_class_name`, Lot 6b),
+/// * the `TStreamerSTL` carries `fSTLtype = 1` (`kSTLvector`) and `fCtype` =
+///   the element `TDataType` code (`kObject` = 61 for `string` AND for any
+///   custom struct element), title `""` for a primitive/`string` element and
+///   `" (Inner)"` for a custom struct element (Lot 6b: ROOT writes the
+///   element class name as the title of a `vector<Inner>` STL element,
+///   verified against the ROOT 6.40.06 probe).
 ///
 /// There is NO standalone `TStreamerInfo` for any `vector<...>`: only the
 /// struct's record, with one `TStreamerSTL` element per vector member.
 fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
+    let title;
+    // `vector<Inner>` (custom struct element, Lot 6b): ROOT writes the
+    // element class name as the title of the STL element (` (Inner)`).
+    if let Some(inner_class_name) = ve.inner_class_name {
+        title = format!(" ({})", inner_class_name);
+    } else {
+        title = String::new();
+    }
     // fSize = sizeof(std::vector<T>) = 24 for primitives and string;
     // sizeof(std::vector<bool>) = 40 (bitset-backed specialization).
     let container_size = if ve.root_type == "bool" { 40 } else { 24 };
@@ -96,11 +107,15 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
         container_size,
         crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
     );
-    element.ename = format!("vector<{}>", ve.root_type);
+    element.ename = match ve.inner_class_name {
+        Some(inner_class_name) => format!("vector<{}>", inner_class_name),
+        None => format!("vector<{}>", ve.root_type),
+    };
     element.arr_dim = 0;
     element.arr_len = 0;
     element.max_idx = [0; 5];
     element.esize = container_size;
+    element.named = element.named.with_title(title);
 
     let stl = StreamerSTL {
         element,
@@ -111,29 +126,33 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
 }
 
 /// Build the `TStreamerInfo` of a custom struct (primitive fields, 1D
-/// fixed-size arrays of primitives, `std::string` members, 1D `std::vector`
-/// members and — Lot 6a — nested custom struct members) from its field
-/// descriptors.
+/// fixed-size arrays of primitives or of custom structs, `std::string`
+/// members, 1D `std::vector` members and — Lot 6a — nested custom struct
+/// members) from its field descriptors.
 ///
 /// The record mirrors what ROOT 6.40.06 writes for an equivalent plain C++
 /// struct (verified empirically, see the module tests):
 ///
-/// * one element per field, in declaration order:
-///   * a primitive field -> one `TStreamerBasicType` element,
-///   * a `std::string` field -> one `TStreamerSTLstring` element
-///     (`root_type == "string"`, see [`string_streamer_info`]),
+/// * one element per field, in declaration order. The dispatch is EXPLICIT on
+///   the `(vec, nested, array_len)` triple of the field descriptor (Lot 6b):
 ///   * a `std::vector<T>` field (`vec.is_some()`) -> one `TStreamerSTL`
 ///     element (`fType = 300` / `kSTL`, `fSTLtype = 1` / `kSTLvector`, see
-///     [`vec_streamer_info`]),
+///     [`vec_streamer_info`]); a `Vec<Inner>` field carries BOTH `vec` and
+///     `nested`, and the `vec` arm wins (a collection, not a single object);
+///   * a `[Inner; N]` field (`nested.is_some()` + `array_len.is_some()`) ->
+///     one array `TStreamerObjectAny` element (`fType = kOffsetL + kAny` =
+///     82, `fArrayDim = 1`, `fArrayLength = N`, `fMaxIndex = [N, 0, 0, 0,
+///     0]`, `fSize = N * sizeof(Inner)`, see [`array_object_any_streamer_info`]);
 ///   * a nested custom struct field (`nested.is_some()`, Lot 6a) -> one
 ///     `TStreamerObjectAny` element (`fType` = `kAny` = 62, `fTypeName` =
 ///     the nested ROOT class name, see [`object_any_streamer_info`]);
+///   * a `std::string` field -> one `TStreamerSTLstring` element
+///     (`root_type == "string"`, see [`string_streamer_info`]);
+///   * a primitive field -> one `TStreamerBasicType` element, or — for a
+///     `[T; N]` primitive array field — one `kOffsetL`-based element;
 /// * scalar field: `fType` = the basic ctype (e.g. 3 `kInt`, 18 `kBool`),
 ///   `fArrayDim = 0`, `fArrayLength = 0`, `fMaxIndex = [0; 5]`,
 ///   `fSize` = element size;
-/// * `[T; N]` field: `fType` = `kOffsetL (20) + basic ctype` (e.g. 25 for
-///   `float[4]`), `fArrayDim = 1`, `fArrayLength = N`, `fMaxIndex = [N, 0,
-///   0, 0, 0]`, `fSize = N * element size`;
 /// * `fTypeName` (`ename`) keeps the C++ type name (ROOT does not resolve
 ///   typedefs on write for builtin members: `int`, `float`, `double`, `bool`,
 ///   `int8_t`, ...);
@@ -145,33 +164,29 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
 ///   resolved type name and the array dimensions — bit-for-bit equal to
 ///   ROOT's `TClass::GetCheckSum()` (verified: 1374275442 for the reference
 ///   `MyData` struct above; 3422124623 for the mixed `SData` struct with a
-///   `std::string` member).
+///   `std::string` member; 3154780264 for the Lot 6b probe `Outer` struct).
 pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]) -> StreamerInfo {
     let elems = fields
         .iter()
         .map(|f| {
-            // Nested custom struct member (Lot 6a): a dedicated
-            // `TStreamerObjectAny` element (`fType` = `kAny` = 62), with the
-            // nested ROOT class name as `fTypeName` — what ROOT writes for a
-            // non-TObject class data member (TStreamerInfo::Build emits
-            // `TStreamerObjectAny` for exactly this case,
-            // `io/io/src/TStreamerInfo.cxx:592`). The nested type's own
-            // `TStreamerInfo` record is emitted separately by
-            // `collect_nested_streamer_infos`.
-            if let Some(ni) = &f.nested {
-                return object_any_streamer_info(f.name, ni.class_name, ni.fields);
-            }
-
-            // `std::vector<T>` member: a dedicated `TStreamerSTL` element
-            // (`fType = 300` / `kSTL`, `fSTLtype = 1` / `kSTLvector`), with
-            // the canonical ROOT element spelling as `fTypeName` (verified
-            // against the ROOT 6.40.06-written `ProbeAll` probe struct:
-            // `vector<int>` -> fCtype 3, `vector<long>` -> fCtype 4,
-            // `vector<bool>` -> fSize 40 fCtype 18, `vector<string>` ->
-            // fCtype 61). No standalone `TStreamerInfo` is written for any
-            // `vector<...>`: only the struct's record.
+            // EXPLICIT `(vec, nested, array_len)` dispatch (Lot 6b): the
+            // `vec` arm comes FIRST so a `Vec<Inner>` field (which carries
+            // BOTH `vec` and `nested`) is emitted as a `TStreamerSTL`
+            // collection, never as the `TStreamerObjectAny` of a single
+            // nested object. The `nested` arm then splits on `array_len`:
+            // `[Inner; N]` (array_len set) is an ARRAY `TStreamerObjectAny`
+            // (`kOffsetL + kAny`, ROOT probe: fType 82), while a plain
+            // nested struct field (array_len None) is a single-object
+            // `TStreamerObjectAny` (`kAny` = 62).
             if let Some(ve) = &f.vec {
                 return vec_streamer_info(f.name, ve);
+            }
+
+            if let Some(ni) = &f.nested {
+                match f.array_len {
+                    Some(n) => return array_object_any_streamer_info(f.name, ni, n, class_name),
+                    None => return object_any_streamer_info(f.name, ni.class_name, ni.fields),
+                }
             }
 
             // `std::string` member: a dedicated `TStreamerSTLstring` element
@@ -270,6 +285,47 @@ fn object_any_streamer_info(
     Streamer::ObjectAny(StreamerObjectAny { element })
 }
 
+/// Build the array `TStreamerObjectAny` streamer element of a `[Inner; N]`
+/// data member (Lot 6b), exactly as ROOT 6.40.06 writes it for an array of a
+/// non-TObject class data member (decoded from the ROOT-written probe file:
+/// `Inner fixed[2]` -> `fType` = 82 = `kOffsetL (20) + kAny (62)`,
+/// `fTypeName` = `Inner`, `fSize` = `2 * sizeof(Inner)` = 144, `fArrayDim =
+/// 1`, `fArrayLength = 2`, `fMaxIndex = [2, 0, 0, 0, 0]`).
+///
+/// `context` is the name of the struct owning the field, used in the panic
+/// message when the array length does not fit an `i32`.
+fn array_object_any_streamer_info(
+    name: &str,
+    ni: &crate::rbytes::NestedStructInfo,
+    array_len: usize,
+    context: &str,
+) -> Streamer {
+    let elem_size = struct_member_size(ni.fields, ni.class_name);
+    let n = i32::try_from(array_len).unwrap_or_else(|_| {
+        panic!(
+            "struct field '{}' of struct {}: array length {} exceeds i32",
+            name, context, array_len
+        )
+    });
+    let offset_l = EnumNamed::OffsetL.to_i32().unwrap();
+
+    let mut element = StreamerElement::new(
+        name,
+        // kOffsetL + kAny, e.g. 20 + 62 = 82 for `[Inner; N]`.
+        Enum::Int(offset_l + EnumNamed::Any.to_i32().unwrap()),
+        n * elem_size,
+        crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+    );
+    element.ename = ni.class_name.to_string();
+    element.arr_dim = 1;
+    element.arr_len = n;
+    element.max_idx = [n, 0, 0, 0, 0];
+    // fSize holds the FULL data-member length on file (N * sizeof(Inner)).
+    element.esize = n * elem_size;
+
+    Streamer::ObjectAny(StreamerObjectAny { element })
+}
+
 /// Recursively compute the C++ `sizeof` of a custom struct from its field
 /// descriptors, as recorded in the `TStreamerObjectAny` element `fSize` of a
 /// nested member: primitives contribute their own size, `[T; N]` fields
@@ -281,7 +337,21 @@ fn struct_member_size(fields: &[StructField], context: &str) -> i32 {
         .iter()
         .map(|f| {
             if let Some(ni) = &f.nested {
-                return struct_member_size(ni.fields, ni.class_name);
+                let size = struct_member_size(ni.fields, ni.class_name);
+                // `[Inner; N]` field (Lot 6b): the member length is
+                // `N * sizeof(Inner)` (mirrors the `TStreamerObjectAny`
+                // element `fSize` of the array arm).
+                return match f.array_len {
+                    Some(n) => {
+                        size * i32::try_from(n).unwrap_or_else(|_| {
+                            panic!(
+                                "struct field '{}' of struct {}: array length {} exceeds i32",
+                                f.name, context, n
+                            )
+                        })
+                    }
+                    None => size,
+                };
             }
             if let Some(ve) = &f.vec {
                 return if ve.root_type == "bool" { 40 } else { 24 };
@@ -726,6 +796,7 @@ mod tests {
                 root_type,
                 ctype,
                 esize,
+                inner_class_name: None,
             }),
             nested: None,
         }
@@ -1432,5 +1503,231 @@ mod tests {
         assert_eq!(decoded.element.arr_len, 0);
         assert_eq!(decoded.element.max_idx, [0; 5]);
         assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+    }
+
+    // ------------------------------------------------------------------
+    // Lot 6b: `[Inner; N]` arrays and `Vec<Inner>` vectors of custom structs
+    // ------------------------------------------------------------------
+
+    /// A `Vec<Inner>` field descriptor for the unit tests (Lot 6b): BOTH the
+    /// `vec` collection metadata (`inner_class_name = Some(Inner)`) AND the
+    /// nested struct descriptor are set, exactly as the `#[derive(Marshaler)]`
+    /// macro produces them — the dispatch under test must pick the `vec`
+    /// (TStreamerSTL) arm and NEVER the nested-only TStreamerObjectAny arm.
+    fn vec_nested_field(name: &'static str, class_name: &'static str) -> StructField {
+        StructField {
+            name,
+            root_type: "",
+            array_len: None,
+            vec: Some(StructVecElement {
+                root_type: "",
+                ctype: 61,
+                esize: 24,
+                inner_class_name: Some(class_name),
+            }),
+            nested: Some(crate::rbytes::NestedStructInfo {
+                class_name,
+                fields: Box::leak(vec![field("x", "int", None)].into_boxed_slice()),
+            }),
+        }
+    }
+
+    /// An `[Inner; N]` field descriptor for the unit tests (Lot 6b): the
+    /// nested struct descriptor plus `array_len = Some(N)` (no `vec`),
+    /// exactly as the derive produces them.
+    fn nested_array_field(name: &'static str, class_name: &'static str, n: usize) -> StructField {
+        StructField {
+            name,
+            root_type: "",
+            array_len: Some(n),
+            vec: None,
+            nested: Some(crate::rbytes::NestedStructInfo {
+                class_name,
+                fields: Box::leak(vec![field("x", "int", None)].into_boxed_slice()),
+            }),
+        }
+    }
+
+    /// A `Vec<Inner>` field (`vec` + `nested` both set) must dispatch to the
+    /// `TStreamerSTL` arm — `fType = 300` (`kSTL`), `fTypeName =
+    /// "vector<Inner>"`, `fCtype = 61` (`kObject`), title `" (Inner)"` — and
+    /// NEVER to the `TStreamerObjectAny` of a single nested object (the
+    /// dispatch-hazard guard of the explicit `(vec, nested, array_len)`
+    /// dispatch).
+    #[test]
+    fn make_struct_streamer_info_vec_nested_dispatches_to_stl() {
+        let si = make_struct_streamer_info("Outer", &[vec_nested_field("items", "Inner")]);
+        assert_eq!(si.elems.list.len(), 1);
+        match &si.elems.list[0] {
+            Streamer::Stl(stl) => {
+                assert_eq!(stl.element.etype().to_i32(), 300, "fType kSTL");
+                assert_eq!(stl.element.ename, "vector<Inner>");
+                assert_eq!(stl.element.esize, 24);
+                assert_eq!(stl.element.arr_dim, 0);
+                assert_eq!(stl.element.arr_len, 0);
+                assert_eq!(stl.ctype, Enum::Named(EnumNamed::Object));
+                assert_vtype_is_stl_vector(&stl.vtype);
+                assert_eq!(stl.element.title(), " (Inner)");
+            }
+            other => panic!(
+                "Vec<Inner> must dispatch to Streamer::Stl, got class {}",
+                other.class()
+            ),
+        }
+    }
+
+    /// A `[Inner; N]` field (`nested` + `array_len` set) must dispatch to the
+    /// ARRAY `TStreamerObjectAny` arm — `fType = 82` (`kOffsetL + kAny`),
+    /// `fTypeName = "Inner"`, `fArrayDim = 1`, `fArrayLength = N`,
+    /// `fMaxIndex = [N, 0, 0, 0, 0]`, `fSize = N * sizeof(Inner)` — and never
+    /// to the scalar-struct arm.
+    #[test]
+    fn make_struct_streamer_info_nested_array_dispatches_to_array_object_any() {
+        // `Inner` here has one `int` member (sizeof 4), so `fixed[2]` has
+        // fSize = 8.
+        let si = make_struct_streamer_info("Outer", &[nested_array_field("fixed", "Inner", 2)]);
+        assert_eq!(si.elems.list.len(), 1);
+        match &si.elems.list[0] {
+            Streamer::ObjectAny(oa) => {
+                let el = &oa.element;
+                assert_eq!(el.etype().to_i32(), 82, "fType kOffsetL + kAny");
+                assert_eq!(el.ename, "Inner");
+                assert_eq!(el.arr_dim, 1);
+                assert_eq!(el.arr_len, 2);
+                assert_eq!(el.max_idx, [2, 0, 0, 0, 0]);
+                assert_eq!(el.esize, 8, "fSize = N * sizeof(Inner)");
+            }
+            other => panic!(
+                "[Inner; N] must dispatch to Streamer::ObjectAny, got class {}",
+                other.class()
+            ),
+        }
+    }
+
+    /// The exact probe `Inner` field descriptors of the Lot 6b ROOT probe
+    /// (`Inner { Int_t code; std::string tag; std::vector<Int_t> vals;
+    /// Leaf pt; }`, 72 bytes in C++: 4 + 32 + 24 + 8 + 4 bytes of struct
+    /// alignment). The `fSize` of the `[Inner; N]` array element and of a
+    /// single `Inner` member is `N * sizeof(Inner)` / `sizeof(Inner)`, so
+    /// the test descriptors must carry the full probe `Inner` layout.
+    fn probe_inner_fields() -> Vec<StructField> {
+        vec![
+            field("code", "int", None),
+            field("tag", "string", None),
+            vec_field("vals", "int", 3, 4),
+            nested_field(
+                "pt",
+                "Leaf",
+                vec![field("x", "float", None), field("y", "float", None)],
+            ),
+            // 4 bytes of C++ struct alignment padding: not a data member on
+            // the wire, but part of `sizeof(Inner)` (72).
+            field("pad", "int", None),
+        ]
+    }
+
+    /// The Lot 6b probe struct (`Outer { Int_t id; Inner fixed[2];
+    /// std::vector<Inner> items; }` with `Inner` = 72 bytes) must produce
+    /// the exact streamer element metadata decoded from the ROOT 6.40.06
+    /// probe file: `id` basic 3 size 4; `fixed` ObjectAny type 82 typename
+    /// `Inner` size 144 arrdim 1 arrlen 2 maxidx0 2; `items` STL type 300
+    /// typename `vector<Inner>` size 24 ctype 61 title `' (Inner)'`.
+    #[test]
+    fn make_struct_streamer_info_lot6b_probe_matches_root_6_40_06() {
+        // The probe `Inner` embedded in the `[Inner; N]` / `Vec<Inner>`
+        // fields: the array element fSize is N * sizeof(Inner).
+        // The `[Inner; N]` array element carries the probe `Inner`
+        // descriptor (its fSize is N * sizeof(Inner) = 144).
+        let inner_ni = crate::rbytes::NestedStructInfo {
+            class_name: "Inner",
+            fields: Box::leak(probe_inner_fields().into_boxed_slice()),
+        };
+        let outer_fields = vec![
+            field("id", "int", None),
+            StructField {
+                name: "fixed",
+                root_type: "",
+                array_len: Some(2),
+                vec: None,
+                nested: Some(inner_ni),
+            },
+            vec_nested_field("items", "Inner"),
+        ];
+        let si = make_struct_streamer_info("Outer", &outer_fields);
+
+        let elems = &si.elems.list;
+        assert_eq!(elems.len(), 3);
+
+        // id: basic type 3, size 4.
+        let id = elems[0].element();
+        assert_eq!(id.etype().to_i32(), 3);
+        assert_eq!(id.esize, 4);
+
+        // fixed: array ObjectAny type 82, typename Inner, size 2 * 72 = 144,
+        // arrdim 1, arrlen 2, maxidx0 2.
+        let fixed = elems[1].element();
+        assert_eq!(fixed.etype().to_i32(), 82);
+        assert_eq!(fixed.ename, "Inner");
+        assert_eq!(fixed.esize, 144);
+        assert_eq!(fixed.arr_dim, 1);
+        assert_eq!(fixed.arr_len, 2);
+        assert_eq!(fixed.max_idx, [2, 0, 0, 0, 0]);
+
+        // items: STL type 300, typename vector<Inner>, size 24, ctype 61,
+        // title ' (Inner)'.
+        match &elems[2] {
+            Streamer::Stl(stl) => {
+                assert_eq!(stl.element.etype().to_i32(), 300);
+                assert_eq!(stl.element.ename, "vector<Inner>");
+                assert_eq!(stl.element.esize, 24);
+                assert_eq!(stl.ctype, Enum::Named(EnumNamed::Object));
+                assert_eq!(stl.element.title(), " (Inner)");
+            }
+            other => panic!("items must be Streamer::Stl, got {}", other.class()),
+        }
+    }
+
+    /// The Lot 6b probe checksums: `compute_streamer_info_checksum` must
+    /// reproduce ROOT's `TClass::GetCheckSum()` values measured on the
+    /// ROOT-written 6.40.06 probe file — `Outer` = 3154780264 and
+    /// `Inner` = 2899435821 (the probe `Inner` has a 4-byte trailing
+    /// alignment pad, which is NOT a data member and must NOT be folded:
+    /// the fold is `"Inner" + "code" + "int" + "tag" + "string" + "vals" +
+    /// "vector<int>" + "pt" + "Leaf"`, and `"Outer" + "id" + "int" +
+    /// "fixed" + "Inner" + [2] + "items" + "vector<Inner>"` for `Outer`).
+    #[test]
+    fn make_struct_streamer_info_lot6b_probe_checksum_parity() {
+        use crate::rdict::checksum::compute_streamer_info_checksum;
+
+        // The probe `Inner` record (no alignment pad in the fold).
+        let inner_si = make_struct_streamer_info(
+            "Inner",
+            &[
+                field("code", "int", None),
+                field("tag", "string", None),
+                vec_field("vals", "int", 3, 4),
+                nested_field(
+                    "pt",
+                    "Leaf",
+                    vec![field("x", "float", None), field("y", "float", None)],
+                ),
+            ],
+        );
+        assert_eq!(
+            compute_streamer_info_checksum("Inner", &inner_si.elems.list),
+            2899435821
+        );
+
+        // The probe `Outer` record.
+        let outer_fields = vec![
+            field("id", "int", None),
+            nested_array_field("fixed", "Inner", 2),
+            vec_nested_field("items", "Inner"),
+        ];
+        let si = make_struct_streamer_info("Outer", &outer_fields);
+        assert_eq!(
+            compute_streamer_info_checksum("Outer", &si.elems.list),
+            3154780264
+        );
     }
 }

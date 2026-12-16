@@ -16,20 +16,29 @@
 //!   `WBuffer::write_stl_string_member`), 1D fixed-size arrays `[T; N]` of
 //!   primitives, 1D `Vec<T>` / `std::vec::Vec<T>` / `::std::vec::Vec<T>`
 //!   collections (written as `TStreamerSTL` elements with the ROOT 6.40.06
-//!   in-struct vector framing `WBuffer::write_stl_vec_*`), and — Lot 6a —
+//!   in-struct vector framing `WBuffer::write_stl_vec_*`), — Lot 6a —
 //!   nested custom struct fields: a plain path type implementing
 //!   `oxyroot::Marshaler` with `MarshallerKind::Struct`, written as a
 //!   `TStreamerObjectAny` element with the ROOT `WriteClassBuffer`
-//!   per-entry framing (`WBuffer::write_struct_nested_member`),
+//!   per-entry framing (`WBuffer::write_struct_nested_member`), and — Lot
+//!   6b — `[Inner; N]` fixed arrays and `Vec<Inner>` vectors of custom
+//!   structs (`Inner` implementing `oxyroot::Marshaler`), written through
+//!   `WBuffer::write_struct_nested_array_member` (N consecutive
+//!   per-entry frames, array `TStreamerObjectAny` element) and
+//!   `WBuffer::write_struct_vec_nested_member` (object-wise per-element
+//!   frames, `TStreamerSTL` `vector<Inner>` element),
 //! * struct-level `#[oxyroot(class_name = "MyData")]` to override the ROOT
 //!   class name (default: the struct ident),
 //! * field-level `#[oxyroot(rename = "fB")]` to override the ROOT data-member
 //!   name (default: the field ident).
 //!
-//! Everything else (nested `Vec<Vec<T>>` / `Vec<CustomStruct>`, `Option<T>`,
-//! `Box<T>`, references, `[T; N]` arrays of non-primitives, enums, unions,
-//! tuples, 2D arrays, generic types, unknown `#[oxyroot(...)]` keys) is
-//! rejected with a clear `syn::Error` at compile time.
+//! Everything else (nested `Vec<Vec<T>>`, `Option<T>`, `Box<T>`, references,
+//! `[T; N]` arrays of `String` or of non-`Marshaler` types, `Vec<[T; N]>`,
+//! enums, unions, tuples, 2D arrays, generic types, unknown
+//! `#[oxyroot(...)]` keys) is rejected — either with a clear `syn::Error` at
+//! compile time or, for a custom struct element type that does not implement
+//! `oxyroot::Marshaler`, through the rustc `Marshaler` trait-bound error of
+//! the generated code.
 
 use darling::{ast, FromDeriveInput, FromField};
 use quote::quote;
@@ -68,6 +77,20 @@ enum FieldKind {
     /// generated code emits a `TStreamerObjectAny` streamer element and the
     /// ROOT `WriteClassBuffer` per-entry framing.
     Nested(Box<Type>),
+    /// `[Inner; N]` fixed-size array of custom struct elements (Lot 6b):
+    /// `Inner` must implement `oxyroot::Marshaler` with
+    /// `MarshallerKind::Struct` (checked by rustc at the use site). The
+    /// generated code emits an ARRAY `TStreamerObjectAny` element
+    /// (`kOffsetL + kAny`), N consecutive ROOT `WriteClassBuffer`
+    /// per-entry frames, and the nested type's own `TStreamerInfo` record.
+    NestedArray(Box<Type>, usize),
+    /// `Vec<Inner>` collection of custom struct elements (Lot 6b): `Inner`
+    /// must implement `oxyroot::Marshaler` with `MarshallerKind::Struct`
+    /// (checked by rustc at the use site). The generated code emits a
+    /// `TStreamerSTL` element (`vector<Inner>`, `fCtype` = 61) and the
+    /// object-wise per-element framing, plus the nested type's own
+    /// `TStreamerInfo` record.
+    VecNested(Box<Type>),
 }
 
 /// Map a supported primitive Rust type to its ROOT C++ type name.
@@ -184,6 +207,78 @@ fn vec_meta_tokens(elem: &str) -> proc_macro2::TokenStream {
             root_type: #root_type,
             ctype: #ctype,
             esize: #esize,
+            inner_class_name: None,
+        }
+    }
+}
+
+/// The plain path spelling of a custom struct type (`Inner` or
+/// `a::b::Inner`), or `None` when the type is anything else (references,
+/// arrays, tuples, `Option`/`Box`/`Vec` wrappers, ...).
+///
+/// This is the accept gate of Lot 6b: `Vec<Inner>` elements and `[Inner; N]`
+/// element types must be plain paths implementing `oxyroot::Marshaler`
+/// (checked by rustc at the use site through the `Marshaler` trait bound the
+/// generated code puts on the element type).
+fn custom_struct_elem(ty: &Type) -> Option<Type> {
+    if let Type::Path(p) = ty {
+        if p.qself.is_none()
+            && !matches!(
+                p.path.segments.last(),
+                Some(seg) if seg.arguments != syn::PathArguments::None
+            )
+        {
+            return Some(ty.clone());
+        }
+    }
+    None
+}
+
+/// The ROOT C++ element spelling of a custom struct element (Lot 6b): the
+/// element's ROOT class name, resolved at runtime from
+/// `<Inner as oxyroot::Marshaler>::class_name()` (honouring the nested
+/// type's own `#[oxyroot(class_name = "...")]`). `vec_element_info` does not
+/// cover custom structs, so this spelling is used for the `fTypeName` fold
+/// of a `vector<Inner>` element.
+fn vec_meta_custom_tokens(inner: &Type) -> proc_macro2::TokenStream {
+    quote! {
+        oxyroot::StructVecElement {
+            root_type: "",
+            ctype: 61,
+            esize: 24,
+            inner_class_name: Some({
+                let s = <#inner as oxyroot::Marshaler>::class_name();
+                Box::leak(s.into_boxed_str())
+            }),
+        }
+    }
+}
+
+/// The runtime resolution block of a nested struct descriptor: the nested
+/// type's `MarshallerKind::Struct` field descriptors (or a tailored panic
+/// when the type is not a struct), leaked once into `&'static` descriptors
+/// (the `TStreamerInfo` records are generated once per branch, so the
+/// one-time leak is bounded and intentional). Shared by the plain nested
+/// field, the `[Inner; N]` array field and the `Vec<Inner>` field of Lot 6b.
+fn nested_info_tokens(ty: &Type, root_name: &str) -> proc_macro2::TokenStream {
+    quote! {
+        {
+            let class_name: &'static str =
+                Box::leak(<#ty as oxyroot::Marshaler>::class_name().into_boxed_str());
+            let fields: &'static [oxyroot::StructField] = Box::leak(
+                match <#ty as oxyroot::Marshaler>::kind() {
+                    oxyroot::MarshallerKind::Struct { fields } => fields,
+                    _ => panic!(
+                        "field `{}`: nested type `{}` must be a struct \
+                         (#[derive(Marshaler)] or a manual impl with \
+                         MarshallerKind::Struct)",
+                        #root_name,
+                        <#ty as oxyroot::Marshaler>::class_name()
+                    ),
+                }
+                .into_boxed_slice()
+            );
+            oxyroot::NestedStructInfo { class_name, fields }
         }
     }
 }
@@ -266,11 +361,26 @@ fn parse_vec_field(ty: &Type) -> Result<FieldKind, String> {
         return Ok(FieldKind::Vec(Box::new(ty.clone())));
     }
 
+    // `Vec<Inner>` (Lot 6b): a plain path element is accepted as a custom
+    // struct element — the `Marshaler` trait bound (checked by rustc at the
+    // use site) rejects non-struct and non-`Marshaler` element types. The
+    // element metadata (`vector<Inner>`, `fCtype` = 61) is generated by the
+    // `FieldKind::VecNested` arm.
+    let open = s
+        .find('<')
+        .expect("`vec_elem` succeeded, so the template argument is present");
+    if let Ok(elem_ty) = syn::parse_str::<Type>(&s[open + 1..s.len() - 1]) {
+        if custom_struct_elem(&elem_ty).is_some() {
+            return Ok(FieldKind::VecNested(Box::new(elem_ty)));
+        }
+    }
+
     Err(format!(
         "type `{s}` is not supported (#[derive(Marshaler)] supports only 1D \
-         `Vec<T>` members with T a primitive (i8..u64, f32, f64, bool) or \
-         `String`; nested `Vec<Vec<T>>`, `Vec<CustomStruct>`, `Option<T>` and \
-         references are not allowed)"
+         `Vec<T>` members with T a primitive (i8..u64, f32, f64, bool), \
+         `String`, or a custom struct implementing `oxyroot::Marshaler`; \
+         nested `Vec<Vec<T>>`, `Vec<Option<T>>` and references are not \
+         allowed)"
     ))
 }
 
@@ -332,10 +442,30 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
                         )),
                     }));
                 }
+                // `[Inner; N]` (Lot 6b): a plain path element is accepted as
+                // a custom struct element — the `Marshaler` trait bound
+                // (checked by rustc at the use site) rejects non-struct and
+                // non-`Marshaler` element types. `String` (a standard library
+                // type, never a `Marshaler` struct) is rejected explicitly
+                // above with the tailored message, keeping `[String; N]`
+                // unsupported. The streamer element is an ARRAY
+                // `TStreamerObjectAny` (`kOffsetL + kAny`) and the per-entry
+                // payload is N consecutive `WriteClassBuffer` frames.
+                if last_path_segment(elem) != Some("String") {
+                    if let Some(inner) = custom_struct_elem(&elem_ty) {
+                        return Ok(Some(match len.parse::<usize>() {
+                            Ok(n) if n > 0 => Ok(FieldKind::NestedArray(Box::new(inner), n)),
+                            _ => Err(format!(
+                                "array length `{len}` must be a positive integer literal"
+                            )),
+                        }));
+                    }
+                }
                 return Ok(Some(Err(format!(
                     "array element type `{elem}` is not supported (#[derive(Marshaler)] \
-                     supports only 1D fixed-size arrays `[T; N]` of primitives and `String` \
-                     members; `[String; N]` arrays are not supported)"
+                     supports only 1D fixed-size arrays `[T; N]` of primitives, `String` \
+                     members and custom structs implementing `oxyroot::Marshaler`; \
+                     `[String; N]` arrays are not supported)"
                 ))));
             }
             return Ok(Some(Err(format!(
@@ -607,6 +737,59 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 });
                 marshal_stmts.push(quote! {
                     oxyroot::WBuffer::write_struct_nested_member(w, &self.#ident)?;
+                });
+            }
+            FieldKind::NestedArray(ty, n) => {
+                // `[Inner; N]` field (Lot 6b): one ARRAY `TStreamerObjectAny`
+                // streamer element (`fType` = `kOffsetL + kAny` = 82,
+                // `fArrayLength = N`, `fSize = N * sizeof(Inner)`) and N
+                // consecutive ROOT `WriteClassBuffer` per-entry frames
+                // (`WBuffer::write_struct_nested_array_member`), with no
+                // outer array frame. The nested type's ROOT class name is
+                // resolved at runtime (honouring `#[oxyroot(class_name)]`)
+                // and the field descriptors are leaked once into `&'static`
+                // descriptors (bounded, intentional one-time leak: the
+                // `TStreamerInfo` records are generated once per branch).
+                let nested = nested_info_tokens(&ty, &root_name);
+                field_descs.push(quote! {
+                    oxyroot::StructField {
+                        name: #root_name,
+                        root_type: "",
+                        array_len: Some(#n),
+                        vec: None,
+                        nested: Some(#nested),
+                    }
+                });
+                marshal_stmts.push(quote! {
+                    oxyroot::WBuffer::write_struct_nested_array_member(w, &self.#ident[..])?;
+                });
+            }
+            FieldKind::VecNested(ty) => {
+                // `Vec<Inner>` field (Lot 6b): one `TStreamerSTL` streamer
+                // element (`vector<Inner>`, `fCtype` = 61 `kObject`, ROOT
+                // title `" (Inner)"`) and the object-wise per-element
+                // framing (`WBuffer::write_struct_vec_nested_member`): each
+                // element is a full `[masked u32 count][i16 class version]
+                // [member sequence]` frame. The field carries BOTH `vec` and
+                // `nested` descriptors (the streamer builder dispatches on
+                // the triple explicitly, the `vec` arm wins), so the nested
+                // type's own `TStreamerInfo` record is registered too. The
+                // ROOT class name is resolved at runtime (honouring
+                // `#[oxyroot(class_name)]`) and the descriptors are leaked
+                // once into `&'static` (bounded, intentional one-time leak).
+                let vec_meta = vec_meta_custom_tokens(&ty);
+                let nested = nested_info_tokens(&ty, &root_name);
+                field_descs.push(quote! {
+                    oxyroot::StructField {
+                        name: #root_name,
+                        root_type: "",
+                        array_len: None,
+                        vec: Some(#vec_meta),
+                        nested: Some(#nested),
+                    }
+                });
+                marshal_stmts.push(quote! {
+                    oxyroot::WBuffer::write_struct_vec_nested_member(w, &self.#ident[..])?;
                 });
             }
         }
