@@ -1,19 +1,24 @@
 /*!
-This crate aims to provide a way to open and write  data in [ROOT](https://root.cern.ch/) file format
-and particularly `Tree` and `Branch` inside `Tree`.
-This crate is in fact a port of [groot](https://pkg.go.dev/go-hep.org/x/hep/groot) written
-in Go and  [uproot](https://github.com/scikit-hep/uproot5) written in Python.
+This crate provides a pure-Rust interface to read and write data in the CERN [ROOT](https://root.cern/) `.root` binary file format,
+covering `TTree`/`Branch` datasets and `TH1D` 1-D histograms.
+It is inspired by [groot](https://pkg.go.dev/go-hep.org/x/hep/groot) (Go) and [uproot](https://github.com/scikit-hep/uproot5) (Python).
 
-To read from a branch and write to a branch, the API is iterator based :
-- by branch:
-  - [`as_iter`](enum.Branch.html#method.as_iter) to read from a branch. The type to read is provided as a type parameter.
-    This type has to implement `Unmarshaler` trait.
-  - [`new_branch`](type.WriterTree.html#method.new_branch) from [`WriterTree`](type.WriterTree.html) to write to a branch. The method
-    [`write`](type.WriterTree.html#method.write) from [`WriterTree`](crate::WriterTree) is used
-    to write the data to the file by exhausting provided iterators. The type to write has to implement
-    [`Marshaler`](crate::Marshaler) trait. The type is deduced from the iterator.
-- by Tree, by creating struct from several branches, thanks to the [`ReadFromTree`](trait.ReadFromTree.html) and [`WriteToTree`](trait.WriteToTree.html) traits. These traits
-  can be automatically derived with the `derive` feature which provides macros [`ReadFromTree`](derive.ReadFromTree.html) and [`WriteToTree`](derive.WriteToTree.html).
+# Reading and Writing `TTree`s
+
+The `TTree` API is iterator-based:
+- By branch:
+  - [`Branch::as_iter`](Branch::as_iter) reads a branch into any type implementing [`Unmarshaler`].
+  - [`WriterTree::new_branch`](WriterTree::new_branch) registers an iterator whose items implement [`Marshaler`], and [`WriterTree::write`](WriterTree::write) writes the tree to a [`RootFile`].
+- By struct across multiple branches, using [`ReadFromTree`] and [`WriteToTree`] (which can be derived with `features = ["derive"]`).
+- By unsplit `TBranchElement` struct, using [`Marshaler`] (also derivable with `features = ["derive"]`).
+
+# Reading and Writing `TH1D` Histograms
+
+[`TH1D`] (with [`TAxis`]) can be created with uniform or variable binning, filled with unit or weighted entries (with automatic `sumw2` tracking), labeled, written with [`TH1D::write`](TH1D::write) or [`RootFile::put`](RootFile::put), and read back with [`RootFile::get_th1d`](RootFile::get_th1d) or [`RootFile::get`](RootFile::get). Interior bin accessors are 0-based (`0..nbins`), with [`TH1D::underflow`](TH1D::underflow) and [`TH1D::overflow`](TH1D::overflow) exposed separately.
+
+# Compression
+
+[`RootFile::create`](RootFile::create) defaults to ROOT legacy zlib (`1`), and [`RootFile::set_compression`](RootFile::set_compression) supports uncompressed (`0`), zlib (`1` / `101..=109`), LZMA (`201..=209`), LZ4 (`401..=409`), and ZSTD (`501..=509`).
 
 # Example: Iter over a branch tree containing `i32` values
 
@@ -25,7 +30,8 @@ let one = tree.branch("one").unwrap().as_iter::<i32>().expect("wrong type");
 one.for_each(|v| println!("v = {v}"));
 ```
 
-# Example : Read custom struct from branches
+# Example: Read custom struct from branches
+
 ```no_run
 use oxyroot::{ReadFromTree, RootFile};
 
@@ -35,10 +41,10 @@ struct MyStruct {
      s: String,  // will be read from branch "s" as String
 }
 let tree = RootFile::open("in.root").unwrap().get_tree("tree").unwrap();
-MyStruct::from_tree(&tree).unwrap().map(|m: MyStruct | {  /* do something with m */ });
+MyStruct::from_tree(&tree).unwrap().for_each(|m: MyStruct| { /* do something with m */ });
 ```
 
-More information and examples here : [`ReadFromTree`](derive.ReadFromTree.html)
+More information and examples here: [`ReadFromTree`].
 
 # Example: Show branches from a tree
 
@@ -59,22 +65,42 @@ two                            | float                          | f32
 three                          | char*                          | String
 ```
 
-
-
-# Example: Write i32 values in a branch
+# Example: Write `i32` values in a branch
 
 ```rust
 use oxyroot::{RootFile, WriterTree};
-let s = "/tmp/simple.root";
+let s = "/tmp/oxyroot_doctest_simple.root";
 let mut file = RootFile::create(s).expect("Can not create file");
 let mut tree = WriterTree::new("mytree");
-let it = (0..15);
+let it = 0..15;
 tree.new_branch("it", it);
 tree.write(&mut file).expect("Can not write tree");
 file.close().expect("Can not close file");
+# std::fs::remove_file(s).ok();
 ```
 
-# Example: Iter over a branch tree containing `Vec<i32>`  (aka `std::vector<int32_t>`) values
+# Example: Write and read a `TH1D` histogram
+
+```rust
+use oxyroot::{RootFile, TH1D};
+
+let s = "/tmp/oxyroot_doctest_hist.root";
+{
+    let mut file = RootFile::create(s).expect("Can not create file");
+    let mut hist = TH1D::new("h1", "Example;x;Counts", 4, 0.0, 4.0);
+    hist.fill(0.5);
+    hist.fill_weight(2.5, 2.0);
+    hist.write(&mut file).expect("Can not write histogram");
+    file.close().expect("Can not close file");
+}
+
+let mut file = RootFile::open(s).expect("Can not open file");
+let hist = file.get_th1d("h1").expect("Can not read histogram");
+assert_eq!(hist.values(), &[1.0, 0.0, 2.0, 0.0]);
+# std::fs::remove_file(s).ok();
+```
+
+# Example: Iter over a branch tree containing `Vec<i32>` (aka `std::vector<int32_t>`) values
 
 ```rust
 use oxyroot::RootFile;
@@ -99,28 +125,27 @@ assert_eq!(
 
 ## Primitives and C++ STL standards
 
-oxyroot can iterate over  branch which contains :
-- primitive types like i32, f64, bool...
-- String (from TString, char* or std::string)
-- Vec (from std::vector or array)
-- HashMap
-
+oxyroot can iterate over branches which contain:
+- primitive types like `i32`, `f64`, `bool`, ...
+- `String` (from `TString`, `char*`, or `std::string`)
+- `Vec<T>` (from `std::vector` or array)
+- `HashMap<K, V>` and `HashSet<T>`
 
 | C++ | Rust |
 |---------|---------|
-| std::string     | [String](String)     |
-| std::vector     | [Vec](Vec)     |
-| std::map     | [HashMap](std::collections::HashMap)    |
-| std::set     | [HashSet](std::collections::HashSet)      |
-| T*     | [`Slice<T>`](Slice)    |
-| T\[N\]     | [array]     |
-| TString     | [String]     |
-
+| `std::string` | [`String`] |
+| `std::vector` | [`Vec`] |
+| `std::map` | [`HashMap`](std::collections::HashMap) |
+| `std::set` | [`HashSet`](std::collections::HashSet) |
+| `T*` | [`Slice<T>`](Slice) |
+| `T[N]` | [`array`] |
+| `TString` | [`String`] |
 
 Examples can be found in tests.
 
 ## Structures
-Structure serialized in `Branch` can be also read but the parsing code has to be written :
+
+Structures serialized in a `Branch` can also be read with custom parsing closures:
 
 ```C++
 struct sd_t {
@@ -129,48 +154,43 @@ struct sd_t {
 };
 
 sd_t sd;
-tree->Branch("v_i",&sd, 3200000, 0);
+tree->Branch("v_i", &sd, 3200000, 0);
 ```
 
-The `sd` struct can be read with a code like this :
-
+The `sd` struct can be read with code like this:
 
 ```no_run
-use oxyroot::RBuffer;
-use oxyroot::RootFile;
+use oxyroot::{RBuffer, RootFile};
+
 struct Sd {
     a: i32,
     b: i32,
-};
+}
 
 let parse = |r: &mut RBuffer| Sd {
     a: r.read_i32().unwrap(),
     b: r.read_i32().unwrap(),
 };
 
-
 let s = "tests_data/doc/struct_sd.root";
 let tree = RootFile::open(s).expect("Can not open file").get_tree("T").unwrap();
 
-// branch v_i contains v_i which will be zipped.
 let mut b = tree.branch("v_i").unwrap().get_basket(parse);
 
-for i in -10..10 {
-    let sd = b.next().unwrap();
+for _ in -10..10 {
+    let _sd = b.next().unwrap();
 }
 ```
 
 # Which types can be written to a branch?
 
-## Primitives and C++ STL standards
-
-oxyroot can iterate over  branch which contains :
-- primitive types like i32, f64, bool...
-- String (will appear as a char*)
-- Vec (to std::vector)
-- HashMap (not yet implemented)
-
-
+oxyroot can write branches containing:
+- Primitive types (`i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32`, `f64`, `bool`)
+- `String` (written as `char*` for top-level branches, or `std::string` inside derived structs)
+- Fixed-size arrays `[T; N]`
+- `Vec<T>` (written as `std::vector<T>`, including `Vec<String>` and `Vec<bool>`)
+- Custom structs implementing [`Marshaler`] (via `#[derive(Marshaler)]` with `features = ["derive"]`), including nested structs, `[Inner; N]`, and `Vec<Inner>`
+- `HashMap` (not yet implemented for writing)
  */
 
 #![allow(dead_code)]

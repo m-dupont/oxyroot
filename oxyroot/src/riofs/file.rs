@@ -67,6 +67,7 @@ struct RootFileHeader {
 }
 
 impl RootFileHeader {
+    /// Return the ROOT `fCompress` setting configured on this file.
     pub fn compression(&self) -> i32 {
         self.compression
     }
@@ -158,7 +159,11 @@ enum RootFileInner {
 
 /// Rust equivalent of [`TFile`](https://root.cern/doc/master/classTFile.html).
 ///
-/// Can only read for now. Aims to be constructed with [open](crate::RootFile::open) method.
+/// Construct a reader with [`RootFile::open`] (then read keys via
+/// [`RootFile::get_tree`], [`RootFile::get_th1d`], or [`RootFile::get`]),
+/// or construct a writer with [`RootFile::create`] (configure compression with
+/// [`RootFile::set_compression`], write objects via [`WriterTree::write`](crate::WriterTree::write)
+/// or [`RootFile::put`], and finalize with [`RootFile::close`]).
 #[derive(Default)]
 pub struct RootFile {
     inner: RootFileInner,
@@ -205,6 +210,7 @@ impl RootFile {
         Ok(f)
     }
 
+    /// Create a new writable ROOT file at `path` (defaulting to ROOT legacy zlib compression `1`).
     pub fn create<P>(path: P) -> Result<Self>
     where
         P: AsRef<Path>,
@@ -405,6 +411,7 @@ impl RootFile {
         );
     }
 
+    /// Flush directory keys, `TStreamerInfo` records, free segments, and the file header to disk.
     pub fn close(&mut self) -> Result<()> {
         let mut dir = self.dir().clone();
         dir.close(self)?;
@@ -1058,10 +1065,12 @@ impl RootFile {
         self.get::<crate::TH1D>(name)
     }
 
+    /// Iterate over the key names stored at the root of this file.
     pub fn keys_name(&self) -> impl Iterator<Item = &str> {
         self.dir.keys().iter().map(|e| e.name())
     }
 
+    /// Return a cloned list of all `Key` headers at the root of this file.
     pub fn keys(&self) -> Vec<Key> {
         self.dir.keys().clone()
     }
@@ -1079,6 +1088,7 @@ impl RootFile {
     fn title(&self) -> &str {
         self.dir().dir().named().title()
     }
+    /// Return the ROOT `fCompress` setting configured on this file.
     pub fn compression(&self) -> i32 {
         self.header.compression()
     }

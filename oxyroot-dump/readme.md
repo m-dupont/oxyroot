@@ -1,27 +1,29 @@
 # oxyroot-dump
 
+Dump the branch contents of `TTree`s in a `.root` file (non-`TTree` keys such as `TH1D` are skipped cleanly).
+
 ## Install
 
-    ```bash
-    cargo install oxyroot-dump
-    ```
+```bash
+cargo install oxyroot-dump
+```
 
 ## Usage
 
-    ```bash
-    oxyroot-dump --file test_suite/create_root_files_with_root/t04_01_write_tree_points.root
-    ```
+```bash
+oxyroot-dump --file test_suite/create_root_files_with_root/t04_01_write_tree_points.root
+```
 
 ## Example output
 
-```
+```text
 === "test_suite/create_root_files_with_root/t04_01_write_tree_points.root" ===
 >>> tree: "myTree"
-name                           | typename                       | interpretation                
+name                           | typename                       | interpretation
 -------------------------------+-------------------------------+-------------------------------
-points                         | Point                          | Point                         
-x                              | int32_t                        | i32                           
-y                              | int32_t                        | i32                           
+points                         | Point                          | Point
+x                              | int32_t                        | i32
+y                              | int32_t                        | i32
 Can not interpret type_name = "Point"
 [0][x]: 0
 [0][y]: 0
@@ -43,5 +45,4 @@ Can not interpret type_name = "Point"
 [8][y]: 64
 [9][x]: 9
 [9][y]: 81
-
 ```
