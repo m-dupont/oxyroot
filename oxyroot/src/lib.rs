@@ -219,6 +219,7 @@ pub use rbytes::Marshaler;
 pub use rbytes::Result as MarshallerResult;
 
 pub use rbytes::MarshallerKind;
+pub use rbytes::NestedStructInfo;
 pub use rbytes::StructField;
 pub use rbytes::StructVecElement;
 

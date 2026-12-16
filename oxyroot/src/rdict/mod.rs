@@ -518,8 +518,19 @@ where
             Streamer::BasicPointer(_) => {}
             Streamer::ObjectAny(se) => {
                 let tname = &se.element.ename;
-                // visited.push(tname.to_string());
-                let si = streamer_info(tname, -1)?;
+                // Lot 6a: a `TStreamerObjectAny` references a nested class
+                // that may be user-defined and absent from the generated
+                // streamer database. The tree writer registers every record
+                // of a nested struct explicitly (see
+                // `make_all_streamer_infos_for_marshaler_type`), and
+                // `RootFile::find_deep_streamer` resolves ObjectAny
+                // references on its own (with a graceful fallback), so the
+                // visitor must not panic on an unknown class here: stop the
+                // recursion instead.
+                let si = match crate::rdict::streamers::db::try_streamer_info(tname, -1) {
+                    Ok(si) => si,
+                    Err(_) => return Ok(()),
+                };
                 self.run(depth + 1, &si)?
                 // itt.push(Box::new(X));
             }

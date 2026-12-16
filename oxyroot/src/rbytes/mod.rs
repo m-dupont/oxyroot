@@ -93,9 +93,8 @@ pub struct StructVecElement {
     pub esize: i32,
 }
 
-/// Field descriptor of a flat custom struct written as an unsplit
-/// `TBranchElement` branch (ROOT `TStreamerInfo` `TStreamerBasicType`
-/// element).
+/// Field descriptor of a custom struct written as an unsplit
+/// `TBranchElement` branch (ROOT `TStreamerInfo` streamer elements).
 ///
 /// Produced by [`Marshaler::kind`] for `MarshallerKind::Struct` types
 /// (typically by `#[derive(Marshaler)]`, or by a manual `impl Marshaler`):
@@ -110,6 +109,14 @@ pub struct StructVecElement {
 /// Some(StructVecElement { .. })` describing the element ROOT type, and is
 /// written as a `TStreamerSTL` element (ROOT `fType = 300` / `kSTL`,
 /// `fSTLtype = 1` / `kSTLvector`).
+///
+/// A nested custom struct field (Lot 6a) carries `nested:
+/// Some(NestedStructInfo { .. })` with the ROOT class name and field
+/// descriptors of the nested type, and is written as a `TStreamerObjectAny`
+/// element (ROOT `fType` = `kAny` = 62) whose per-entry payload is framed
+/// the ROOT object-wise way (`[masked u32 count][i16 class version]` + the
+/// nested struct's bare member sequence, ROOT `WriteClassBuffer`), while the
+/// nested type contributes its own `TStreamerInfo` record to the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructField {
     /// Data-member name as recorded in `TStreamerElement::fName`.
@@ -121,6 +128,33 @@ pub struct StructField {
     /// `Some(..)` for a 1D `Vec<T>` field: the ROOT element type metadata of
     /// the `TStreamerSTL` element. `None` for scalar and `[T; N]` fields.
     pub vec: Option<StructVecElement>,
+    /// `Some(..)` for a nested custom struct field (Lot 6a): the ROOT class
+    /// name and field descriptors of the nested type, used to emit the
+    /// `TStreamerObjectAny` element and the nested type's own
+    /// `TStreamerInfo` record. `None` for every other field kind.
+    pub nested: Option<NestedStructInfo>,
+}
+
+/// Metadata of a nested custom struct field (Lot 6a): the ROOT class name of
+/// the nested type and its field descriptors, in declaration order.
+///
+/// Produced by the `#[derive(Marshaler)]` macro for a plain path-typed field
+/// whose type implements `Marshaler` with `MarshallerKind::Struct`, and
+/// consumed by `make_struct_streamer_infos` to emit:
+///
+/// * one `TStreamerObjectAny` element (`fType` = `kAny` = 62, `fTypeName` =
+///   the ROOT class name, `fSize` = `std::mem::size_of` of the nested type)
+///   in the parent's `TStreamerInfo`, and
+/// * one `TStreamerInfo` record per nested level (deduplicated by class
+///   name, in first-encounter depth-first order) with `fClassVersion = 1`
+///   and the ROOT-faithful `fCheckSum`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NestedStructInfo {
+    /// ROOT class name of the nested type (`Marshaler::class_name()`,
+    /// honouring `#[oxyroot(class_name = "...")]`).
+    pub class_name: &'static str,
+    /// Field descriptors of the nested type, in declaration order.
+    pub fields: &'static [StructField],
 }
 
 #[derive(Debug)]

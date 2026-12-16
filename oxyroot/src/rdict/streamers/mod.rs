@@ -1,5 +1,7 @@
 use crate::rbytes::{MarshallerKind, MarshallerKindStd, StructField, StructVecElement};
-use crate::rdict::streamers::streamer_types::{StreamerBasicType, StreamerSTL, StreamerSTLstring};
+use crate::rdict::streamers::streamer_types::{
+    StreamerBasicType, StreamerObjectAny, StreamerSTL, StreamerSTLstring,
+};
 use crate::rdict::StreamerElement;
 use crate::rdict::{Streamer, StreamerInfo};
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
@@ -108,9 +110,10 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
     Streamer::Stl(stl)
 }
 
-/// Build the `TStreamerInfo` of a flat custom struct (primitive fields, 1D
-/// fixed-size arrays of primitives, `std::string` members and 1D `std::vector`
-/// members) from its field descriptors.
+/// Build the `TStreamerInfo` of a custom struct (primitive fields, 1D
+/// fixed-size arrays of primitives, `std::string` members, 1D `std::vector`
+/// members and — Lot 6a — nested custom struct members) from its field
+/// descriptors.
 ///
 /// The record mirrors what ROOT 6.40.06 writes for an equivalent plain C++
 /// struct (verified empirically, see the module tests):
@@ -121,7 +124,10 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
 ///     (`root_type == "string"`, see [`string_streamer_info`]),
 ///   * a `std::vector<T>` field (`vec.is_some()`) -> one `TStreamerSTL`
 ///     element (`fType = 300` / `kSTL`, `fSTLtype = 1` / `kSTLvector`, see
-///     [`vec_streamer_info`]);
+///     [`vec_streamer_info`]),
+///   * a nested custom struct field (`nested.is_some()`, Lot 6a) -> one
+///     `TStreamerObjectAny` element (`fType` = `kAny` = 62, `fTypeName` =
+///     the nested ROOT class name, see [`object_any_streamer_info`]);
 /// * scalar field: `fType` = the basic ctype (e.g. 3 `kInt`, 18 `kBool`),
 ///   `fArrayDim = 0`, `fArrayLength = 0`, `fMaxIndex = [0; 5]`,
 ///   `fSize` = element size;
@@ -144,6 +150,18 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
     let elems = fields
         .iter()
         .map(|f| {
+            // Nested custom struct member (Lot 6a): a dedicated
+            // `TStreamerObjectAny` element (`fType` = `kAny` = 62), with the
+            // nested ROOT class name as `fTypeName` — what ROOT writes for a
+            // non-TObject class data member (TStreamerInfo::Build emits
+            // `TStreamerObjectAny` for exactly this case,
+            // `io/io/src/TStreamerInfo.cxx:592`). The nested type's own
+            // `TStreamerInfo` record is emitted separately by
+            // `collect_nested_streamer_infos`.
+            if let Some(ni) = &f.nested {
+                return object_any_streamer_info(f.name, ni.class_name, ni.fields);
+            }
+
             // `std::vector<T>` member: a dedicated `TStreamerSTL` element
             // (`fType = 300` / `kSTL`, `fSTLtype = 1` / `kSTLvector`), with
             // the canonical ROOT element spelling as `fTypeName` (verified
@@ -215,6 +233,84 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
     StreamerInfo::new_from_streamerq_with_clsver(class_name.to_string(), elems, 1)
 }
 
+/// Build the `TStreamerObjectAny` streamer element of a nested custom struct
+/// data member (Lot 6a), exactly as ROOT 6.40.06 writes it for a non-TObject
+/// class data member (`TStreamerInfo::Build` emits a `TStreamerObjectAny`
+/// for such members, `io/io/src/TStreamerInfo.cxx:592`; the element type
+/// code is `TStreamerInfo::kAny` = 62):
+///
+/// * element `fType` = 62 (`kAny`, the `TStreamerObjectAny` element type),
+///   `fSize` = the nested type's C++ `sizeof` (sum of its own field sizes,
+///   computed recursively by [`struct_member_size`]), `fArrayDim = 0`,
+///   `fArrayLength = 0`, `fMaxIndex = [0; 5]`, `fTypeName` = the nested ROOT
+///   class name, title `""`.
+///
+/// The nested type contributes its OWN `TStreamerInfo` record to the file
+/// (collected by [`collect_nested_streamer_infos`]); only the `kAny` element
+/// appears in the parent's record.
+fn object_any_streamer_info(
+    name: &str,
+    nested_class_name: &str,
+    nested_fields: &[StructField],
+) -> Streamer {
+    let size = struct_member_size(nested_fields, nested_class_name);
+
+    let mut element = StreamerElement::new(
+        name,
+        EnumNamed::Any.into(),
+        size,
+        crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+    );
+    element.ename = nested_class_name.to_string();
+    element.arr_dim = 0;
+    element.arr_len = 0;
+    element.max_idx = [0; 5];
+    element.esize = size;
+
+    Streamer::ObjectAny(StreamerObjectAny { element })
+}
+
+/// Recursively compute the C++ `sizeof` of a custom struct from its field
+/// descriptors, as recorded in the `TStreamerObjectAny` element `fSize` of a
+/// nested member: primitives contribute their own size, `[T; N]` fields
+/// `N * element size`, `std::string` members 32 (`sizeof(std::string)`),
+/// `std::vector<T>` members 24 (`sizeof(std::vector<T>)`, 40 for the
+/// bitset-backed `vector<bool>`), and nested struct members recurse.
+fn struct_member_size(fields: &[StructField], context: &str) -> i32 {
+    fields
+        .iter()
+        .map(|f| {
+            if let Some(ni) = &f.nested {
+                return struct_member_size(ni.fields, ni.class_name);
+            }
+            if let Some(ve) = &f.vec {
+                return if ve.root_type == "bool" { 40 } else { 24 };
+            }
+            if f.root_type == "string" || f.root_type == "std::string" {
+                return 32;
+            }
+            let (_, elem_size) = basic_type_info(f.root_type).unwrap_or_else(|| {
+                panic!(
+                    "unsupported struct field type '{}' for field '{}' of struct {}",
+                    f.root_type, f.name, context
+                )
+            });
+            match f.array_len {
+                Some(n) => {
+                    elem_size
+                        * i32::try_from(n).unwrap_or_else(|_| {
+                            panic!(
+                                "struct field '{}' of struct {}: array length {} exceeds i32",
+                                f.name, context, n
+                            )
+                        })
+                }
+                None => elem_size,
+            }
+        })
+        .sum()
+}
+
 /// Build the `TStreamerSTLstring` streamer element of a `std::string` data
 /// member of a flat custom struct, exactly as ROOT 6.40.06 writes it (decoded
 /// from the on-file streamer info of a ROOT-written `SData` struct, whose
@@ -249,6 +345,87 @@ fn string_streamer_info(name: &str) -> Streamer {
 }
 
 pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
+    match T::kind() {
+        MarshallerKind::Struct { ref fields } => {
+            // Lot 6a: a struct type may carry nested struct fields; the
+            // writer needs one `TStreamerInfo` per struct level, deduplicated
+            // by class name in first-encounter order. `make_struct_streamer_
+            // infos` returns the root record plus every nested record; the
+            // root record is the one the branch carries (the nested records
+            // are registered by `WBranch` through `add_streamers`).
+            make_struct_streamer_infos(&T::class_name(), fields).0
+        }
+        _ => make_streamer_for_marshaler_type_non_struct::<T>(),
+    }
+}
+
+/// Build EVERY `TStreamerInfo` a branch type needs: for a custom struct
+/// (with or without nested struct fields) the root record followed by one
+/// record per nested struct level (deduplicated by class name,
+/// first-encounter depth-first order), and for every other kind the single
+/// record of [`make_streamer_for_marshaler_type`].
+///
+/// The writer (`WBranch::new`) registers all of them with the tree; the ROOT
+/// record is the one the branch carries its class metadata from.
+pub(crate) fn make_all_streamer_infos_for_marshaler_type<T: Marshaler>() -> Vec<StreamerInfo> {
+    match T::kind() {
+        MarshallerKind::Struct { ref fields } => {
+            make_struct_streamer_infos(&T::class_name(), fields).1
+        }
+        _ => vec![make_streamer_for_marshaler_type_non_struct::<T>()],
+    }
+}
+
+/// Build every `TStreamerInfo` a custom struct type needs: the record of the
+/// root struct itself followed by one record per nested struct level,
+/// deduplicated by class name (first encounter wins) so a struct with two
+/// fields of the same nested type contributes exactly ONE record for that
+/// type, in deterministic first-encounter depth-first order.
+///
+/// Returns `(root_record, all_records)` where `all_records` starts with the
+/// root record. The root record is built by [`make_struct_streamer_info`];
+/// the nested records are collected depth-first by
+/// [`collect_nested_streamer_infos`].
+///
+/// `RootFile::add_streamer_info` additionally deduplicates by class name at
+/// file level, so this in-memory deduplication keeps the per-tree streamer
+/// list exact (deterministic count and order for unit tests) independently
+/// of the file-level behaviour.
+pub(crate) fn make_struct_streamer_infos(
+    class_name: &str,
+    fields: &[StructField],
+) -> (StreamerInfo, Vec<StreamerInfo>) {
+    let root = make_struct_streamer_info(class_name, fields);
+    let mut all = vec![root.clone()];
+    let mut seen: Vec<String> = vec![class_name.to_string()];
+    collect_nested_streamer_infos(fields, &mut seen, &mut all);
+    (root, all)
+}
+
+/// Depth-first collection of the `TStreamerInfo` records of every nested
+/// struct type reachable from `fields`, appending each NEW class name (not
+/// in `seen`) to `all` in first-encounter order. Recursion terminates
+/// because the `seen` guard prevents re-entering a class already collected
+/// (a cyclic descriptor graph would otherwise loop forever).
+fn collect_nested_streamer_infos(
+    fields: &[StructField],
+    seen: &mut Vec<String>,
+    all: &mut Vec<StreamerInfo>,
+) {
+    for f in fields {
+        let Some(ni) = &f.nested else { continue };
+        if seen.iter().any(|s| s == ni.class_name) {
+            continue;
+        }
+        seen.push(ni.class_name.to_string());
+        let si = make_struct_streamer_info(ni.class_name, ni.fields);
+        all.push(si.clone());
+        // Recurse into the nested type's own nested fields.
+        collect_nested_streamer_infos(ni.fields, seen, all);
+    }
+}
+
+fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>() -> StreamerInfo {
     let st = match T::kind() {
         MarshallerKind::Primitive => {
             todo!()
@@ -329,9 +506,10 @@ pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
 
 #[cfg(test)]
 mod tests {
-    use crate::rbytes::{StructField, StructVecElement};
+    use crate::rbytes::{Marshaler, StructField, StructVecElement, Unmarshaler};
     use crate::rdict::streamers::make_streamer_for_marshaler_type;
     use crate::rdict::streamers::make_struct_streamer_info;
+    use crate::rdict::streamers::make_struct_streamer_infos;
     use crate::rdict::streamers::streamer_types::StreamerSTL;
     use crate::rdict::{Streamer, StreamerElement, StreamerInfo};
     use crate::rmeta::{ESTLType, Enum, EnumNamed};
@@ -525,6 +703,7 @@ mod tests {
             root_type,
             array_len,
             vec: None,
+            nested: None,
         }
     }
 
@@ -547,6 +726,29 @@ mod tests {
                 root_type,
                 ctype,
                 esize,
+            }),
+            nested: None,
+        }
+    }
+
+    /// A nested custom struct field descriptor for the unit tests (Lot 6a):
+    /// the nested ROOT class name and the nested field descriptors (leaked
+    /// into `&'static`, mirroring the `Box::leak` the `#[derive(Marshaler)]`
+    /// macro generates), as the derive produces them for a plain path-typed
+    /// field implementing `Marshaler`.
+    fn nested_field(
+        name: &'static str,
+        class_name: &'static str,
+        fields: Vec<StructField>,
+    ) -> StructField {
+        StructField {
+            name,
+            root_type: "",
+            array_len: None,
+            vec: None,
+            nested: Some(crate::rbytes::NestedStructInfo {
+                class_name,
+                fields: Box::leak(fields.into_boxed_slice()),
             }),
         }
     }
@@ -1076,5 +1278,159 @@ mod tests {
             decoded.streamer_stl.ctype,
             Enum::Named(EnumNamed::STLstring)
         );
+    }
+
+    // ------------------------------------------------------------------
+    // Nested custom struct TStreamerInfo (Lot 6a)
+    // ------------------------------------------------------------------
+
+    /// A nested struct field must produce one `TStreamerObjectAny` element
+    /// with exactly the metadata ROOT 6.40.06 writes for a non-TObject class
+    /// data member: element `fType` = 62 (`kAny`), `fSize` = the nested
+    /// type's C++ `sizeof` (sum of its own field sizes, computed
+    /// recursively), `fTypeName` = the nested ROOT class name, `fArrayDim`
+    /// = 0, `fArrayLength` = 0, `fMaxIndex` = `[0; 5]`, title `""`.
+    #[test]
+    fn make_struct_streamer_info_nested_field_object_any() {
+        // Inner { x: i32, d: f64 } => sizeof = 4 + 8 = 12.
+        let inner = [field("x", "int", None), field("d", "double", None)];
+        let fields = vec![
+            field("id", "int", None),
+            nested_field("inner", "Inner", inner.to_vec()),
+        ];
+        let si = make_struct_streamer_info("Outer", &fields);
+        assert_eq!(si.elems.list.len(), 2);
+
+        // The nested element is a TStreamerObjectAny with fType = 62.
+        let el = si.elems.list[1].element();
+        assert_eq!(el.name(), "inner");
+        assert_eq!(
+            el.etype().to_i32(),
+            62,
+            "nested element fType must be kAny (62)"
+        );
+        assert_eq!(el.ename, "Inner", "fTypeName = the nested ROOT class name");
+        assert_eq!(el.esize, 12, "fSize = sizeof(Inner) = 4 + 8");
+        assert_eq!(el.arr_dim, 0);
+        assert_eq!(el.arr_len, 0);
+        assert_eq!(el.max_idx, [0; 5]);
+
+        // fSize is computed RECURSIVELY: a 3-level chain
+        // Outer -> Middle { inner: Inner, leaf: Leaf { t: bool } } records
+        // sizeof(Middle) = sizeof(Inner) + sizeof(Leaf) = 12 + 1.
+        let leaf = [field("t", "bool", None)];
+        let middle = [
+            nested_field("inner", "Inner", inner.to_vec()),
+            nested_field("leaf", "Leaf", leaf.to_vec()),
+        ];
+        let si3 =
+            make_struct_streamer_info("Outer3", &[nested_field("m", "Middle", middle.to_vec())]);
+        let el3 = si3.elems.list[0].element();
+        assert_eq!(el3.esize, 13, "fSize recurses through every nested level");
+    }
+
+    /// `make_struct_streamer_infos` must emit one record per struct level,
+    /// deduplicated by class name in deterministic first-encounter
+    /// depth-first order: `Outer { first: Inner, second: Inner }` yields
+    /// EXACTLY 2 records (`Outer`, `Inner`), never a duplicate `Inner`; and
+    /// a 3-level chain yields 3 records in declaration order
+    /// (`Outer`, `Middle`, `Leaf`). Every record carries `fClassVersion = 1`
+    /// and a `fCheckSum` bit-for-bit equal to
+    /// `compute_streamer_info_checksum` (no hardcoded checksums).
+    #[test]
+    fn make_struct_streamer_infos_dedup_exact_count_and_order() {
+        use crate::rdict::checksum::compute_streamer_info_checksum;
+
+        let inner = [field("x", "int", None)];
+
+        // Outer { first: Inner, second: Inner }: exactly 2 records.
+        let fields = vec![
+            nested_field("first", "Inner", inner.to_vec()),
+            nested_field("second", "Inner", inner.to_vec()),
+        ];
+        let (root, all) = make_struct_streamer_infos("Outer", &fields);
+        assert_eq!(root.name(), "Outer");
+        assert_eq!(
+            all.len(),
+            2,
+            "duplicate nested type must collapse to ONE record"
+        );
+        assert_eq!(all[0].name(), "Outer");
+        assert_eq!(all[1].name(), "Inner");
+        for si in &all {
+            assert_eq!(si.clsver(), 1, "{} clsver must be 1", si.name());
+            assert_eq!(
+                si.chksum(),
+                compute_streamer_info_checksum(si.name(), &si.elems.list),
+                "checksum parity for {}",
+                si.name()
+            );
+        }
+
+        // 3-level chain Outer -> Middle -> Leaf: 3 records, declaration order.
+        let leaf = [field("t", "bool", None)];
+        let middle = [nested_field("leaf", "Leaf", leaf.to_vec())];
+        let outer = [nested_field("m", "Middle", middle.to_vec())];
+        let (_root, all) = make_struct_streamer_infos("Outer3", &outer);
+        let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
+        assert_eq!(names, vec!["Outer3", "Middle", "Leaf"]);
+
+        // A struct with TWO DIFFERENT nested types emits one record per
+        // type, in first-encounter order.
+        let fields = vec![
+            nested_field("a", "Inner", inner.to_vec()),
+            nested_field("b", "Other", leaf.to_vec()),
+        ];
+        let (_root, all) = make_struct_streamer_infos("Multi", &fields);
+        let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
+        assert_eq!(names, vec!["Multi", "Inner", "Other"]);
+
+        // A struct without nested fields yields exactly one record.
+        let fields = vec![field("x", "int", None)];
+        let (_root, all) = make_struct_streamer_infos("Flat", &fields);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].name(), "Flat");
+    }
+
+    /// The `TStreamerObjectAny` record must be serializable through its
+    /// `Marshaler` impl (the header + element round-trips byte-for-byte
+    /// through `RBuffer`), so the nested streamer element can actually be
+    /// written to a file and read back by ROOT and oxyroot.
+    #[test]
+    fn streamer_object_any_marshal_roundtrip() {
+        use crate::rdict::streamers::streamer_types::StreamerObjectAny;
+
+        // Inner { x: i32, d: f64 } => fSize 12, fType 62.
+        let inner = [field("x", "int", None), field("d", "double", None)];
+        let fields = vec![nested_field("inner", "Inner", inner.to_vec())];
+        let si = make_struct_streamer_info("Outer", &fields);
+
+        // Extract the ObjectAny element of the record.
+        let object_any = match &si.elems.list[0] {
+            Streamer::ObjectAny(oa) => oa.clone(),
+            other => panic!("expected Streamer::ObjectAny, got {}", other.class()),
+        };
+        assert_eq!(object_any.element.etype().to_i32(), 62);
+        assert_eq!(object_any.element.ename, "Inner");
+        assert_eq!(object_any.element.esize, 12);
+
+        // Marshal the element, then unmarshal it back: the on-file framing
+        // (TStreamerObjectAny header version 2 + TStreamerElement + header
+        // check) must round-trip exactly.
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        object_any.marshal(&mut w).expect("marshal");
+        let bytes = w.buffer();
+
+        let mut r = crate::rbytes::rbuffer::RBuffer::new(&bytes, 0);
+        let mut decoded = StreamerObjectAny::default();
+        decoded.unmarshal(&mut r).expect("unmarshal");
+        assert_eq!(decoded.element.name(), "inner");
+        assert_eq!(decoded.element.etype().to_i32(), 62, "fType kAny (62)");
+        assert_eq!(decoded.element.ename, "Inner");
+        assert_eq!(decoded.element.esize, 12);
+        assert_eq!(decoded.element.arr_dim, 0);
+        assert_eq!(decoded.element.arr_len, 0);
+        assert_eq!(decoded.element.max_idx, [0; 5]);
+        assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
     }
 }

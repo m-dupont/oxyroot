@@ -399,6 +399,66 @@ impl WBuffer {
         Ok(())
     }
 
+    /// Write one nested custom struct data member (Lot 6a), exactly as ROOT
+    /// 6.32.24 / 6.40.06 frame a `kAny` (`TStreamerObjectAny`) member inside
+    /// an unsplit `TBranchElement` basket entry.
+    ///
+    /// ROOT's member-wise write path for a `kAny` element is
+    /// `TStreamerInfoActions::GenericWriteAction` ->
+    /// `TStreamerInfo::WriteBufferAux` (`kObject`/`kAny` case,
+    /// `io/io/src/TStreamerInfoWriteBuffer.cxx:626`) ->
+    /// `TBufferFile::WriteFastArray(void*, cl, n)`
+    /// (`io/io/src/TBufferFile.cxx:2340`) -> `TClass::Streamer` ->
+    /// `TBufferFile::WriteClassBuffer` (`io/io/src/TBufferFile.cxx:3620`),
+    /// which wraps the object-wise member sequence in a version + byte-count
+    /// frame:
+    ///
+    /// ```text
+    /// [masked u32 byte count][i16 class version][nested struct's bare member sequence]
+    /// ```
+    ///
+    /// where the class version is written by `WriteVersion(cl)`
+    /// (`io/io/src/TBufferFile.cxx:3083`): for a foreign class whose
+    /// `GetClassVersion()` is 1 (the value oxyroot's struct streamer records
+    /// carry — verified for a ROOT-dictionary-built foreign struct), the
+    /// version is `<= 1` but the class is NOT foreign in the ROOT sense once
+    /// its streamer info is on file, so the plain `i16` class version `1` is
+    /// written (`*this << version`, 2 bytes); the masked u32 count covers
+    /// everything AFTER the count field (`version (2) + the nested member
+    /// sequence`, ROOT `SetByteCount` semantics). The exact byte layout is
+    /// pinned empirically by the differential ROOT tests in
+    /// `oxyroot/tests/104_root_diff_write.rs` (ROOT reads the file back and
+    /// verifies every nested value with zero warnings).
+    ///
+    /// The nested member sequence is produced by `nested.marshal(w)` — the
+    /// same bare raw-member encoding as a top-level struct entry (primitives
+    /// big-endian, `String` / `Vec<T>` members through the in-struct STL
+    /// framing) — so the helper is uniformly recursive: a nested struct whose
+    /// own fields are nested structs writes the same frame per level.
+    pub fn write_struct_nested_member(&mut self, nested: &impl Marshaler) -> Result<()> {
+        let beg = self.pos();
+        // Placeholder for the masked u32 count (patched by set_header).
+        self.write_u32(0)?;
+        // Class version of the nested struct (ROOT WriteVersion: plain i16
+        // for a version-1 foreign struct with an on-file streamer info).
+        self.write_i16(1)?;
+        nested.marshal(self)?;
+        self.set_header_at(beg).map(|_| ())
+    }
+
+    /// Patch the masked u32 byte count at `pos` so it covers every byte
+    /// written between `pos + 4` and the current position (ROOT
+    /// `SetByteCount` semantics), and return the number of bytes written.
+    fn set_header_at(&mut self, pos: i64) -> Result<i64> {
+        let hdr = Header {
+            _name: String::new(),
+            pos,
+            vers: 0,
+            ..Default::default()
+        };
+        self.set_header(hdr)
+    }
+
     pub(crate) fn write_header(&mut self, class: &str, vers: i16) -> crate::rbytes::Result<Header> {
         let hdr = Header {
             _name: String::from(class),

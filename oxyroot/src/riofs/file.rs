@@ -1,4 +1,5 @@
 use crate::rdict::streamers::db::streamer_info;
+use crate::rdict::streamers::db::DBSTREAMER;
 use crate::riofs::consts;
 use crate::rtree::tree::reader::ReaderTree;
 use crate::utils::is_cxx_builtin;
@@ -822,6 +823,9 @@ impl RootFile {
 
         // let mut visited = Vec::new();
         let mut v = Vec::new();
+        // Streamers found through `TStreamerObjectAny` elements that must be
+        // added after the visitor loop (the closure borrows `self.sinfos`).
+        let mut pending: Vec<StreamerInfo> = Vec::new();
 
         #[derive(Debug)]
         struct DepsType {
@@ -895,11 +899,29 @@ impl RootFile {
                         v.push(d)
                     }
                     Streamer::ObjectAny(o) => {
-                        let d = DepsType {
-                            name: o.element.ename.to_string(),
-                            vers: -1,
-                        };
-                        v.push(d)
+                        // A `TStreamerObjectAny` references a nested class that
+                        // may be user-defined (and absent from the generated
+                        // streamer database). The class streamer is already
+                        // registered explicitly by the tree writer
+                        // (`WBranch::new` registers every record of a nested
+                        // struct through
+                        // `make_all_streamer_infos_for_marshaler_type`), and
+                        // `add_streamer_info` deduplicates by name, so the
+                        // deep-streamer lookup only applies as a fallback when
+                        // the class is not yet known — and must not panic
+                        // when it cannot be found.
+                        let ename = o.element.ename.to_string();
+                        if !is_core_type(&ename)
+                            && !is_cxx_builtin(&ename)
+                            && !self.sinfos.list().iter().any(|si| si.name() == ename)
+                        {
+                            if let Some(si) = DBSTREAMER.get(&ename, -1) {
+                                // Collect first: `add_streamer_info` takes
+                                // `&mut self` while the visitor closure
+                                // borrows `self.sinfos`.
+                                pending.push(si);
+                            }
+                        }
                     }
                     Streamer::ObjectPointer(o) => {
                         let tname = o.element.ename.trim_end_matches('*').to_string();
@@ -940,6 +962,15 @@ impl RootFile {
             let si = streamer_info(&d.name, d.vers).unwrap();
             self.add_streamer_info(si);
         });
+
+        // Add the streamer infos collected through `TStreamerObjectAny`
+        // elements (user-defined nested classes absent from the generated
+        // streamer database). Done after the visitor loop because
+        // `add_streamer_info` takes `&mut self` while the visitor closure
+        // borrows `self.sinfos`.
+        for si in pending {
+            self.add_streamer_info(si);
+        }
 
         // self.sinfos.extend(v);
         //

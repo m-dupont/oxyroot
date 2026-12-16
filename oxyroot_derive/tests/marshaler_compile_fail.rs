@@ -27,7 +27,11 @@ const CASES: &[(&str, &str)] = &[
     ),
     (
         "marshaler_reject_nested",
-        "field `inner` has a type that is not supported",
+        "the trait bound `Inner: Marshaler` is not satisfied",
+    ),
+    (
+        "marshaler_reject_array_elem_nested",
+        "array element type `Inner` is not supported",
     ),
     ("marshaler_reject_enum", "enums are not supported"),
     ("marshaler_reject_tuple", "tuple structs are not supported"),

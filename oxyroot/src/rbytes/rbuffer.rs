@@ -523,6 +523,56 @@ impl<'a> RBuffer<'a> {
         Ok(s)
     }
 
+    /// Read one nested custom struct data member (Lot 6a), the mirror of
+    /// [`WBuffer::write_struct_nested_member`](crate::rbytes::wbuffer::WBuffer::write_struct_nested_member):
+    ///
+    /// ```text
+    /// [masked u32 byte count][i16 class version][nested member sequence]
+    /// ```
+    ///
+    /// The masked u32 count is verified against the bytes consumed by the
+    /// whole nested block (`version (2) + the nested member sequence`) and
+    /// the `i16` class version is checked to be `1` (the class version of a
+    /// foreign struct with an on-file streamer info, ROOT `WriteVersion`),
+    /// so a corrupt stream fails loudly instead of silently misframing the
+    /// following members.
+    ///
+    /// The nested member sequence is decoded by `decode` — the mirror of the
+    /// nested struct's `marshal` (the same bare raw-member encoding as a
+    /// top-level struct entry) — so the helper is uniformly recursive.
+    ///
+    /// `pub` so the test-suite closures (which decode raw struct entries
+    /// member by member) can call it.
+    pub fn read_struct_nested_member<T>(
+        &mut self,
+        decode: impl FnOnce(&mut RBuffer<'a>) -> Result<T>,
+    ) -> Result<T> {
+        let count = self.read_u32()?;
+        let cnt = (count & !(kByteCountMask as u32)) as usize;
+        let beg = self.r.c;
+
+        // Class version of the nested struct (ROOT WriteVersion: plain i16).
+        let version = self.read_i16()?;
+        if version != 1 {
+            return Err(Error::Misc(format!(
+                "rbytes: read_struct_nested_member: expected class version 1, got {version}"
+            )));
+        }
+
+        let value = decode(self)?;
+
+        // The masked count must cover exactly the nested block consumed
+        // (version field + the nested member sequence).
+        let consumed = self.r.c - beg;
+        if consumed != cnt {
+            return Err(Error::Misc(format!(
+                "rbytes: read_struct_nested_member: byte count {cnt} != consumed {consumed}"
+            )));
+        }
+
+        Ok(value)
+    }
+
     /// Read the `[masked u32 count][u16 version][i32 n]` header of an
     /// in-struct `std::vector<T>` member.
     ///

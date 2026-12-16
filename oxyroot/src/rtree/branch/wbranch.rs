@@ -1,5 +1,6 @@
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{MarshallerKind, RVersioner};
+use crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type;
 use crate::rdict::streamers::make_streamer_for_marshaler_type;
 use crate::rtree::basket::Basket;
 use crate::rtree::branch::tbranch::{clamp_basket_size, DEFAULT_MAX_BASKETS};
@@ -144,8 +145,16 @@ impl WBranch {
                 tbanch.entry_offset_len = 1000;
                 let class_name = U::class_name();
                 trace!(";WBranch.new.struct.class_name:{:?}", class_name);
-                let streamer = make_streamer_for_marshaler_type::<U>();
-                tree.add_streamer(streamer.clone());
+                // Lot 6a: a struct type may carry nested struct fields; the
+                // tree needs one `TStreamerInfo` per struct level (root +
+                // every nested level, deduplicated by class name in
+                // first-encounter depth-first order). The root record is
+                // the one the branch carries its class metadata from.
+                let all = make_all_streamer_infos_for_marshaler_type::<U>();
+                let streamer = all[0].clone();
+                for si in &all {
+                    tree.add_streamer(si.clone());
+                }
 
                 // ROOT writes the branch class checksum and class version on
                 // the branch itself (`TBranchElement::SetObject`,

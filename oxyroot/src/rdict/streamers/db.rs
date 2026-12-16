@@ -32,8 +32,10 @@ impl DbStreamer {
             self.map.get(&key).cloned()
         } else {
             let start = format!("{}-", key);
-            let key = DBSTREAMER.keys().find(|k| k.starts_with(&start)).unwrap();
-            self.map.get(key).cloned()
+            match DBSTREAMER.keys().find(|k| k.starts_with(&start)) {
+                Some(k) => self.map.get(k).cloned(),
+                None => None,
+            }
         };
         match ret {
             None => None,
@@ -89,4 +91,22 @@ pub(crate) fn streamer_info(name: &str, vers: i16) -> Result<StreamerInfo> {
     // trace!(";streamer_info.si: {:?}", si);
 
     Ok(si)
+}
+
+/// Like [`streamer_info`] but returning `Err(Error::CanNotFoundClass)`
+/// instead of panicking when the class is absent from the generated streamer
+/// database.
+///
+/// Lot 6a: `TStreamerObjectAny` elements reference nested classes that may be
+/// user-defined (and absent from the generated database); the deep-streamer
+/// resolution in `RootFile::find_deep_streamer` uses this non-panicking
+/// lookup so an unknown nested class degrades gracefully instead of aborting
+/// the file write.
+pub(crate) fn try_streamer_info(name: &str, vers: i16) -> Result<StreamerInfo> {
+    match DBSTREAMER.get(name, vers) {
+        Some(si) => Ok(si),
+        None => Err(crate::rdict::error::Error::CanNotFoundClass(
+            name.to_string(),
+        )),
+    }
 }
