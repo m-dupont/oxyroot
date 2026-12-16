@@ -41,7 +41,7 @@ fn main() -> oxyroot::Result<()> {
     {
         let mut file = RootFile::create(&path)?;
         let mut tree = WriterTree::new("particles");
-        Particle::to_tree(input.into_iter(), &mut tree)?;
+        Particle::to_tree(input, &mut tree)?;
         tree.write(&mut file)?;
         file.close()?;
     }

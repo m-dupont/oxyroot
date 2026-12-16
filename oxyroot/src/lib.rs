@@ -8,7 +8,7 @@ It is inspired by [groot](https://pkg.go.dev/go-hep.org/x/hep/groot) (Go) and [u
 The `TTree` API is iterator-based:
 - By branch:
   - [`Branch::as_iter`](Branch::as_iter) reads a branch into any type implementing [`Unmarshaler`].
-  - [`WriterTree::new_branch`](WriterTree::new_branch) registers an iterator whose items implement [`Marshaler`], and [`WriterTree::write`](WriterTree::write) writes the tree to a [`RootFile`].
+  - [`WriterTree::new_branch`](WriterTree::new_branch) registers an iterator or collection (`IntoIterator`) whose items implement [`Marshaler`], and [`WriterTree::write`](WriterTree::write) writes the tree to a [`RootFile`].
 - By struct across multiple branches, using [`ReadFromTree`] and [`WriteToTree`] (which can be derived with `features = ["derive"]`).
 - By unsplit `TBranchElement` struct, using [`Marshaler`] (also derivable with `features = ["derive"]`).
 

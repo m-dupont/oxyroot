@@ -56,7 +56,7 @@ fn main() -> oxyroot::Result<()> {
     {
         let mut file = RootFile::create(&path)?;
         let mut tree = WriterTree::new("T");
-        tree.new_branch("event", events.into_iter());
+        tree.new_branch("event", events);
         tree.write(&mut file)?;
         file.close()?;
     }

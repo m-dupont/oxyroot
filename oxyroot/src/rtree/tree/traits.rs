@@ -56,7 +56,7 @@ pub trait ReadFromTree<'a> {
 
 pub trait WriteToTree {
     fn to_tree<'a>(
-        it: impl Iterator<Item = Self> + 'a,
+        it: impl IntoIterator<Item = Self, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
     ) -> crate::Result<()>
     where
@@ -66,7 +66,7 @@ pub trait WriteToTree {
     }
 
     fn to_branch_tree<'a>(
-        it: impl Iterator<Item = Self> + 'a,
+        it: impl IntoIterator<Item = Self, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
         branch_name: Option<&str>,
     ) -> crate::Result<()>
@@ -136,7 +136,7 @@ where
     T: Marshaler,
 {
     fn to_branch_tree<'a>(
-        it: impl Iterator<Item = T> + 'a,
+        it: impl IntoIterator<Item = T, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
         branch_name: Option<&str>,
     ) -> crate::Result<()>

@@ -2,7 +2,7 @@
 
 ## Writing Individual Branches (`WriterTree`)
 
-`WriterTree::new_branch` consumes any iterator whose items implement `Marshaler` (including iterators borrowing local data, e.g. `xs.iter().copied()`):
+`WriterTree::new_branch` accepts any [`IntoIterator`] whose items implement `Marshaler` (collections like `vec![...]`, arrays `[...]`, ranges `0..100`, or iterators borrowing local data like `xs.iter().copied()`):
 
 ```rust
 use oxyroot::{RootFile, WriterTree};
@@ -50,7 +50,7 @@ let particles = vec![
 
 let mut file = RootFile::create("/tmp/particles.root")?;
 let mut tree = WriterTree::new("particles");
-Particle::to_tree(particles.into_iter(), &mut tree)?;
+Particle::to_tree(particles, &mut tree)?;
 tree.write(&mut file)?;
 file.close()?;
 ```
@@ -83,7 +83,7 @@ struct RecoEvent {
 
 let mut file = RootFile::create("/tmp/reco.root")?;
 let mut tree = WriterTree::new("T");
-tree.new_branch("event", vec![/* RecoEvent ... */].into_iter());
+tree.new_branch("event", vec![/* RecoEvent ... */]);
 tree.write(&mut file)?;
 file.close()?;
 ```

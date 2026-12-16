@@ -58,13 +58,14 @@ impl<T> Iterator for Receiver<T> {
 
 impl WriteToTree for MyStruct {
     fn to_branch_tree<'a>(
-        mut it: impl Iterator<Item = Self> + 'a,
+        it: impl IntoIterator<Item = Self, IntoIter: 'a>,
         tree: &mut WriterTree<'a>,
         _branch_name: Option<&str>,
     ) -> oxyroot::Result<()>
     where
         Self: Sized + 'a,
     {
+        let mut it = it.into_iter();
         let (send_a, recv_a) = make_channel();
 
         let func = move |s: StateCallBack| {
@@ -89,7 +90,7 @@ impl WriteToTree for MyStruct {
             }
         };
 
-        tree.new_branch("a", recv_a.into_iter());
+        tree.new_branch("a", recv_a);
 
         tree.add_callback(Box::new(func));
         Ok(())
