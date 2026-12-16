@@ -4,6 +4,7 @@ use flate2::Compression;
 use lz4::block::decompress_to_buffer as LZ4_decompress_to_buffer;
 use std::io::{Read, Write};
 use xz2::read::XzDecoder;
+use xz2::write::XzEncoder;
 use zstd::bulk::Decompressor;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -318,6 +319,44 @@ fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<
     Some(out)
 }
 
+/// Compress `src` into a sequence of ROOT LZMA blocks with at most `max_chunk`
+/// uncompressed bytes per block, mirroring `R__zipLZMA`
+/// (core/lzma/src/ZipLZMA.c): each block is a 9-byte header ('X', 'Z', 0),
+/// the 24-bit LE compressed payload size (the plain `.xz` stream length), the
+/// 24-bit LE uncompressed chunk size, then the raw `.xz` stream (LZMA2
+/// filter, CRC64 integrity check) produced at the requested compression
+/// level. ROOT's `R__unzipLZMA` decodes the payload with a generic
+/// `lzma_stream_decoder`, and `rcompress::decompress` decodes it with
+/// `xz2::read::XzDecoder`, both of which accept any valid `.xz` stream.
+///
+/// Returns `None` if any block would exceed the 24-bit size fields
+/// (`K_MAX_COMPRESSED_BLOCK_SIZE`); the caller then falls back to the
+/// uncompressed input.
+fn compress_lzma_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<u8>> {
+    // R__zipLZMA: "if (cxlevel > 9) cxlevel = 9" then
+    // lzma_lzma_preset(&opt_lzma2, cxlevel); xz2 maps the preset directly.
+    let level = level.clamp(0, 9) as u32;
+
+    let mut out: Vec<u8> = Vec::with_capacity(src.len() / 2 + HEADER_SIZE);
+
+    for chunk in src.chunks(max_chunk) {
+        let mut payload: Vec<u8> = Vec::new();
+        {
+            let mut e = XzEncoder::new(&mut payload, level);
+            e.write_all(chunk).ok()?;
+            e.finish().ok()?;
+        }
+        if payload.len() > K_MAX_COMPRESSED_BLOCK_SIZE || chunk.len() > K_MAX_COMPRESSED_BLOCK_SIZE
+        {
+            return None;
+        }
+        write_block_header(&mut out, *b"XZ", 0, payload.len(), chunk.len());
+        out.extend_from_slice(&payload);
+    }
+
+    Some(out)
+}
+
 /// Compress `src` the ROOT way for writing, mirroring `R__zip` /
 /// `R__zipMultipleAlgorithm` (core/zip/src/RZip.cxx) and the TKey write path
 /// (io/io/src/TKey.cxx).
@@ -325,9 +364,10 @@ fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<
 /// `compression` is a ROOT `fCompress`-style setting: `alg = compression /
 /// 100`, `level = compression % 100` (clamped to 9). `alg == 0` (ROOT legacy
 /// zlib, e.g. the `1` written by `RootFile::create`), `alg == 1` (explicit
-/// zlib, `101..=109`), `alg == 4` (LZ4, `401..=409`) and `alg == 5` (ZSTD,
-/// `501..=509`) are supported on write. Any other algorithm with `level > 0`
-/// returns [`Error::UnsupportedCompressionAlgorithm`].
+/// zlib, `101..=109`), `alg == 2` (LZMA, `201..=209`), `alg == 4` (LZ4,
+/// `401..=409`) and `alg == 5` (ZSTD, `501..=509`) are supported on write.
+/// Any other algorithm with `level > 0` returns
+/// [`Error::UnsupportedCompressionAlgorithm`].
 ///
 /// Returns the input verbatim (uncompressed) when `compression <= 0`, when
 /// `level == 0`, when compression does not reduce the size (the
@@ -348,6 +388,7 @@ pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
 
     let out = match alg {
         0 | 1 => compress_zlib_blocks(&src, level as u32, K_MAX_COMPRESSED_BLOCK_SIZE),
+        2 => compress_lzma_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
         4 => compress_lz4_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
         5 => compress_zstd_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
         _ => return Err(Error::UnsupportedCompressionAlgorithm(alg)),
@@ -365,12 +406,13 @@ pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        compress, compress_lz4_blocks, compress_zlib_blocks, compress_zstd_blocks, decompress,
-        Error, K_MAX_COMPRESSED_BLOCK_SIZE,
+        compress, compress_lz4_blocks, compress_lzma_blocks, compress_zlib_blocks,
+        compress_zstd_blocks, decompress, Error, K_MAX_COMPRESSED_BLOCK_SIZE,
     };
     use flate2::write::ZlibEncoder;
     use flate2::Compression;
-    use std::io::Write;
+    use std::io::{Read, Write};
+    use xz2::read::XzDecoder;
 
     /// Frame one block the ROOT way: 9-byte header ('Z' 'L' Z_DEFLATED,
     /// 3-byte LE compressed payload size, 3-byte LE uncompressed size)
@@ -519,9 +561,9 @@ mod tests {
     #[test]
     fn compress_unsupported_algorithm_returns_error() {
         let src = compressible_payload(4096);
-        // alg 2 = LZMA, 3 = OldCompression, 6+ = unknown: not supported on
-        // write. LZ4 (4) and ZSTD (5) are supported.
-        for compression in [201, 207, 305, 601, 701] {
+        // alg 3 = OldCompression, 6+ = unknown: not supported on write.
+        // LZMA (2), LZ4 (4) and ZSTD (5) are supported.
+        for compression in [305, 601, 701] {
             let err = compress(src.clone(), compression).unwrap_err();
             assert!(
                 matches!(err, Error::UnsupportedCompressionAlgorithm(_)),
@@ -530,6 +572,93 @@ mod tests {
                 err
             );
         }
+    }
+
+    #[test]
+    fn compress_lzma_produces_root_header() {
+        let src = compressible_payload(4096);
+        let out = compress(src.clone(), 207).unwrap();
+
+        // 9-byte header: 'X', 'Z', 0 + 3-byte LE payload size (plain .xz
+        // stream) + 3-byte LE uncompressed size (R__zipLZMA, ZipLZMA.c).
+        assert_eq!(&out[..3], &[b'X', b'Z', 0]);
+        let c = out[3] as usize | (out[4] as usize) << 8 | (out[5] as usize) << 16;
+        let t = out[6] as usize | (out[7] as usize) << 8 | (out[8] as usize) << 16;
+        assert_eq!(t, src.len());
+        assert_eq!(c, out.len() - 9);
+        assert!(c < src.len());
+
+        // the payload must be a valid standalone .xz stream
+        let mut dst = vec![0_u8; src.len()];
+        let mut d = XzDecoder::new(&out[9..]);
+        d.read_exact(&mut dst).unwrap();
+        assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn compress_lzma_roundtrip_all_levels() {
+        for compression in [201, 202, 203, 204, 205, 207, 209] {
+            let src = compressible_payload(5000);
+            let out = compress(src.clone(), compression).unwrap();
+            assert!(out.len() < src.len(), "compression {}", compression);
+
+            let mut dst = vec![0_u8; src.len()];
+            let n = decompress(&mut dst, &out).unwrap();
+            assert_eq!(n, src.len(), "compression {}", compression);
+            assert_eq!(dst, src, "compression {}", compression);
+        }
+    }
+
+    #[test]
+    fn compress_lzma_level_zero_returns_input_verbatim() {
+        let src = compressible_payload(4096);
+        // level 0 -> no compression
+        assert_eq!(compress(src.clone(), 200).unwrap(), src);
+    }
+
+    #[test]
+    fn compress_lzma_incompressible_data_returns_input_verbatim() {
+        let mut src = Vec::with_capacity(65536);
+        let mut state = 0x12345678_u32;
+        for _ in 0..65536 {
+            state = state.wrapping_mul(1103515245).wrapping_add(12345);
+            src.push((state >> 16) as u8);
+        }
+        let out = compress(src.clone(), 207).unwrap();
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn compress_lzma_multi_chunk_concatenation_roundtrip() {
+        // use a tiny chunk size to exercise multi-block framing without
+        // allocating > 16 MB.
+        let src = compressible_payload(5000);
+        let max_chunk = 1024;
+        let out = compress_lzma_blocks(&src, 7, max_chunk).unwrap();
+
+        // number of blocks = ceil(5000 / 1024) = 5
+        let mut blocks = 0;
+        let mut pos = 0;
+        while pos < out.len() {
+            assert_eq!(&out[pos..pos + 3], &[b'X', b'Z', 0]);
+            let c = out[pos + 3] as usize
+                | (out[pos + 4] as usize) << 8
+                | (out[pos + 5] as usize) << 16;
+            let t = out[pos + 6] as usize
+                | (out[pos + 7] as usize) << 8
+                | (out[pos + 8] as usize) << 16;
+            assert!(t <= max_chunk && t > 0);
+            assert!(pos + 9 + c <= out.len());
+            pos += 9 + c;
+            blocks += 1;
+        }
+        assert_eq!(blocks, 5);
+
+        // and decompress() must consume the concatenation exactly.
+        let mut dst = vec![0_u8; src.len()];
+        let n = decompress(&mut dst, &out).unwrap();
+        assert_eq!(n, src.len());
+        assert_eq!(dst, src);
     }
 
     #[test]

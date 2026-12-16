@@ -303,10 +303,11 @@ impl RootFile {
     /// `fCompress` convention: `alg = settings / 100`, `level = settings % 100`
     /// (clamped to 9). `settings <= 0` disables compression. Algorithm `0`
     /// (ROOT legacy zlib, e.g. `1`), algorithm `1` (explicit zlib,
-    /// `101..=109`), algorithm `4` (LZ4, `401..=409`) and algorithm `5`
-    /// (ZSTD, `501..=509`) select compression supported on write; any other
-    /// algorithm with a non-zero level is rejected with
-    /// [`crate::rcompress::Error::UnsupportedCompressionAlgorithm`] on write.
+    /// `101..=109`), algorithm `2` (LZMA, `201..=209`), algorithm `4` (LZ4,
+    /// `401..=409`) and algorithm `5` (ZSTD, `501..=509`) select compression
+    /// supported on write; any other algorithm with a non-zero level is
+    /// rejected with [`crate::rcompress::Error::UnsupportedCompressionAlgorithm`]
+    /// on write.
     ///
     /// This is strictly additive: [`RootFile::create`] keeps its default
     /// setting (`1`, ROOT legacy zlib).
@@ -315,7 +316,7 @@ impl RootFile {
     ///
     /// Returns [`crate::riofs::Error::RCompress`] if the setting is invalid
     /// (algorithm outside `0..=5`, or an algorithm without write support —
-    /// LZMA `2`, OldCompression `3` or unknown — with a non-zero level).
+    /// OldCompression `3` or unknown — with a non-zero level).
     pub fn set_compression(&mut self, settings: i32) -> riofs::Result<()> {
         if settings > 0 {
             let alg = settings / 100;
@@ -325,7 +326,7 @@ impl RootFile {
                     crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
                 ));
             }
-            if level > 0 && alg != 0 && alg != 1 && alg != 4 && alg != 5 {
+            if level > 0 && alg != 0 && alg != 1 && alg != 2 && alg != 4 && alg != 5 {
                 return Err(Error::RCompress(
                     crate::rcompress::Error::UnsupportedCompressionAlgorithm(alg),
                 ));
@@ -1163,16 +1164,16 @@ mod tests {
 
     /// `RootFile::set_compression` must return `Err(RCompress(..))` — never
     /// panic or assert — when rejecting an algorithm without write support
-    /// (LZMA `2`, OldCompression `3`, unknown `>5`) with a non-zero level,
-    /// and must leave the setting unchanged on rejection. LZ4 (`4xx`) and
-    /// ZSTD (`5xx`) must be accepted alongside zlib.
+    /// (OldCompression `3`, unknown `>5`) with a non-zero level, and must
+    /// leave the setting unchanged on rejection. LZMA (`2xx`), LZ4 (`4xx`)
+    /// and ZSTD (`5xx`) must be accepted alongside zlib.
     #[test]
     fn set_compression_rejects_unsupported_algorithms_with_err() {
         let mut f = RootFile::default();
 
-        // algorithms without write support with level > 0: 201 (LZMA),
-        // 207, 305 (OldCompression), 601 (unknown alg)
-        for settings in [201, 207, 305, 601] {
+        // algorithms without write support with level > 0: 305
+        // (OldCompression), 601 (unknown alg)
+        for settings in [305, 601] {
             let err = f.set_compression(settings).unwrap_err();
             assert!(
                 matches!(
@@ -1195,9 +1196,11 @@ mod tests {
         }
 
         // accepted settings: 0/-1 (off), legacy zlib 1/6, explicit zlib
-        // 100 (level 0), 101, 109, LZ4 400 (level 0) / 401 / 404,
-        // ZSTD 500 (level 0) / 501 / 505
-        for settings in [-1, 0, 1, 6, 100, 101, 109, 400, 401, 404, 500, 501, 505] {
+        // 100 (level 0), 101, 109, LZMA 200 (level 0) / 201 / 207 / 209,
+        // LZ4 400 (level 0) / 401 / 404, ZSTD 500 (level 0) / 501 / 505
+        for settings in [
+            -1, 0, 1, 6, 100, 101, 109, 200, 201, 207, 209, 400, 401, 404, 500, 501, 505,
+        ] {
             f.set_compression(settings)
                 .unwrap_or_else(|e| panic!("settings {} must be accepted: {:?}", settings, e));
             assert_eq!(f.compression(), settings);

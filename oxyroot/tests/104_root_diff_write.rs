@@ -13,7 +13,7 @@
 //! directory and removes it on completion, so parallel `cargo test` runs never
 //! race and no stray files are left behind.
 //!
-//! # Supported write matrix (and one exclusion)
+//! # Supported write matrix
 //!
 //! `oxyroot`'s writer supports the scalar types `i8 i16 i32 i64 u8 u16 u32 u64
 //! f32 f64 bool`, `String`, fixed arrays `[T; N]`, `Vec<T>` for numeric `T`
@@ -21,16 +21,8 @@
 //! with the ROOT 6.32.24 ctype values: `fCtype = 61` (`kObject`) for
 //! `vector<string>` and `fCtype = 18` (`kBool`) for `vector<bool>`).
 //!
-//! One combination is deliberately **not** an active test, because the writer
-//! panics rather than erroring:
-//!
-//! * LZMA (`207`) compression — `RootFile::set_compression` rejects algorithm 2
-//!   with `Error::UnsupportedCompressionAlgorithm`, and
-//!   `rcompress::compress` rejects it too, so only `0`, `101`, `404` and `505`
-//!   can be written.
-//!
-//! That case exists below as an `#[ignore]`d TDD-Red fixture with its strict
-//! assertions intact.
+//! The write compression settings exercised below are `0` (raw), `101`
+//! (zlib), `404` (LZ4), `505` (ZSTD) and `207` (LZMA).
 
 use anyhow::{Context, Result};
 use std::fs;
@@ -3489,12 +3481,11 @@ void verify() {
 
 /// LZMA (`207`) compression on write.
 ///
-/// Known oxyroot gap: `RootFile::set_compression` rejects algorithm 2 with
-/// `riofs::Error::RCompress(UnsupportedCompressionAlgorithm)`, and
-/// `rcompress::compress` rejects it too, so a 207-compressed file cannot be
-/// produced. oxyroot *can* read such files (see `103_root_diff_read.rs`), which
-/// is why the read suite exercises 207 actively.
-#[ignore = "Known oxyroot gap: LZMA (207) cannot be written - RootFile::set_compression and rcompress::compress both reject algorithm 2 with UnsupportedCompressionAlgorithm"]
+/// `rcompress::compress` produces ROOT LZMA blocks (9-byte `'X','Z',0`
+/// header + `.xz` stream, mirroring `R__zipLZMA` in `core/lzma/src/ZipLZMA.c`)
+/// for algorithm 2, and `RootFile::set_compression` accepts `200..=209`. The
+/// read side (`103_root_diff_read.rs`) exercises ROOT-written 207 files; this
+/// test exercises oxyroot-written ones.
 #[test]
 fn write_lzma_compression_tdd_red() -> Result<()> {
     // Strict assertion: this must either write a valid 207 file (with ROOT
