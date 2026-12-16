@@ -1,7 +1,7 @@
 //! Write custom structs as unsplit (`splitlevel = 0`) `TBranchElement`
 //! branches with generated `TStreamerInfo` metadata via `#[derive(Marshaler)]`.
 
-use oxyroot::{Marshaler, Named, Object, RootFile, WriterTree};
+use oxyroot::{Marshaler, RootFile, WriterTree};
 
 #[derive(Marshaler)]
 #[oxyroot(class_name = "Vertex")]

@@ -20,7 +20,7 @@ use crate::rdict::{Streamer, StreamerInfo, Visitor};
 use crate::riofs::blocks::{FreeList, FreeSegments};
 use crate::riofs::consts::kStartBigFile;
 use crate::riofs::dir::TDirectoryFile;
-use crate::riofs::key::Key;
+use crate::riofs::key::{Key, KeyInfo};
 use crate::riofs::{Error, Result};
 use crate::rmeta::ESTLType;
 use crate::root::traits::Named;
@@ -1068,11 +1068,11 @@ impl RootFile {
         self.dir.keys().iter().map(|e| e.name())
     }
 
-    /// Return a cloned list of all `Key` headers at the root of this file.
-    pub fn keys(&self) -> Vec<Key> {
-        self.dir.keys().clone()
+    /// Return metadata ([`KeyInfo`]) for all keys at the root of this file.
+    pub fn keys(&self) -> Vec<KeyInfo> {
+        self.dir.keys().iter().map(KeyInfo::from).collect()
     }
-    pub fn dir(&self) -> &TDirectoryFile {
+    pub(crate) fn dir(&self) -> &TDirectoryFile {
         &self.dir
     }
     pub(crate) fn mut_dir(&mut self) -> &mut TDirectoryFile {
@@ -1396,5 +1396,18 @@ mod tests {
             !bad_path.exists(),
             "invalid compression must not create file"
         );
+    }
+
+    #[test]
+    fn keys_returns_key_info_metadata() {
+        let f = RootFile::open("examples/from_uproot/data/simple.root").expect("open simple.root");
+        let keys = f.keys();
+        assert_eq!(keys.len(), 1);
+        let k = &keys[0];
+        assert_eq!(k.name(), "tree");
+        assert_eq!(k.class(), "TTree");
+        assert_eq!(k.cycle(), 1);
+        assert!(k.obj_len() > 0);
+        assert!(k.n_bytes() > 0);
     }
 }

@@ -28,6 +28,62 @@ impl fmt::Debug for objects::Object {
     }
 }
 
+/// Lightweight metadata for a ROOT `TKey` entry in a [`RootFile`](crate::RootFile).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyInfo {
+    name: String,
+    title: String,
+    class: String,
+    cycle: i16,
+    obj_len: i32,
+    n_bytes: i32,
+}
+
+impl KeyInfo {
+    /// Key name (e.g. `"mytree"`, `"h1"`).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Key title.
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    /// ROOT class name (e.g. `"TTree"`, `"TH1D"`).
+    pub fn class(&self) -> &str {
+        &self.class
+    }
+
+    /// ROOT key cycle number.
+    pub fn cycle(&self) -> i16 {
+        self.cycle
+    }
+
+    /// Uncompressed object length in bytes.
+    pub fn obj_len(&self) -> i32 {
+        self.obj_len
+    }
+
+    /// Total compressed key + payload length on disk in bytes.
+    pub fn n_bytes(&self) -> i32 {
+        self.n_bytes
+    }
+}
+
+impl From<&Key> for KeyInfo {
+    fn from(k: &Key) -> Self {
+        Self {
+            name: k.name.clone(),
+            title: k.title.clone(),
+            class: k.class.clone(),
+            cycle: k.cycle,
+            obj_len: k.obj_len,
+            n_bytes: k.n_bytes,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Key {
     rvers: i16,

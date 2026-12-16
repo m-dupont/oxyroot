@@ -1,5 +1,5 @@
 use clap::Parser;
-use oxyroot::{Branch, Named, Object, RBuffer, SizedSlice, Unmarshaler, UnmarshalerInto};
+use oxyroot::{Branch, RBuffer, SizedSlice, Unmarshaler, UnmarshalerInto};
 use oxyroot::{RootFile, Slice};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;

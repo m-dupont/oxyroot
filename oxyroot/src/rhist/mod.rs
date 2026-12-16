@@ -4,9 +4,9 @@
 //! underflow and overflow are accessed explicitly via [`TH1D::underflow`],
 //! [`TH1D::overflow`], and [`TH1D::values_with_flow`].
 
-pub mod axis;
+mod axis;
 mod h1;
-pub mod h1d;
+mod h1d;
 pub(crate) mod streamers;
 
 pub use axis::TAxis;

@@ -1,6 +1,4 @@
 use clap::Parser;
-use oxyroot::Named;
-use oxyroot::Object;
 use std::io::Write;
 use std::path::PathBuf;
 

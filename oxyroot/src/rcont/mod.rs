@@ -1,8 +1,9 @@
-//! ROOT container types (`TArrayD`, `TList`, `THashList`, `TObjArray`, and `TMap`).
-pub mod array;
-pub mod list;
-pub mod objarray;
+//! ROOT container types ([`ReaderList`], [`TMap`]).
+pub(crate) mod array;
+pub(crate) mod list;
+pub(crate) mod objarray;
 pub mod tmap;
 
-pub use array::ArrayD;
+pub(crate) use array::ArrayD;
+pub use list::ReaderList;
 pub use tmap::TMap;

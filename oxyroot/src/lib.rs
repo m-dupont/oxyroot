@@ -228,6 +228,7 @@ pub use rcompress::Compression;
 pub use rcompress::Error as CompressionError;
 pub use rhist::{TAxis, TH1D};
 pub use riofs::file::RootFile;
+pub use riofs::KeyInfo;
 pub use riofs::{ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
 pub use rtree::tree::reader::ReaderTree;
@@ -247,9 +248,13 @@ pub use rbytes::Error as MarshallerError;
 pub use rbytes::Marshaler;
 pub use rbytes::Result as MarshallerResult;
 
+#[doc(hidden)]
 pub use rbytes::MarshallerKind;
+#[doc(hidden)]
 pub use rbytes::NestedStructInfo;
+#[doc(hidden)]
 pub use rbytes::StructField;
+#[doc(hidden)]
 pub use rbytes::StructVecElement;
 
 #[doc(hidden)]

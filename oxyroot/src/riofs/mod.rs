@@ -7,6 +7,7 @@ mod key;
 pub mod utils;
 
 pub(crate) use key::Key;
+pub use key::KeyInfo;
 
 pub use error::Error;
 pub use error::Result;
