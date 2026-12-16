@@ -3,190 +3,145 @@
 [![Crates.io](https://img.shields.io/crates/v/oxyroot.svg)](https://crates.io/crates/oxyroot)
 [![Documentation](https://docs.rs/oxyroot/badge.svg)](https://docs.rs/oxyroot)
 
-A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files, commonly used in particle physics.
+A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files (tested against ROOT 6.26–6.40).
 
-## CLI tools
+Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the `.root` binary layer and [uproot](https://github.com/scikit-hep/uproot5) (Python) for the ergonomic branch/iterator and 0-based histogram interface.
 
-- [oxyroot-ls](https://crates.io/crates/oxyroot-ls): List the keys, `TTree` branch schemas, and `TH1D` histogram summaries in a `.root` file.
-- [oxyroot-dump](https://crates.io/crates/oxyroot-dump): Dump the branch contents of `TTree`s in a `.root` file (skipping non-`TTree` keys cleanly).
+---
 
-## Inspiration
+## Support Matrices
 
-- [groot](https://github.com/go-hep/hep/tree/main/groot) for the ROOT binary I/O architecture and package layout.
-- [uproot](https://github.com/scikit-hep/uproot5) for the ergonomic branch/iterator and 0-based histogram interface.
+### ROOT Objects
 
-## Capabilities & Limitations
+| ROOT Class | Read | Write | Notes |
+|---|---|---|---|
+| `TTree` / `TBranch` | Yes | Yes | Iterator-based branch reading/writing, `ReadFromTree` / `WriteToTree` |
+| `TBranchElement` (custom structs) | Custom parser | Yes | `#[derive(Marshaler)]` generates `TStreamerInfo` (including nested structs) |
+| `TH1D` / `TAxis` | Yes | Yes | Uniform & variable bins, `sumw2`, labels, under/overflow; skips attached `TF1`/`TPaveStats` on read |
+| `TMap`, `TObjString`, `TList`, `THashList` | Yes | Partial | `TObjString` & `THashList` read/write (axis labels); `TMap` read-only |
+| Subdirectories (`TDirectoryFile`) | No | No | Top-level keys in `RootFile` only |
+| `TH1F`, `TH1I`, `TH2*`, `TH3*` | No | No | Planned |
 
-`oxyroot` currently supports:
+### C++ ↔ Rust Type Mapping (Branches)
 
-- **Reading and writing `TTree` / `TBranch`** (primitives, `String`/`TString`, fixed arrays `[T; N]`, `Vec<T>` including `Vec<String>` and `Vec<bool>`, custom structs via `#[derive(Marshaler)]` including nested structs, `[Inner; N]`, `Vec<Inner>`, plus `ReadFromTree` / `WriteToTree`).
-- **Reading and writing `TH1D` histograms** (uniform and variable binning via `TAxis`, `sumw2` weighted errors, underflow/overflow, bin labels, and tolerant skipping of attached fit functions such as `TF1` on read).
-- **Compression** on read and write: uncompressed (`0`), zlib (`1` / `101..=109`), LZMA (`201..=209`), LZ4 (`401..=409`), and ZSTD (`501..=509`) via `RootFile::set_compression`.
+| C++ / ROOT Type | Read (`as_iter` / `ReadFromTree`) | Write (`new_branch` / `WriteToTree` / `Marshaler`) |
+|---|---|---|
+| `bool`, `char`..`Long64_t`, `UChar_t`..`ULong64_t`, `float`, `double` | `bool`, `i8`..`i64`, `u8`..`u64`, `f32`, `f64` | `bool`, `i8`..`i64`, `u8`..`u64`, `f32`, `f64` |
+| `char*`, `TString`, `std::string` | `String` | `String` (`char*` top-level; `std::string` in `#[derive(Marshaler)]`) |
+| `T[N]` | `[T; N]`, `SizedSlice<T>` | `[T; N]` |
+| `std::vector<T>` | `Vec<T>` | `Vec<T>` (including `Vec<String>` and `Vec<bool>`) |
+| `T*` (variable-length C array) | `Slice<T>` | — |
+| `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
+| Custom struct (`splitlevel = 0`) | `Branch::get_basket(closure)` | `#[derive(Marshaler)]` (incl. nested structs, `[Inner; N]`, `Vec<Inner>`) |
 
-Current limitations:
+### Compression (`RootFile::set_compression`)
 
-- Objects are read and written at the top level of a `RootFile` (subdirectories / nested `TDirectoryFile` are not supported yet).
-- Only 1-D double-precision histograms (`TH1D`) are supported among `TH*` classes (`TH1F`, `TH2*`, `TH3*` are not implemented yet).
+| `fCompress` setting | Algorithm | Read | Write |
+|---|---|---|---|
+| `0` (or `<= 0`) | Uncompressed | Yes | Yes |
+| `1`..=`9` / `101`..=`109` | Zlib (`1` is default) | Yes | Yes |
+| `201`..=`209` | LZMA | Yes | Yes |
+| `401`..=`409` | LZ4 | Yes | Yes |
+| `501`..=`509` | ZSTD | Yes | Yes |
 
-## See also
+---
 
-Another Rust implementation of a ROOT reader is [`root-io`](https://crates.io/crates/root-io).
+## Quick Start
 
-## Getting started
-
-### Example: Iterate over a `TTree` branch containing `i32` values
-
-```rust
-use oxyroot::RootFile;
-
-let s = "examples/from_uproot/data/HZZ.root";
-let mut file = RootFile::open(s).unwrap();
-let tree = file.get_tree("events").unwrap();
-let njet = tree.branch("NJet").unwrap().as_iter::<i32>().unwrap();
-njet.for_each(|v| println!("v = {v}"));
-```
-
-### Example: Write `i32` values to a branch (with optional compression)
+### Read and write a `TTree`
 
 ```rust
 use oxyroot::{RootFile, WriterTree};
 
-let s = "/tmp/simple.root";
-let mut file = RootFile::create(s).expect("Can not create file");
-// Optional: select compression (e.g. 505 = ZSTD level 5, 404 = LZ4, 207 = LZMA, 0 = raw)
-file.set_compression(505).expect("Invalid compression");
-
+// Write
+let mut file = RootFile::create("/tmp/simple.root").unwrap();
+file.set_compression(505).unwrap(); // ZSTD level 5
 let mut tree = WriterTree::new("mytree");
-tree.new_branch("it", 0..15);
-tree.write(&mut file).expect("Can not write tree");
-file.close().expect("Can not close file");
+tree.new_branch("it", 0..15_i32);
+tree.write(&mut file).unwrap();
+file.close().unwrap();
+
+// Read
+let mut file = RootFile::open("/tmp/simple.root").unwrap();
+let tree = file.get_tree("mytree").unwrap();
+let vals: Vec<i32> = tree.branch("it").unwrap().as_iter::<i32>().unwrap().collect();
+assert_eq!(vals.len(), 15);
 ```
 
-### Example: Write and read a `TH1D` histogram
+### Read and write a `TH1D` histogram
 
 ```rust
 use oxyroot::{RootFile, TH1D};
 
-let s = "/tmp/hist.root";
-{
-    let mut file = RootFile::create(s).expect("Can not create file");
-    let mut h = TH1D::new("h1", "Gaussian;x;Events", 10, -5.0, 5.0);
-    h.fill(-1.2);
-    h.fill_weight(0.5, 2.5);
-    h.write(&mut file).expect("Can not write histogram");
-    file.close().expect("Can not close file");
-}
+let mut file = RootFile::create("/tmp/hist.root").unwrap();
+let mut h = TH1D::new("h1", "Gaussian;x;Events", 10, -5.0, 5.0);
+h.fill(-1.2);
+h.fill_weight(0.5, 2.5);
+h.write(&mut file).unwrap();
+file.close().unwrap();
 
-let mut file = RootFile::open(s).expect("Can not open file");
-let h = file.get_th1d("h1").expect("Can not read histogram");
+let mut file = RootFile::open("/tmp/hist.root").unwrap();
+let h = file.get_th1d("h1").unwrap();
 println!("entries={}, mean={}, std_dev={}", h.entries(), h.mean(), h.std_dev());
 ```
 
-### Example: Iterate over a branch containing `Vec<i32>` (`std::vector<int32_t>`)
+### Derive macros (`features = ["derive"]`)
 
-```rust
-use oxyroot::RootFile;
+- `#[derive(ReadFromTree)]` / `#[derive(WriteToTree)]`: map multiple branches to/from a Rust struct.
+- `#[derive(Marshaler)]`: serialize a Rust struct (including `String`, `[T; N]`, `Vec<T>`, nested structs) into a single unsplit `TBranchElement` branch with `TStreamerInfo`.
 
-let s = "tests/stl_containers/stl_containers.root";
-let tree = RootFile::open(s).unwrap().get_tree("tree").unwrap();
-let vector_int32 = tree
-    .branch("vector_int32")
-    .unwrap()
-    .as_iter::<Vec<i32>>()
-    .unwrap()
-    .collect::<Vec<_>>();
-assert_eq!(
-    vector_int32,
-    [
-        vec![1],
-        vec![1, 2],
-        vec![1, 2, 3],
-        vec![1, 2, 3, 4],
-        vec![1, 2, 3, 4, 5]
-    ]
-);
+See [`oxyroot/examples/derive_tree.rs`](oxyroot/examples/derive_tree.rs) and [`oxyroot/examples/custom_struct_marshaler.rs`](oxyroot/examples/custom_struct_marshaler.rs).
+
+---
+
+## Coming from ROOT (C++) or uproot5 (Python)?
+
+| Task | ROOT (C++) | uproot5 (Python) | oxyroot (Rust) |
+|---|---|---|---|
+| Open file | `TFile::Open("f.root")` | `uproot.open("f.root")` | `RootFile::open("f.root")?` |
+| Read `TTree` branch | `t->SetBranchAddress(...)` | `f["tree"]["x"].array()` | `tree.branch("x").unwrap().as_iter::<f64>()?` |
+| Read `TH1D` | `f->Get<TH1D>("h")` | `f["h"]` | `file.get_th1d("h")?` or `file.get::<TH1D>("h")?` |
+| Interior bins | `h->GetBinContent(1..=N)` (1-based) | `h.values()` (0-based) | `h.values()` / `h.bin_content(0..N)` (0-based) |
+| Underflow / overflow | `GetBinContent(0)` / `GetBinContent(N+1)` | `h.values(flow=True)` | `h.underflow()` / `h.overflow()` / `h.values_with_flow()` |
+| Write `TH1D` | `h->Write()` | `f["h"] = h` | `h.write(&mut file)?` or `file.put("h", &h)?` |
+
+See the full side-by-side cookbook in [the User Guide](docs/src/from-root-and-uproot.md).
+
+---
+
+## Runnable Examples & Documentation
+
+Run any example directly with Cargo:
+
+```bash
+cargo run -p oxyroot --all-features --example read_tree
+cargo run -p oxyroot --all-features --example write_tree
+cargo run -p oxyroot --all-features --example derive_tree
+cargo run -p oxyroot --all-features --example custom_struct_marshaler
+cargo run -p oxyroot --all-features --example histograms_th1d
 ```
 
-### Example: Read several branches into a struct using `ReadFromTree`
+- **Examples directory**: [`oxyroot/examples/`](oxyroot/examples/)
+- **User Guide (mdBook)**: [`docs/src/SUMMARY.md`](docs/src/SUMMARY.md)
+- **API Reference**: [docs.rs/oxyroot](https://docs.rs/oxyroot)
 
-Requires the `derive` feature:
+---
 
-```rust
-use oxyroot::{ReadFromTree, RootFile};
+## CLI tools
 
-#[derive(ReadFromTree)]
-struct Point {
-    // will read from branch "x"
-    x: f64,
-    // will read from branch "y"
-    y: f64,
-}
-
-let s = "tests/point/point.root";
-let tree = RootFile::open(s).unwrap().get_tree("tree").unwrap();
-let points = Point::from_tree(&tree).unwrap();
-
-for point in points {
-    println!("x = {}, y = {}", point.x, point.y);
-}
-```
-
-### Example: Write several branches using `WriteToTree`
-
-```rust
-use oxyroot::{RootFile, WriteToTree, WriterTree};
-
-#[derive(WriteToTree)]
-struct Point {
-    // will write to branch "x"
-    x: f64,
-    // will write to branch "y"
-    y: f64,
-}
-
-let s = "/tmp/points.root";
-let mut f = RootFile::create(s).unwrap();
-let mut tree = WriterTree::new("tree");
-
-let points = vec![Point { x: 1.0, y: 2.0 }, Point { x: 3.0, y: 4.0 }];
-Point::to_tree(points.into_iter(), &mut tree).unwrap();
-
-tree.write(&mut f).unwrap();
-f.close().unwrap();
-```
-
-### Example: Write a custom struct as an unsplit `TBranchElement` (`#[derive(Marshaler)]`)
-
-```rust
-use oxyroot::{Marshaler, RootFile, WriterTree};
-
-#[derive(Marshaler)]
-struct Event {
-    id: i32,
-    energy: f64,
-    label: String,
-    hits: Vec<f32>,
-}
-
-let mut f = RootFile::create("/tmp/events.root").unwrap();
-let mut tree = WriterTree::new("tree");
-let events = vec![Event {
-    id: 1,
-    energy: 42.5,
-    label: "signal".to_string(),
-    hits: vec![1.0, 2.0],
-}];
-tree.new_branch("event", events.into_iter());
-tree.write(&mut f).unwrap();
-f.close().unwrap();
-```
+- [`oxyroot-ls`](oxyroot-ls/readme.md) ([crates.io](https://crates.io/crates/oxyroot-ls)): List keys, `TTree` branch schemas, and `TH1D` summaries in a `.root` file.
+- [`oxyroot-dump`](oxyroot-dump/readme.md) ([crates.io](https://crates.io/crates/oxyroot-dump)): Dump the branch contents of `TTree`s in a `.root` file.
 
 ## Features
 
-- `derive`: Enables the `#[derive(ReadFromTree, WriteToTree, Marshaler)]` procedural macros.
-- `zlib-ng`: `oxyroot` uses [`flate2`](https://crates.io/crates/flate2) with the pure-Rust `miniz_oxide` backend by default; enable `zlib-ng` for higher zlib throughput using the `zlib-ng` C library.
+- `derive`: Enables `#[derive(ReadFromTree, WriteToTree, Marshaler)]`.
+- `zlib-ng`: Uses the `zlib-ng` C backend for [`flate2`](https://crates.io/crates/flate2) instead of the default pure-Rust `miniz_oxide` backend.
 
 ```toml
 [dependencies]
 oxyroot = { version = "0.1", features = ["derive", "zlib-ng"] }
 ```
+
+## See also
+
+- [`root-io`](https://crates.io/crates/root-io)
