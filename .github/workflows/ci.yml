@@ -1,44 +1,138 @@
-name: Rust
+name: CI
 
 on:
   push:
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - name: Build
-        run: cargo build --verbose
-      - name: Build oxyroot-ls
-        run: cargo b --bin oxyroot-ls
-      - name: Build oxyroot-dump
-        run: cargo b --bin oxyroot-dump
   lint:
-    name: Format and Clippy
-    runs-on: ubuntu-latest
+    name: Format, Clippy, Check & Rustdoc
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v3
-      - name: Install rustfmt and clippy
-        run: rustup component add rustfmt clippy
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Clippy (all targets, all features, warnings denied)
+      - name: Clippy (no default features)
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      - name: Clippy (all features)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-  test_with_root:
-    name: Test with ROOT
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y libx11-dev libxpm-dev libxft-dev libxext-dev
-      - run: sudo wget  https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz -O /tmp/root.tar.gz
-      - run: sudo tar -xzf /tmp/root.tar.gz -C /opt
-      - run: source /opt/root/bin/thisroot.sh && root --version
-      - run: source /opt/root/bin/thisroot.sh && cargo test
-        
+      - name: Cargo check (all targets & features)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo check --workspace --all-targets --all-features
+      - name: Rustdoc (warnings denied)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --all-features
+      - name: Doctests
+        run: cargo test -p oxyroot --all-features --doc
 
+  build_and_test:
+    name: Build & Test (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no-default-features
+            flags: "--no-default-features"
+          - name: derive
+            flags: "--no-default-features --features derive"
+          - name: zlib-ng
+            flags: "--no-default-features --features zlib-ng"
+          - name: all-features
+            flags: "--all-features"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - name: Build oxyroot
+        run: cargo build -p oxyroot ${{ matrix.flags }} --verbose
+      - name: Build CLI binaries
+        run: cargo build --bin oxyroot-ls --bin oxyroot-dump
+      - name: Unit tests
+        run: cargo test -p oxyroot ${{ matrix.flags }} --lib
+      - name: Integration tests (no ROOT)
+        run: cargo test -p oxyroot ${{ matrix.flags }} --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+
+  nightly:
+    name: Build & Test (nightly)
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: nightly
+      - name: Build workspace & CLI binaries
+        run: |
+          cargo build --workspace --all-features --verbose
+          cargo build --bin oxyroot-ls --bin oxyroot-dump
+      - name: Unit & non-ROOT integration tests
+        run: |
+          cargo test --workspace --all-features --lib
+          cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+
+  test_with_root:
+    name: Full tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ROOT 6.40.06
+            key: root-640
+            os: ubuntu-24.04
+            root_url: https://root.cern/download/root_v6.40.06.Linux-ubuntu24.04-x86_64-gcc13.3.tar.gz
+          - name: ROOT 6.32.06
+            key: root-632
+            os: ubuntu-22.04
+            root_url: https://root.cern/download/root_v6.32.06.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz
+          - name: ROOT 6.30.04
+            key: root-630
+            os: ubuntu-22.04
+            root_url: https://root.cern/download/root_v6.30.04.Linux-ubuntu22.04-x86_64-gcc11.4.tar.gz
+          - name: ROOT 6.28.12
+            key: root-628
+            os: ubuntu-22.04
+            root_url: https://root.cern/download/root_v6.28.12.Linux-ubuntu22-x86_64-gcc11.4.tar.gz
+          - name: ROOT 6.26.14
+            key: root-626
+            os: ubuntu-22.04
+            root_url: https://root.cern/download/root_v6.26.14.Linux-ubuntu22-x86_64-gcc11.4.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.key }}
+      - name: Install ROOT runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libx11-dev libxpm-dev libxft-dev libxext-dev libtbb12
+      - name: Download and extract ROOT
+        run: |
+          wget --no-verbose "${{ matrix.root_url }}" -O /tmp/root.tar.gz
+          sudo tar -xzf /tmp/root.tar.gz -C /opt
+          rm -f /tmp/root.tar.gz
+      - name: Run full workspace tests
+        shell: bash
+        run: |
+          source /opt/root/bin/thisroot.sh
+          root --version
+          cargo test --workspace -- --nocapture
+          cargo test --workspace --all-features -- --nocapture
