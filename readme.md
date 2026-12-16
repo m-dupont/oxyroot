@@ -122,7 +122,7 @@ cargo run -p oxyroot --all-features --example histograms_th1d
 ```
 
 - **Examples directory**: [`oxyroot/examples/`](oxyroot/examples/)
-- **User Guide (mdBook)**: [`docs/src/SUMMARY.md`](docs/src/SUMMARY.md)
+- **User Guide (mdBook)**: [m-dupont.github.io/oxyroot](https://m-dupont.github.io/oxyroot/) (source: [`docs/src/SUMMARY.md`](docs/src/SUMMARY.md))
 - **API Reference**: [docs.rs/oxyroot](https://docs.rs/oxyroot)
 
 ---
