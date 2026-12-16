@@ -30,7 +30,7 @@ pub(crate) enum BranchChunks {
 /// or [`TBranchElement`](https://root.cern/doc/master/classTBranchElement.html) (ie column) of a TTree
 ///
 /// Choice between `TBranch` or `TBranchElement` is done when Root file is read.
-/// [Branch] should not be constructed by user but accessed via [crate::Tree::branch]
+/// [Branch] should not be constructed by user but accessed via [`ReaderTree::branch`](crate::ReaderTree::branch)
 #[derive(Debug)]
 pub enum Branch {
     Base(TBranch),

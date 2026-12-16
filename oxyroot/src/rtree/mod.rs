@@ -1,3 +1,5 @@
+//! `TTree`, `TBranch`, `TBasket`, and reader/writer tree abstractions.
+
 pub mod basket;
 pub(crate) mod branch;
 pub(crate) mod leaf;

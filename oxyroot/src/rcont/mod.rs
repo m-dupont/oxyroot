@@ -1,5 +1,4 @@
-/// Package rcont contains the definitions of ROOT container types, such as
-/// TList, THashList and TObjArray.
+//! ROOT container types (`TArrayD`, `TList`, `THashList`, `TObjArray`, and `TMap`).
 pub mod array;
 pub mod list;
 pub mod objarray;

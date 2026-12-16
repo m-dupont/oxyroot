@@ -312,7 +312,7 @@ impl RootFile {
     /// `101..=109`), algorithm `2` (LZMA, `201..=209`), algorithm `4` (LZ4,
     /// `401..=409`) and algorithm `5` (ZSTD, `501..=509`) select compression
     /// supported on write; any other algorithm with a non-zero level is
-    /// rejected with [`crate::rcompress::Error::UnsupportedCompressionAlgorithm`]
+    /// rejected with `rcompress::Error::UnsupportedCompressionAlgorithm`
     /// on write.
     ///
     /// This is strictly additive: [`RootFile::create`] keeps its default
@@ -320,7 +320,7 @@ impl RootFile {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::riofs::Error::RCompress`] if the setting is invalid
+    /// Returns `riofs::Error::RCompress` if the setting is invalid
     /// (algorithm outside `0..=5`, or an algorithm without write support —
     /// OldCompression `3` or unknown — with a non-zero level).
     pub fn set_compression(&mut self, settings: i32) -> riofs::Result<()> {

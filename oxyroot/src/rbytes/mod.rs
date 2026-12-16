@@ -52,7 +52,7 @@ pub trait StreamerInfoContext {
 /// Examples of types that implement this:
 ///
 /// * Primitive integers, floats, etc
-/// * Owned byte containers (`Vec<T>`, `HashMap<K,V>`, HashSet<K> )
+/// * Owned byte containers (`Vec<T>`, `HashMap<K,V>`, `HashSet<K>`)
 pub trait Unmarshaler {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()>;
 

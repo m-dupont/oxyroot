@@ -114,7 +114,7 @@ impl WriterTree {
     ///
     /// See [`with_basket_size`](#method.with_basket_size) and
     /// [`set_basket_size`](#method.set_basket_size) to change it. The default
-    /// is [`DEFAULT_BASKET_SIZE`] (`32 * 1024` bytes), the same value ROOT's
+    /// is `DEFAULT_BASKET_SIZE` (`32 * 1024` bytes), the same value ROOT's
     /// `TBranch` constructors use.
     pub fn basket_size(&self) -> i32 {
         self.basket_size

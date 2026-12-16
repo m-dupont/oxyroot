@@ -720,30 +720,19 @@ fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> TokenStream {
     }
 }
 
+/// Derive `Marshaler` for a custom struct, making it writable as a single
+/// unsplit (`splitlevel = 0`) `TBranchElement` branch of a `TTree` with a
+/// ROOT-compliant `TStreamerInfo`.
 ///
-/// Derive macro in order to write struct data into a TTree. Branch names and types are deduced from fields.
-/// ```no_run
-/// use oxyroot::{WriteToTree, RootFile};
-/// #[derive(WriteToTree)]
-/// struct MyStruct {
-///     a: i32,     // will be read from branch "a" as 32 bits integer
-///     s: String,  // will be read from branch "s" String
-/// }
-/// let mut f = RootFile::create("out.root").unwrap();
-/// let mut tree = oxyroot::WriterTree::new("tree");
-/// let it = vec![MyStruct {a: 0,s: "a".to_string()}, MyStruct {a: 1,s: "b".to_string()}].into_iter();
-/// MyStruct::to_tree(it, &mut tree).unwrap();
-/// tree.write(&mut f).unwrap();
-/// f.close().unwrap();
-/// ```
+/// Supported field types:
+/// - Rust primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`)
+/// - `String` (written as `std::string`)
+/// - 1D fixed-size arrays `[T; N]`
+/// - `Vec<T>` (written as `std::vector<T>`, including `Vec<String>` and `Vec<bool>`)
+/// - Nested custom structs that also derive/implement `Marshaler`, as well as
+///   `[Inner; N]` and `Vec<Inner>`
 ///
-/// Derive the [`oxyroot::Marshaler`] trait for a flat custom struct, making
-/// it writable as ONE unsplit (`splitlevel = 0`) `TBranchElement` branch of a
-/// `TTree` with a generated ROOT-compliant `TStreamerInfo`.
-///
-/// Supported field types: the Rust primitives (`i8`..`u64`, `f32`, `f64`,
-/// `bool`) and 1D fixed-size arrays `[T; N]` of those primitives. Customise
-/// with `#[oxyroot(class_name = "...")]` (struct level) and
+/// Customise with `#[oxyroot(class_name = "...")]` (struct level) and
 /// `#[oxyroot(rename = "...")]` (field level).
 ///
 /// ```no_run
@@ -754,7 +743,9 @@ fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> TokenStream {
 /// struct MyData {
 ///     b: bool,
 ///     i: i32,
+///     label: String,
 ///     arr: [f32; 4],
+///     hits: Vec<f32>,
 ///     #[oxyroot(rename = "fDoub")]
 ///     d: f64,
 /// }
@@ -764,6 +755,29 @@ pub fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStr
     marshaler::derive_marshaller(input)
 }
 
+/// Derive macro in order to write struct data into a `TTree`.
+///
+/// Branch names and types are deduced from fields.
+///
+/// ```no_run
+/// use oxyroot::{RootFile, WriteToTree, WriterTree};
+///
+/// #[derive(WriteToTree)]
+/// struct MyStruct {
+///     a: i32,     // will be written to branch "a" as a 32-bit integer
+///     s: String,  // will be written to branch "s" as a string
+/// }
+///
+/// let mut f = RootFile::create("out.root").unwrap();
+/// let mut tree = WriterTree::new("tree");
+/// let it = vec![
+///     MyStruct { a: 0, s: "a".to_string() },
+///     MyStruct { a: 1, s: "b".to_string() },
+/// ].into_iter();
+/// MyStruct::to_tree(it, &mut tree).unwrap();
+/// tree.write(&mut f).unwrap();
+/// f.close().unwrap();
+/// ```
 #[proc_macro_derive(WriteToTree)]
 pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

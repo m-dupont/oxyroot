@@ -1,3 +1,5 @@
+//! ROOT core base types (`TNamed`, `TObjString`, and graphics attribute bases).
+
 mod attaxis;
 mod attfill;
 mod attline;
