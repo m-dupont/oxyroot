@@ -16,12 +16,17 @@
   `cargo test --workspace --all-features`
 - Build CLI binaries:
   `cargo build --workspace --bin oxyroot-ls --bin oxyroot-dump`
+- Build rustdoc with warnings denied:
+  `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features`
+- Run doctests:
+  `cargo test -p oxyroot --doc --all-features`
 
 ## Conventions & Invariants
 - **Workspace dependencies:** Put shared external dependencies in `[workspace.dependencies]` in the root `Cargo.toml` and reference them via `.workspace = true` in member manifests. Keep internal path dependencies (`oxyroot`, `oxyroot_derive`) intact for `cargo publish`[cite: 1].
 - **Features:** Preserve both `derive` and `zlib-ng` features in `oxyroot/Cargo.toml` and ensure builds/tests cover `--all-features`[cite: 1].
 - **Do not hand-edit generated files:** Never manually edit `oxyroot/src/rdict/streamers/streamers_db_generated.rs`[cite: 1, 2].
 - **Temporary files:** Tests writing to `/tmp` must clean up any temporary directories they create before finishing.
+- **Documentation:** Whenever adding or changing public APIs, supported ROOT types, compression modes, derive attributes, or CLI behavior, keep documentation synchronized across `readme.md` (support matrices), `oxyroot/src/lib.rs` and item/module rustdoc, `oxyroot/examples/`, and the mdBook user guide in `docs/src/`, and verify with `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features` and `cargo test -p oxyroot --doc --all-features`.
 - **No warning suppression or test weakening:** Do not add `#[allow(...)]` attributes, delete/weaken existing tests, or remove assertions just to make checks pass. Fix root causes or ask before relaxing scope.
 
 ## Scope Discipline
