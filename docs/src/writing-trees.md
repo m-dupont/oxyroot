@@ -16,8 +16,10 @@ tree.new_branch("tag", (0..100).map(|i| format!("evt_{i}")));
 tree.new_branch("hits", (0..100).map(|i| vec![i, i + 1]));
 
 tree.write(&mut file)?;
-file.close()?;
+file.close()?; // or `file.finish()?;` to consume `file`
 ```
+
+> **Note:** Dropping a writable `RootFile` also performs best-effort finalization automatically, though calling `file.close()?` or `file.finish()?` explicitly is still recommended so any I/O error is returned rather than ignored.
 
 ### Supported Types on Write
 

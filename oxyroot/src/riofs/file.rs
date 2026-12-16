@@ -164,7 +164,9 @@ enum RootFileInner {
 /// or construct a writer with [`RootFile::create`] or [`RootFile::create_with_compression`]
 /// (configure compression with [`RootFile::set_compression`], write objects via
 /// [`WriterTree::write`](crate::WriterTree::write) or [`RootFile::put`], and finalize
-/// with [`RootFile::close`]).
+/// with [`RootFile::close`] or [`RootFile::finish`]). Dropping a writable `RootFile`
+/// also performs best-effort finalization, though calling `close` or `finish` explicitly
+/// is recommended to observe I/O errors.
 #[derive(Default)]
 pub struct RootFile {
     inner: RootFileInner,
@@ -173,6 +175,7 @@ pub struct RootFile {
     sinfos: RootFileStreamerInfoContext,
     dir: TDirectoryFile,
     id: String,
+    closed: bool,
 }
 
 impl RootFile {
@@ -203,7 +206,12 @@ impl RootFile {
 
         let mut f = RootFile {
             inner,
-            ..Default::default()
+            header: RootFileHeader::default(),
+            spans: FreeList::default(),
+            sinfos: RootFileStreamerInfoContext::default(),
+            dir: TDirectoryFile::default(),
+            id: String::new(),
+            closed: false,
         };
 
         f.read_header()?;
@@ -259,9 +267,10 @@ impl RootFile {
             inner,
             header,
             spans,
+            sinfos: RootFileStreamerInfoContext::default(),
             dir,
             id: s.clone(),
-            ..Default::default()
+            closed: false,
         };
 
         let name_len = f.dir.dir().named().size_of();
@@ -410,7 +419,13 @@ impl RootFile {
     }
 
     /// Flush directory keys, `TStreamerInfo` records, free segments, and the file header to disk.
+    ///
+    /// Idempotent on already-closed writers and a no-op on read-only files.
+    /// Once closed, subsequent writes to this `RootFile` return an error.
     pub fn close(&mut self) -> crate::Result<()> {
+        if self.closed || !matches!(self.inner, RootFileInner::Writer(_)) {
+            return Ok(());
+        }
         let mut dir = self.dir().clone();
         dir.close(self)?;
         let _ = std::mem::replace(&mut self.dir, dir);
@@ -420,8 +435,19 @@ impl RootFile {
         // Flush the `BufWriter` so small files reach disk even though the
         // buffered data is below the 8 KiB write-through threshold.
         self.flush()?;
+        self.closed = true;
+        self.inner = RootFileInner::None;
 
         Ok(())
+    }
+
+    /// Consume this `RootFile` and finalize it to disk, returning any I/O or
+    /// serialization error.
+    ///
+    /// Prefer calling `finish()` (or [`RootFile::close`]) explicitly over
+    /// relying on `Drop`, which ignores finalization errors.
+    pub fn finish(mut self) -> crate::Result<()> {
+        self.close()
     }
 
     fn reader(&self) -> Result<&RootFileReader> {
@@ -1098,6 +1124,14 @@ impl RootFile {
     }
 }
 
+impl Drop for RootFile {
+    fn drop(&mut self) {
+        if !self.closed && matches!(self.inner, RootFileInner::Writer(_)) {
+            let _ = self.close();
+        }
+    }
+}
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -1409,5 +1443,78 @@ mod tests {
         assert_eq!(k.cycle(), 1);
         assert!(k.obj_len() > 0);
         assert!(k.n_bytes() > 0);
+    }
+
+    #[test]
+    fn drop_finalizes_writable_root_file() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_drop_finalize_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut f = RootFile::create(&path).expect("create temp RootFile");
+            let mut h = crate::TH1D::new("hd", "Dropped", 3, 0.0, 3.0);
+            h.fill(0.5);
+            h.fill_weight(2.5, 2.0);
+            h.write(&mut f).expect("write hist");
+            // Intentionally drop `f` without calling `close()` or `finish()`.
+        }
+
+        {
+            let mut f = RootFile::open(&path).expect("reopen auto-finalized file");
+            let h = f.get_th1d("hd").expect("read hist back");
+            assert_eq!(h.values(), &[1.0, 0.0, 2.0]);
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn close_is_idempotent_and_finish_consumes_writer() {
+        let pid = std::process::id();
+        let path_close = std::env::temp_dir().join(format!("oxyroot_test_close_idem_{pid}.root"));
+        let path_finish = std::env::temp_dir().join(format!("oxyroot_test_finish_{pid}.root"));
+        let _ = std::fs::remove_file(&path_close);
+        let _ = std::fs::remove_file(&path_finish);
+
+        // Idempotent close() and error on writing after close
+        {
+            let mut f = RootFile::create(&path_close).expect("create");
+            let mut h = crate::TH1D::new("h1", "H1", 2, 0.0, 2.0);
+            h.fill(0.5);
+            h.write(&mut f).expect("write before close");
+            f.close().expect("first close");
+            f.close().expect("second close must be idempotent");
+
+            let err = h.write(&mut f).unwrap_err();
+            assert!(
+                matches!(err, crate::Error::InvalidFileMode(_)),
+                "expected InvalidFileMode after close, got {err:?}"
+            );
+        }
+
+        // finish() consumes writer and persists data
+        {
+            let mut f = RootFile::create(&path_finish).expect("create");
+            let mut h = crate::TH1D::new("hf", "Finished", 2, 0.0, 2.0);
+            h.fill(1.5);
+            h.write(&mut f).expect("write");
+            f.finish().expect("finish");
+        }
+        {
+            let mut f = RootFile::open(&path_finish).expect("reopen finished file");
+            assert_eq!(f.get_th1d("hf").unwrap().values(), &[0.0, 1.0]);
+        }
+
+        // close() on read-only file is a no-op returning Ok(())
+        {
+            let mut ro = RootFile::open("examples/from_uproot/data/simple.root").expect("open ro");
+            ro.close().expect("close on read-only file");
+        }
+
+        let _ = std::fs::remove_file(&path_close);
+        let _ = std::fs::remove_file(&path_finish);
     }
 }
