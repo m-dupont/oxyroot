@@ -2,7 +2,7 @@
 
 ## Writing Individual Branches (`WriterTree`)
 
-`WriterTree::new_branch` consumes any `'static` iterator whose items implement `Marshaler`:
+`WriterTree::new_branch` consumes any iterator whose items implement `Marshaler` (including iterators borrowing local data, e.g. `xs.iter().copied()`):
 
 ```rust
 use oxyroot::{RootFile, WriterTree};

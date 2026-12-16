@@ -36,7 +36,7 @@ impl<'a> WriterObjArray<'a> {
         }
     }
 
-    pub(crate) fn push<'b>(&mut self, obj: &'a (dyn FactoryItemWrite + 'b), key: RefKey) {
+    pub(crate) fn push(&mut self, obj: &'a dyn FactoryItemWrite, key: RefKey) {
         self.objs.push((obj, key));
     }
 }

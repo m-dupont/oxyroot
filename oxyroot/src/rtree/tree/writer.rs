@@ -29,9 +29,9 @@ file.close().expect("Can not close file");
 ```
  */
 
-pub struct WriterTree {
-    tree: Tree<WBranch>,
-    callbacks: Vec<Box<dyn FnMut(StateCallBack)>>,
+pub struct WriterTree<'a> {
+    tree: Tree<WBranch<'a>>,
+    callbacks: Vec<Box<dyn FnMut(StateCallBack) + 'a>>,
     /// Default basket size (in bytes) assigned to newly created branches.
     basket_size: i32,
 }
@@ -47,7 +47,7 @@ pub enum StateCallBack {
     After,
 }
 
-impl WriterTree {
+impl<'a> WriterTree<'a> {
     /// Create a new WriterTree with a name. The name is used to identify the TTree in the file.
     pub fn new<S>(name: S) -> Self
     where
@@ -83,7 +83,7 @@ impl WriterTree {
     /// [write](#method.write) method for more information.
     pub fn add_callback<F>(&mut self, f: Box<F>)
     where
-        F: FnMut(StateCallBack) + 'static,
+        F: FnMut(StateCallBack) + 'a,
     {
         self.callbacks.push(f);
     }
@@ -101,9 +101,9 @@ impl WriterTree {
     ///
     /// In order to write a custom type, you have to implement the Marshaler trait or use the derive
     /// [WriteToTree macro](derive.WriteToTree.html).
-    pub fn new_branch<T, S>(&mut self, name: S, provider: impl Iterator<Item = T> + 'static)
+    pub fn new_branch<T, S>(&mut self, name: S, provider: impl Iterator<Item = T> + 'a)
     where
-        T: Marshaler + 'static,
+        T: Marshaler + 'a,
         S: AsRef<str>,
     {
         let wbranchwb = WBranch::new::<T>(name.as_ref(), provider, self);
@@ -149,10 +149,10 @@ impl WriterTree {
     pub fn new_branch_with_basket_size<T, S>(
         &mut self,
         name: S,
-        provider: impl Iterator<Item = T> + 'static,
+        provider: impl Iterator<Item = T> + 'a,
         basket_size: i32,
     ) where
-        T: Marshaler + 'static,
+        T: Marshaler + 'a,
         S: AsRef<str>,
     {
         let wbranchwb =
@@ -237,7 +237,7 @@ impl WriterTree {
     }
 }
 
-impl Marshaler for WriterTree {
+impl Marshaler for WriterTree<'_> {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
         let len = w.len();
         let beg = w.pos();
@@ -339,13 +339,13 @@ impl Marshaler for WriterTree {
     }
 }
 
-impl Object for WriterTree {
+impl Object for WriterTree<'_> {
     fn class(&self) -> &'_ str {
         "TTree"
     }
 }
 
-impl Named for WriterTree {
+impl Named for WriterTree<'_> {
     fn name(&self) -> &'_ str {
         self.tree.named.name()
     }
@@ -355,7 +355,7 @@ impl Named for WriterTree {
     }
 }
 
-impl RVersioner for WriterTree {
+impl RVersioner for WriterTree<'_> {
     fn rversion(&self) -> i16 {
         rvers::TREE
     }
@@ -412,5 +412,98 @@ mod tests {
         );
         // the tree default itself is untouched by per-branch overrides
         assert_eq!(tree.basket_size(), 256);
+    }
+
+    #[test]
+    fn writer_tree_borrows_non_static_iterators_and_callbacks() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_non_static_writer_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        let xs = vec![10_i32, 20, 30];
+        let mut callback_count = 0_usize;
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("borrowed");
+            tree.new_branch("x", xs.iter().copied());
+            tree.new_branch("half", xs.iter().map(|&v| v as f64 * 0.5));
+            tree.add_callback(Box::new(|_| {
+                callback_count += 1;
+            }));
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        assert!(callback_count > 0);
+        // `xs` remained borrowed cleanly and is still owned/usable afterwards.
+        assert_eq!(xs, vec![10, 20, 30]);
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("borrowed").expect("get tree");
+            let got_x: Vec<i32> = tree
+                .branch("x")
+                .unwrap()
+                .as_iter::<i32>()
+                .unwrap()
+                .collect();
+            let got_half: Vec<f64> = tree
+                .branch("half")
+                .unwrap()
+                .as_iter::<f64>()
+                .unwrap()
+                .collect();
+            assert_eq!(got_x, vec![10, 20, 30]);
+            assert_eq!(got_half, vec![5.0, 10.0, 15.0]);
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn writer_tree_borrows_non_static_iterators_and_callbacks() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_non_static_writer_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        let xs = vec![10_i32, 20, 30];
+        let mut callback_count = 0_usize;
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("borrowed");
+            tree.new_branch("x", xs.iter().copied());
+            tree.new_branch("half", xs.iter().map(|&v| v as f64 * 0.5));
+            tree.add_callback(Box::new(|_| {
+                callback_count += 1;
+            }));
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        assert!(callback_count > 0);
+        // `xs` remained borrowed cleanly and is still owned/usable afterwards.
+        assert_eq!(xs, vec![10, 20, 30]);
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("borrowed").expect("get tree");
+            let got_x: Vec<i32> = tree.branch("x").unwrap().as_iter::<i32>().unwrap().collect();
+            let got_half: Vec<f64> = tree
+                .branch("half")
+                .unwrap()
+                .as_iter::<f64>()
+                .unwrap()
+                .collect();
+            assert_eq!(got_x, vec![10, 20, 30]);
+            assert_eq!(got_half, vec![5.0, 10.0, 15.0]);
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -120,7 +120,7 @@ impl Drop for CaseDir {
 /// `100__write_auto_read_primitives.rs` tests use.
 fn write_tree<F>(dir: &Path, compression: oxyroot::Compression, add_branches: F) -> Result<PathBuf>
 where
-    F: FnOnce(&mut oxyroot::WriterTree),
+    F: FnOnce(&mut oxyroot::WriterTree<'_>),
 {
     let path = dir.join("o.root");
     {
@@ -1060,7 +1060,7 @@ const CUSTOM_BRANCH_BASKET_SIZE: i32 = 512;
 /// the `FnOnce(&mut WriterTree)` closure of `write_tree` cannot express it).
 fn write_tree_with_basket_size<F>(dir: &Path, basket_size: i32, add_branches: F) -> Result<PathBuf>
 where
-    F: FnOnce(&mut oxyroot::WriterTree),
+    F: FnOnce(&mut oxyroot::WriterTree<'_>),
 {
     let path = dir.join("o.root");
     {

@@ -797,10 +797,14 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
 
     let expanded = quote!(
         impl #impl_generics  #ty_generics #where_clause oxyroot::WriteToTree for #name{
-            fn to_branch_tree(
-                mut it: impl Iterator<Item = #name> + 'static,
-                tree: &mut oxyroot::WriterTree, branch_name: Option<&str>
-            ) -> oxyroot::Result<()> {
+            fn to_branch_tree<'a>(
+                mut it: impl Iterator<Item = #name> + 'a,
+                tree: &mut oxyroot::WriterTree<'a>,
+                branch_name: Option<&str>,
+            ) -> oxyroot::Result<()>
+            where
+                Self: Sized + 'a,
+            {
 
                 use std::cell::RefCell;
                 use std::rc::Rc;

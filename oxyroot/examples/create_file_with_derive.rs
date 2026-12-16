@@ -57,11 +57,14 @@ impl<T> Iterator for Receiver<T> {
 }
 
 impl WriteToTree for MyStruct {
-    fn to_branch_tree(
-        mut it: impl Iterator<Item = Self> + 'static,
-        tree: &mut WriterTree,
+    fn to_branch_tree<'a>(
+        mut it: impl Iterator<Item = Self> + 'a,
+        tree: &mut WriterTree<'a>,
         _branch_name: Option<&str>,
-    ) -> oxyroot::Result<()> {
+    ) -> oxyroot::Result<()>
+    where
+        Self: Sized + 'a,
+    {
         let (send_a, recv_a) = make_channel();
 
         let func = move |s: StateCallBack| {

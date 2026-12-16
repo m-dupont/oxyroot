@@ -59,19 +59,19 @@ where
     }
 }
 
-pub struct WBranch {
+pub struct WBranch<'a> {
     branch: Branch,
-    iterator: Box<dyn MarshalerIter>,
+    iterator: Box<dyn MarshalerIter + 'a>,
     basket: Option<WBasket>,
 }
 
-impl WBranch {
+impl WBranch<'_> {
     pub fn branch(&self) -> &Branch {
         &self.branch
     }
 }
 
-impl Debug for WBranch {
+impl Debug for WBranch<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let b = self.basket.as_ref().map(|b| &b.basket);
         f.debug_struct("WBranch")
@@ -81,14 +81,14 @@ impl Debug for WBranch {
     }
 }
 
-impl WBranch {
+impl<'a> WBranch<'a> {
     pub(crate) fn new<U>(
         name: &str,
-        it: impl Iterator<Item = U> + 'static,
-        tree: &mut WriterTree,
+        it: impl Iterator<Item = U> + 'a,
+        tree: &mut WriterTree<'a>,
     ) -> Self
     where
-        U: Marshaler + 'static,
+        U: Marshaler + 'a,
     {
         Self::new_with_basket_size(name, it, tree, tree.basket_size())
     }
@@ -99,12 +99,12 @@ impl WBranch {
     /// are clamped up via [`clamp_basket_size`].
     pub(crate) fn new_with_basket_size<U>(
         name: &str,
-        it: impl Iterator<Item = U> + 'static,
-        tree: &mut WriterTree,
+        it: impl Iterator<Item = U> + 'a,
+        tree: &mut WriterTree<'a>,
         basket_size: i32,
     ) -> Self
     where
-        U: Marshaler + 'static,
+        U: Marshaler + 'a,
     {
         trace!(";WBranch.new.name:{:?}", name);
         trace!(";WBranch.new.code:{:?}", U::root_code());
@@ -186,7 +186,7 @@ impl WBranch {
 
     pub fn write(
         &mut self,
-        tree: &WriterTree,
+        tree: &WriterTree<'_>,
         file: &mut RootFile,
     ) -> crate::riofs::Result<Option<i32>> {
         // trace!(";WBranch.write.call:{:?}", true);
@@ -239,7 +239,7 @@ impl WBranch {
         Ok(ret)
     }
 
-    fn create_new_basket(&mut self, tree: &WriterTree, f: &RootFile) -> WBasket {
+    fn create_new_basket(&mut self, tree: &WriterTree<'_>, f: &RootFile) -> WBasket {
         trace!(";WBranch.create_new_basket.call:{:?}", true);
         trace!(
             ";WBranch.create_new_basket.b.write_basket:{:?}",
@@ -321,7 +321,7 @@ impl WBranch {
     }
 }
 
-impl Marshaler for WBranch {
+impl Marshaler for WBranch<'_> {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
         let _len = w.len().saturating_sub(1);
         trace!(";WBranch.marshal.buf.pos:{:?}", w.pos());
@@ -334,19 +334,19 @@ impl Marshaler for WBranch {
     }
 }
 
-impl Object for WBranch {
+impl Object for WBranch<'_> {
     fn class(&self) -> &'_ str {
         self.branch.class()
     }
 }
 
-impl Named for WBranch {
+impl Named for WBranch<'_> {
     fn name(&self) -> &'_ str {
         self.branch.name()
     }
 }
 
-impl RVersioner for WBranch {
+impl RVersioner for WBranch<'_> {
     fn rversion(&self) -> i16 {
         rvers::BRANCH
     }

@@ -63,7 +63,7 @@ impl Basket {
         cycle: i16,
         buf_size: i32,
         offset_len: i32,
-        tree: &WriterTree,
+        tree: &WriterTree<'_>,
         f: &RootFile,
     ) -> Self {
         let mut basket = Basket {

@@ -55,23 +55,23 @@ pub trait ReadFromTree<'a> {
 }
 
 pub trait WriteToTree {
-    fn to_tree(
-        it: impl Iterator<Item = Self> + 'static,
-        tree: &mut crate::WriterTree,
+    fn to_tree<'a>(
+        it: impl Iterator<Item = Self> + 'a,
+        tree: &mut crate::WriterTree<'a>,
     ) -> crate::Result<()>
     where
-        Self: Sized,
+        Self: Sized + 'a,
     {
         Self::to_branch_tree(it, tree, None)
     }
 
-    fn to_branch_tree(
-        it: impl Iterator<Item = Self> + 'static,
-        tree: &mut crate::WriterTree,
+    fn to_branch_tree<'a>(
+        it: impl Iterator<Item = Self> + 'a,
+        tree: &mut crate::WriterTree<'a>,
         branch_name: Option<&str>,
     ) -> crate::Result<()>
     where
-        Self: Sized;
+        Self: Sized + 'a;
 }
 
 impl<'a, T> ReadFromTree<'a> for T
@@ -133,13 +133,16 @@ where
 
 impl<T> WriteToTree for T
 where
-    T: Marshaler + 'static,
+    T: Marshaler,
 {
-    fn to_branch_tree(
-        it: impl Iterator<Item = T> + 'static,
-        tree: &mut crate::WriterTree,
+    fn to_branch_tree<'a>(
+        it: impl Iterator<Item = T> + 'a,
+        tree: &mut crate::WriterTree<'a>,
         branch_name: Option<&str>,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
         tree.new_branch(branch_name.unwrap(), it);
         Ok(())
     }

@@ -75,7 +75,7 @@ impl RVersioner for Leaf {
 }
 
 impl Leaf {
-    pub(crate) fn new<T: 'static + Marshaler>(b: &TBranch) -> Self {
+    pub(crate) fn new<T: Marshaler>(b: &TBranch) -> Self {
         let tys = type_name::<T>();
 
         trace!(";Leaf.new.typename:{:?}", tys);
