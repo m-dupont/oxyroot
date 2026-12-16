@@ -4,7 +4,7 @@
 
 ## `oxyroot-ls`
 
-Lists every key in a `.root` file, displaying branch schemas for `TTree` keys and statistical summaries for `TH1D` keys:
+Lists every key in a `.root` file (recursively traversing `TDirectoryFile` subdirectories), displaying branch schemas for `TTree` keys and statistical summaries for `TH1D` keys:
 
 ```bash
 oxyroot-ls --file path/to/file.root

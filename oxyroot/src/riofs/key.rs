@@ -2,7 +2,6 @@ use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{Marshaler, StreamerInfoContext, Unmarshaler};
 use crate::riofs::consts::kStartBigFile;
-use crate::riofs::dir::TDirectoryFile;
 use crate::riofs::file::{RootFileReader, RootFileWriter};
 use crate::riofs::utils::datetime_to_u32;
 use crate::riofs::{utils, Result};
@@ -278,6 +277,18 @@ impl Key {
         obj_len: i32,
         f: &mut RootFile,
     ) -> Result<Self> {
+        let seek_pdir = f.dir_info().seek_dir;
+        Self::new_in_dir(name, title, class, obj_len, f, seek_pdir)
+    }
+
+    pub(crate) fn new_in_dir(
+        name: String,
+        title: String,
+        class: String,
+        obj_len: i32,
+        f: &mut RootFile,
+        seek_pdir: i64,
+    ) -> Result<Self> {
         let mut key = Key {
             key_len: key_len_for(&name, &title, &class, f),
             name,
@@ -297,7 +308,7 @@ impl Key {
             key.rvers += 1000
         }
 
-        key.seek_pdir = f.dir().seek_dir;
+        key.seek_pdir = seek_pdir;
 
         Ok(key)
     }
@@ -309,6 +320,19 @@ impl Key {
         cycle: i16,
         buf: Vec<u8>,
         f: &mut RootFile,
+    ) -> Result<Self> {
+        let seek_pdir = f.dir_info().seek_dir;
+        Self::new_from_buffer_in_dir(name, title, class, cycle, buf, f, seek_pdir)
+    }
+
+    pub(crate) fn new_from_buffer_in_dir(
+        name: String,
+        title: String,
+        class: String,
+        cycle: i16,
+        buf: Vec<u8>,
+        f: &mut RootFile,
+        seek_pdir: i64,
     ) -> Result<Self> {
         let indent = name.clone() + "-" + &name;
         trace!(";KEY.new_from_buffer.{indent}.f.end:{:?}", f.end());
@@ -324,7 +348,7 @@ impl Key {
             obj_len,
             n_bytes: key_len + obj_len,
             seek_key: f.end(),
-            seek_pdir: f.dir().seek_dir,
+            seek_pdir,
             ..Default::default()
         };
 
@@ -364,6 +388,7 @@ impl Key {
         class: String,
         cycle: i16,
         f: &RootFile,
+        seek_pdir: i64,
     ) -> Self {
         let mut key = Key {
             key_len: key_len_for(&name, &title, &class, f),
@@ -371,7 +396,7 @@ impl Key {
             title,
             class,
             cycle,
-            seek_pdir: f.dir().seek_dir,
+            seek_pdir,
             ..Default::default()
         };
         key.n_bytes = key.key_len;
@@ -390,6 +415,21 @@ impl Key {
         class: &str,
         obj: &T,
         f: &mut RootFile,
+    ) -> Result<Self>
+    where
+        T: FactoryItemWrite,
+    {
+        let seek_pdir = f.dir_info().seek_dir;
+        Self::new_from_object_in_dir(name, title, class, obj, f, seek_pdir)
+    }
+
+    pub(crate) fn new_from_object_in_dir<T>(
+        name: &str,
+        title: &str,
+        class: &str,
+        obj: &T,
+        f: &mut RootFile,
+        seek_pdir: i64,
     ) -> Result<Self>
     where
         T: FactoryItemWrite,
@@ -415,7 +455,7 @@ impl Key {
             name: name.to_string(),
             title: title.to_string(),
             seek_key: f.end(),
-            seek_pdir: f.dir().seek_dir,
+            seek_pdir,
 
             ..Default::default()
         };
@@ -504,15 +544,6 @@ impl Key {
 
         let obj = Some(vv);
 
-        if obj
-            .as_ref()
-            .unwrap()
-            .downcast_ref::<TDirectoryFile>()
-            .is_ok()
-        {
-            todo!();
-        }
-
         Ok(obj)
     }
     pub(crate) fn key_len(&self) -> i32 {
@@ -577,7 +608,7 @@ impl Key {
 fn key_len_for(name: &str, title: &str, class: &str, f: &RootFile) -> i32 {
     let mut nbytes = 22;
 
-    if f.dir().is_big_file() || f.is_big_file() {
+    if f.dir_info().is_big_file() || f.is_big_file() {
         nbytes += 8;
     }
 

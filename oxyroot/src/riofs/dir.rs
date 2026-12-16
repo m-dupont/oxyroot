@@ -56,6 +56,7 @@ pub struct TDirectoryFile {
     pub(crate) seek_keys: i64,
     class_name: String,
     pub(crate) keys: Vec<Key>,
+    pub(crate) subdirs: Vec<TDirectoryFile>,
 }
 
 impl Default for TDirectoryFile {
@@ -72,6 +73,7 @@ impl Default for TDirectoryFile {
             seek_keys: 0,
             class_name: String::new(),
             keys: Vec::new(),
+            subdirs: Vec::new(),
         }
     }
 }
@@ -89,12 +91,24 @@ impl TDirectoryFile {
         dir
     }
 
+    pub(crate) fn set_title(&mut self, title: String) {
+        self.dir.named.title = title;
+    }
+
     pub fn read_keys(&mut self, file: &mut RootFile) -> Result<()> {
-        if self.seek_keys <= 0 {
+        let mut reader = file.reader_mut_clone()?;
+        self.read_keys_with_reader(&mut reader)
+    }
+
+    pub(crate) fn read_keys_with_reader(&mut self, reader: &mut RootFileReader) -> Result<()> {
+        if self.seek_keys == 0 {
+            return Ok(());
+        }
+        if self.seek_keys < 0 {
             return Err(Error::DirectoryNegativeSeekKeys(self.seek_keys));
         }
 
-        let data = file.read_at(self.seek_keys as u64, self.n_bytes_keys as u64)?;
+        let data = reader.read_at(self.seek_keys as u64, self.n_bytes_keys as u64)?;
         trace!("read_keys data = {:?}", data);
 
         let mut r = RBuffer::new(&data, 0);
@@ -103,7 +117,7 @@ impl TDirectoryFile {
 
         trace!("read_keys: hdr = {:?}", hdr);
 
-        let data = file.read_at(
+        let data = reader.read_at(
             self.seek_keys as u64 + hdr.key_len() as u64,
             hdr.obj_len() as u64,
         )?;
@@ -124,8 +138,45 @@ impl TDirectoryFile {
             self.keys.push(k);
         }
 
-        // todo!()
         Ok(())
+    }
+
+    pub(crate) fn ensure_subdir_loaded(
+        &mut self,
+        name: &str,
+        reader: &mut RootFileReader,
+    ) -> Result<&mut TDirectoryFile> {
+        if let Some(pos) = self.subdirs.iter().position(|d| d.dir.named.name == name) {
+            return Ok(&mut self.subdirs[pos]);
+        }
+
+        let key = self
+            .keys
+            .iter()
+            .filter(|k| k.name() == name)
+            .max_by_key(|k| k.cycle())
+            .ok_or_else(|| Error::KeyNotInFile {
+                key: name.to_string(),
+                file: reader.to_string(),
+            })?;
+
+        if key.class() != "TDirectoryFile" {
+            return Err(Error::KeyClassMismatch {
+                key: name.to_string(),
+                key_class: key.class().to_string(),
+                obj_class: "TDirectoryFile".to_string(),
+            });
+        }
+
+        let bytes = key.bytes(reader, None)?;
+        let mut subdir = TDirectoryFile::default();
+        subdir.unmarshal(&mut RBuffer::new(&bytes, key.key_len() as u32))?;
+        subdir.dir.named.name = key.name().to_string();
+        subdir.dir.named.title = key.title().to_string();
+        subdir.read_keys_with_reader(reader)?;
+        self.subdirs.push(subdir);
+        let idx = self.subdirs.len() - 1;
+        Ok(&mut self.subdirs[idx])
     }
 
     pub fn read_dir_info(file: &mut RootFile) -> Result<TDirectoryFile> {
@@ -191,10 +242,17 @@ impl TDirectoryFile {
     }
 
     fn save(&mut self, file: &mut RootFile) -> Result<()> {
+        let mut subdirs = std::mem::take(&mut self.subdirs);
+        for sub in &mut subdirs {
+            if let Err(e) = sub.save(file) {
+                self.subdirs = subdirs;
+                return Err(e);
+            }
+        }
+        self.subdirs = subdirs;
+
         self.save_keys(file)?;
         self.write_header(file)?;
-
-        // TODO: implement case where we have sub dirs
 
         Ok(())
     }
@@ -225,12 +283,13 @@ impl TDirectoryFile {
             n_bytes += key.key_len();
         }
 
-        let mut hdr = Key::new(
+        let mut hdr = Key::new_in_dir(
             self.dir().named().name.clone(),
             self.dir().named().title.clone(),
             "TDirectory".to_string(),
             n_bytes,
             file,
+            self.seek_dir,
         )?;
 
         let mut buf = WBuffer::new(0);
@@ -306,16 +365,7 @@ impl TDirectoryFile {
         let mut keys = self
             .keys
             .iter()
-            .filter(|k| {
-                if k.name() == name {
-                    if cycle != 9999 {
-                        todo!();
-                    }
-                    true
-                } else {
-                    false
-                }
-            })
+            .filter(|k| k.name() == name && (cycle == 9999 || k.cycle() == i32::from(cycle)))
             .collect::<Vec<_>>();
 
         let key = match keys.len() {
@@ -475,6 +525,11 @@ impl Marshaler for TDirectoryFile {
         w.write_i16(rvers::UUID)?;
 
         w.write_array_u8(self.dir._uuid.as_ref())?;
+        if !self.is_big_file() {
+            for _ in 0..3 {
+                w.write_i32(0)?;
+            }
+        }
         let end = w.pos();
         trace!(";TDirectoryFile.marshal.end:{:?}", end);
         Ok(end - beg)

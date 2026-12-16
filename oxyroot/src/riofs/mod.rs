@@ -11,4 +11,4 @@ pub use key::KeyInfo;
 
 pub use error::Error;
 pub use error::Result;
-pub use file::{ReadableObject, WritableObject};
+pub use file::{Directory, ReadableObject, WritableObject};

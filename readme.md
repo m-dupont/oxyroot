@@ -19,7 +19,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `TBranchElement` (custom structs) | Custom parser | Yes | `#[derive(Marshaler)]` generates `TStreamerInfo` (including nested structs) |
 | `TH1D` / `TAxis` | Yes | Yes | Uniform & variable bins, `sumw2`, labels, under/overflow; skips attached `TF1`/`TPaveStats` on read |
 | `TMap`, `TObjString`, `TList`, `THashList` | Yes | Partial | `TObjString` & `THashList` read/write (axis labels); `TMap` read-only |
-| Subdirectories (`TDirectoryFile`) | No | No | Top-level keys in `RootFile` only |
+| Subdirectories (`TDirectoryFile`) | Yes | Yes | Hierarchical paths (`"a/b/obj"`), `file.dir(...)`, `file.mkdir(...)`, `WriterTree::write_in`/`write_at` |
 | `TH1F`, `TH1I`, `TH2*`, `TH3*` | No | No | Planned |
 
 ### C++ ↔ Rust Type Mapping (Branches)

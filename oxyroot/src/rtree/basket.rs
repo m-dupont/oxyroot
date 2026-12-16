@@ -65,6 +65,7 @@ impl Basket {
         offset_len: i32,
         tree: &WriterTree<'_>,
         f: &RootFile,
+        seek_pdir: i64,
     ) -> Self {
         let mut basket = Basket {
             key: crate::riofs::Key::new_key_for_basket_internal(
@@ -73,6 +74,7 @@ impl Basket {
                 "TBasket".to_string(),
                 cycle,
                 f,
+                seek_pdir,
             ),
             nev_buf: 0,
             last: 0,

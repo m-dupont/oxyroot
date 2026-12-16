@@ -7,7 +7,16 @@ pub fn decode_name_cycle(namecycle: &str) -> Result<(&str, u16), Error> {
     match toks.len() {
         1 => Ok((toks[0], 9999)),
         2 => {
-            unimplemented!()
+            if toks[0].is_empty() {
+                return Err(Error::CantDecodeNameCycle(namecycle.to_string()));
+            }
+            let cycle = match toks[1] {
+                "" | "*" => 9999,
+                s => s
+                    .parse::<u16>()
+                    .map_err(|_| Error::CantDecodeNameCycle(namecycle.to_string()))?,
+            };
+            Ok((toks[0], cycle))
         }
 
         _ => Err(Error::CantDecodeNameCycle(namecycle.to_string())),

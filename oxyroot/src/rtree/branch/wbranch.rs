@@ -188,11 +188,12 @@ impl<'a> WBranch<'a> {
         &mut self,
         tree: &WriterTree<'_>,
         file: &mut RootFile,
+        seek_pdir: i64,
     ) -> crate::riofs::Result<Option<i32>> {
         // trace!(";WBranch.write.call:{:?}", true);
         let basket = match &mut self.basket {
             None => {
-                self.basket = Some(self.create_new_basket(tree, file));
+                self.basket = Some(self.create_new_basket(tree, file, seek_pdir));
                 self.basket.as_mut().unwrap() // safe because we juste created it
             }
             Some(b) => b,
@@ -229,7 +230,7 @@ impl<'a> WBranch<'a> {
 
                 if sz_new + n as usize >= tbranch.basket_size as usize {
                     self.flush(file)?;
-                    self.basket = Some(self.create_new_basket(tree, file));
+                    self.basket = Some(self.create_new_basket(tree, file, seek_pdir));
                 }
 
                 Some(n)
@@ -239,7 +240,12 @@ impl<'a> WBranch<'a> {
         Ok(ret)
     }
 
-    fn create_new_basket(&mut self, tree: &WriterTree<'_>, f: &RootFile) -> WBasket {
+    fn create_new_basket(
+        &mut self,
+        tree: &WriterTree<'_>,
+        f: &RootFile,
+        seek_pdir: i64,
+    ) -> WBasket {
         trace!(";WBranch.create_new_basket.call:{:?}", true);
         trace!(
             ";WBranch.create_new_basket.b.write_basket:{:?}",
@@ -248,7 +254,15 @@ impl<'a> WBranch<'a> {
         let cycle = self.branch.tbranch_mut().write_basket as i16 + 1;
         let basket_size = self.branch.tbranch_mut().basket_size;
         let offset_len = self.branch.tbranch_mut().entry_offset_len;
-        let basket = Basket::new_from_branch(&self.branch, cycle, basket_size, offset_len, tree, f);
+        let basket = Basket::new_from_branch(
+            &self.branch,
+            cycle,
+            basket_size,
+            offset_len,
+            tree,
+            f,
+            seek_pdir,
+        );
         trace!(";WBranch.create_new_basket.basket:{:?}", basket);
         let n = self.branch.tbranch_mut().write_basket;
         if n > self.branch.tbranch_mut().max_baskets {

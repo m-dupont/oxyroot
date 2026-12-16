@@ -15,7 +15,7 @@ tree.new_branch("energy", (0..100).map(|i| i as f64 * 0.5));
 tree.new_branch("tag", (0..100).map(|i| format!("evt_{i}")));
 tree.new_branch("hits", (0..100).map(|i| vec![i, i + 1]));
 
-tree.write(&mut file)?;
+tree.write(&mut file)?; // or `tree.write_at(&mut file, "a/b/events")?` / `tree.write_in(&mut dir)?`
 file.close()?; // or `file.finish()?;` to consume `file`
 ```
 

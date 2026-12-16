@@ -1,6 +1,6 @@
 # Histograms (`TH1D` & `TAxis`)
 
-`oxyroot` supports reading and writing ROOT 1-D double-precision histograms (`TH1D`, ROOT versions 1–3, `TH1` versions 5–8, `TAxis` versions 6–10) at the top level of a `RootFile`.
+`oxyroot` supports reading and writing ROOT 1-D double-precision histograms (`TH1D`, ROOT versions 1–3, `TH1` versions 5–8, `TAxis` versions 6–10) both at the file root and inside nested `TDirectoryFile` subdirectories.
 
 ## Indexing Convention: 0-Based Interior Bins
 
@@ -27,8 +27,9 @@ h.fill_weight(0.5, 2.5); // automatically enables sumw2 because weight != 1.0
 // Write using h.name(), or a custom key name
 h.write(&mut file)?;
 h.write_as(&mut file, "h1_copy")?;
-// Or via the generic RootFile::put API:
+// Or via the generic RootFile::put API (including subdirectories, created automatically):
 file.put("h1_generic", &h)?;
+file.put("mc/jets/h1", &h)?;
 
 file.close()?;
 ```

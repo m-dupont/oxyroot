@@ -16,6 +16,10 @@ The `TTree` API is iterator-based:
 
 [`TH1D`] (with [`TAxis`]) can be created with uniform or variable binning, filled with unit or weighted entries (with automatic `sumw2` tracking), labeled, written with [`TH1D::write`](TH1D::write) or [`RootFile::put`](RootFile::put), and read back with [`RootFile::get_th1d`](RootFile::get_th1d) or [`RootFile::get`](RootFile::get). Interior bin accessors are 0-based (`0..nbins`), with [`TH1D::underflow`](TH1D::underflow) and [`TH1D::overflow`](TH1D::overflow) exposed separately.
 
+# Subdirectories (`TDirectoryFile`)
+
+Hierarchical paths such as `"mc/jets/pt"` work directly with [`RootFile::get`], [`RootFile::get_tree`], [`RootFile::get_th1d`], [`RootFile::put`], and [`WriterTree::write_at`]. For directory navigation or listing, use [`RootFile::dir`] and [`RootFile::mkdir`] to obtain a [`Directory`] handle.
+
 # Compression
 
 [`RootFile::create`] defaults to [`Compression::Zlib(1)`](Compression::Zlib). Use [`RootFile::create_with_compression`] or [`RootFile::set_compression`] to select [`Compression::None`], [`Compression::Zlib`], [`Compression::Lzma`], [`Compression::Lz4`], or [`Compression::Zstd`].
@@ -229,7 +233,7 @@ pub use rcompress::Error as CompressionError;
 pub use rhist::{TAxis, TH1D};
 pub use riofs::file::RootFile;
 pub use riofs::KeyInfo;
-pub use riofs::{ReadableObject, WritableObject};
+pub use riofs::{Directory, ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
 pub use rtree::tree::reader::ReaderTree;
 

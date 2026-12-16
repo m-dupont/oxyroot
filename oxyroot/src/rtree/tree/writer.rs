@@ -173,6 +173,34 @@ impl<'a> WriterTree<'a> {
     /// - Before writing branches with the argument [StateCallBack::Before](enum.StateCallBack.html)
     /// - Before writing each branch with the argument [StateCallBack::Branch](enum.StateCallBack.html)
     pub fn write(&mut self, file: &mut RootFile) -> crate::Result<()> {
+        self.write_in_dir(file, &[], None)
+    }
+
+    /// Write this tree inside the given [`Directory`](crate::Directory) under
+    /// its own tree name.
+    pub fn write_in(&mut self, dir: &mut crate::Directory<'_>) -> crate::Result<()> {
+        dir.write_tree(self)
+    }
+
+    /// Write this tree at a hierarchical path (e.g. `"a/b/mytree"`),
+    /// creating any missing parent directories and using the final path
+    /// segment as the tree's key name.
+    pub fn write_at(&mut self, file: &mut RootFile, path: &str) -> crate::Result<()> {
+        let (dir_segments, leaf_name) = crate::riofs::file::split_object_path(path)?;
+        self.write_in_dir(file, &dir_segments, Some(leaf_name))
+    }
+
+    pub(crate) fn write_in_dir(
+        &mut self,
+        file: &mut RootFile,
+        dir_path: &[String],
+        name_override: Option<&str>,
+    ) -> crate::Result<()> {
+        if let Some(new_name) = name_override {
+            self.tree.named.name = new_name.to_string();
+        }
+        let seek_pdir = file.ensure_dir_path(dir_path)?;
+
         let mut branchs_done = self
             .tree
             .branches
@@ -190,7 +218,7 @@ impl<'a> WriterTree<'a> {
                 for f in self.callbacks.iter_mut() {
                     f(StateCallBack::Branch(b.name().to_string()));
                 }
-                match b.write(self, file)? {
+                match b.write(self, file, seek_pdir)? {
                     None => *d = true,
                     Some(nbytes) => {
                         tot += nbytes;
@@ -209,7 +237,7 @@ impl<'a> WriterTree<'a> {
 
         trace!(";WriterTree.write_all.entries:{:?}", self.tree.entries);
 
-        self.close(file)?;
+        self.close_in_dir(file, dir_path)?;
         Ok(())
     }
 
@@ -222,21 +250,22 @@ impl<'a> WriterTree<'a> {
     }
 
     /// Called by file close method.
-    fn close(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+    fn close_in_dir(
+        &mut self,
+        file: &mut RootFile,
+        dir_path: &[String],
+    ) -> crate::riofs::Result<()> {
         trace!(";WriterTree.close:{:?}", true);
         self.flush(file)?;
 
-        // let t: ReaderTree = self.into();
-
-        file.put_object(self.tree.named.name(), self)?;
+        let name = self.tree.named.name().to_string();
+        file.put_object_in_dir(dir_path, &name, self)?;
 
         let sis = self.tree.sinfos.take().unwrap();
 
         for si in sis.list().iter() {
             file.add_streamer_info(si.clone());
         }
-
-        // for sis in self.sinfos.take() {}
 
         Ok(())
     }

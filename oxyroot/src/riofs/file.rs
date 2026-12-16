@@ -321,7 +321,7 @@ impl RootFile {
         buf.write_string(&f.id)?;
         buf.write_string(f.title())?;
 
-        f.dir().marshal(&mut buf)?;
+        f.dir_info().marshal(&mut buf)?;
 
         let buf = buf.buffer();
         trace!(";RootFile.create.buf_for_key.len:{:?}", buf.len());
@@ -353,10 +353,24 @@ impl RootFile {
     where
         T: FactoryItemWrite,
     {
-        trace!(";TDirectoryFile.put.name:{:?}", name);
-        if name.contains('/') {
-            return Err(Error::NameContainsSlash(name.to_string()));
+        if name.is_empty() {
+            return self.put_object_in_dir(&[], "", obj);
         }
+        let (dir_segments, leaf_name) = split_object_path(name)?;
+        self.put_object_in_dir(&dir_segments, leaf_name, obj)
+    }
+
+    pub(crate) fn put_object_in_dir<T>(
+        &mut self,
+        dir_path: &[String],
+        name: &str,
+        obj: &T,
+    ) -> Result<()>
+    where
+        T: FactoryItemWrite,
+    {
+        trace!(";TDirectoryFile.put.name:{:?}", name);
+        let seek_pdir = self.ensure_dir_path(dir_path)?;
 
         let name = if name.is_empty() { obj.name() } else { name };
         let title = obj.title();
@@ -366,20 +380,23 @@ impl RootFile {
 
         let mut cycle = 0;
 
-        for key in self.dir().keys().iter() {
-            if key.name() != name {
-                continue;
-            }
-            if key.class_name() != obj.class() {
-                return Err(Error::KeyClassMismatch {
-                    key: key.name().to_string(),
-                    key_class: key.class_name().to_string(),
-                    obj_class: obj.class().to_string(),
-                });
-            }
+        {
+            let target_dir = self.dir_at(dir_path)?;
+            for key in target_dir.keys().iter() {
+                if key.name() != name {
+                    continue;
+                }
+                if key.class_name() != obj.class() {
+                    return Err(Error::KeyClassMismatch {
+                        key: key.name().to_string(),
+                        key_class: key.class_name().to_string(),
+                        obj_class: obj.class().to_string(),
+                    });
+                }
 
-            if key.cycle() > cycle {
-                cycle = key.cycle();
+                if key.cycle() > cycle {
+                    cycle = key.cycle();
+                }
             }
         }
 
@@ -397,12 +414,10 @@ impl RootFile {
             self.add_streamer_info(streamer);
         }
 
-        // trace!(";TDirectoryFile.put.file.sinfos:{:?}", self.sinfos);
-
-        let mut key = Key::new_from_object(name, title, obj.class(), obj, self)?;
+        let mut key = Key::new_from_object_in_dir(name, title, obj.class(), obj, self, seek_pdir)?;
         key.set_cycle(cycle as i16);
         key.write_to_file(self.writer()?)?;
-        self.dir.keys.push(key);
+        self.dir_at_mut(dir_path)?.keys.push(key);
         Ok(())
     }
 
@@ -426,9 +441,10 @@ impl RootFile {
         if self.closed || !matches!(self.inner, RootFileInner::Writer(_)) {
             return Ok(());
         }
-        let mut dir = self.dir().clone();
-        dir.close(self)?;
-        let _ = std::mem::replace(&mut self.dir, dir);
+        let mut dir = std::mem::take(&mut self.dir);
+        let res = dir.close(self);
+        self.dir = dir;
+        res?;
         self.write_streamer_info()?;
         self.write_free_segments()?;
         self.write_header()?;
@@ -456,6 +472,10 @@ impl RootFile {
             RootFileInner::Writer(_) => Err(Error::FileIsOpenedWriteOnly),
             _ => Err(Error::FileIsNotOpened),
         }
+    }
+
+    pub(crate) fn reader_mut_clone(&self) -> Result<RootFileReader> {
+        Ok(self.reader()?.clone())
     }
 
     pub(crate) fn writer(&mut self) -> Result<&mut RootFileWriter> {
@@ -1057,34 +1077,200 @@ impl RootFile {
         Ok(())
     }
 
-    fn get_object(&mut self, name: &str) -> Result<Box<dyn FactoryItemRead>> {
-        let mut reader = self.reader()?.clone();
-        self.dir.get_object(name, &mut reader, Some(&self.sinfos))
-
-        // let a = &(&*self).dir;
-        // let b = self.reader()?;
-        //
-        // a.get_object(name, b, Some(&self.sinfos))
-
-        // Ok(obj)
+    fn dir_at(&self, segments: &[String]) -> Result<&TDirectoryFile> {
+        let mut current = &self.dir;
+        for seg in segments {
+            current = current
+                .subdirs
+                .iter()
+                .find(|d| d.dir().named().name() == seg)
+                .ok_or_else(|| Error::KeyNotInFile {
+                    key: seg.clone(),
+                    file: self.id.clone(),
+                })?;
+        }
+        Ok(current)
     }
 
-    /// Read an object of type `T` stored under key `name` at the file root.
+    fn dir_at_mut(&mut self, segments: &[String]) -> Result<&mut TDirectoryFile> {
+        let file_id = self.id.clone();
+        let mut current = &mut self.dir;
+        for seg in segments {
+            current = current
+                .subdirs
+                .iter_mut()
+                .find(|d| d.dir().named().name() == seg)
+                .ok_or_else(|| Error::KeyNotInFile {
+                    key: seg.clone(),
+                    file: file_id.clone(),
+                })?;
+        }
+        Ok(current)
+    }
+
+    fn resolve_dir_path(&mut self, segments: &[String]) -> Result<()> {
+        if segments.is_empty() {
+            return Ok(());
+        }
+        match &self.inner {
+            RootFileInner::Reader(reader) => {
+                let mut reader = reader.clone();
+                let mut current = &mut self.dir;
+                for seg in segments {
+                    current = current.ensure_subdir_loaded(seg, &mut reader)?;
+                }
+                Ok(())
+            }
+            RootFileInner::Writer(_) => {
+                let file_id = self.id.clone();
+                let mut current = &self.dir;
+                for seg in segments {
+                    if let Some(next) = current
+                        .subdirs
+                        .iter()
+                        .find(|d| d.dir().named().name() == seg)
+                    {
+                        current = next;
+                    } else if let Some(k) = current.keys.iter().find(|k| k.name() == seg) {
+                        return Err(Error::KeyClassMismatch {
+                            key: seg.clone(),
+                            key_class: k.class_name().to_string(),
+                            obj_class: "TDirectoryFile".to_string(),
+                        });
+                    } else {
+                        return Err(Error::KeyNotInFile {
+                            key: seg.clone(),
+                            file: file_id,
+                        });
+                    }
+                }
+                Ok(())
+            }
+            RootFileInner::None => Err(Error::FileIsNotOpened),
+        }
+    }
+
+    pub(crate) fn ensure_dir_path(&mut self, segments: &[String]) -> Result<i64> {
+        self.writer()?;
+        let mut current_seek = self.dir.seek_dir;
+
+        for i in 0..segments.len() {
+            let seg = &segments[i];
+            let parent_path = &segments[..i];
+            let existing = {
+                let parent = self.dir_at(parent_path)?;
+                if let Some(sub) = parent
+                    .subdirs
+                    .iter()
+                    .find(|d| d.dir().named().name() == seg)
+                {
+                    Some(sub.seek_dir)
+                } else if let Some(k) = parent.keys.iter().find(|k| k.name() == seg) {
+                    return Err(Error::KeyClassMismatch {
+                        key: seg.clone(),
+                        key_class: k.class_name().to_string(),
+                        obj_class: "TDirectoryFile".to_string(),
+                    });
+                } else {
+                    None
+                }
+            };
+
+            if let Some(seek) = existing {
+                current_seek = seek;
+                continue;
+            }
+
+            let obj_len = TDirectoryFile::record_size(self.version()) as i32;
+            let mut key = Key::new_in_dir(
+                seg.clone(),
+                seg.clone(),
+                "TDirectoryFile".to_string(),
+                obj_len,
+                self,
+                current_seek,
+            )?;
+
+            let mut subdir = TDirectoryFile::new(seg.clone());
+            subdir.set_title(seg.clone());
+            subdir.n_bytes_name = key.key_len();
+            subdir.seek_dir = key.seek_key();
+            subdir.seek_parent = current_seek;
+
+            let mut buf = WBuffer::new(0);
+            subdir.marshal(&mut buf)?;
+            key.set_buffer(buf.buffer(), false);
+            key.write_to_file(self.writer()?)?;
+
+            current_seek = subdir.seek_dir;
+            let parent = self.dir_at_mut(parent_path)?;
+            parent.keys.push(key);
+            parent.subdirs.push(subdir);
+        }
+
+        Ok(current_seek)
+    }
+
+    fn get_object(&mut self, name: &str) -> Result<Box<dyn FactoryItemRead>> {
+        let (dir_segments, leaf_name) = split_object_path(name)?;
+        self.get_object_in_dir(&dir_segments, leaf_name)
+    }
+
+    fn get_object_in_dir(
+        &mut self,
+        dir_segments: &[String],
+        leaf_name: &str,
+    ) -> Result<Box<dyn FactoryItemRead>> {
+        self.resolve_dir_path(dir_segments)?;
+        let mut reader = self.reader()?.clone();
+        let target_dir = self.dir_at(dir_segments)?;
+        target_dir.get_object(leaf_name, &mut reader, Some(&self.sinfos))
+    }
+
+    /// Open an existing subdirectory at `path` (e.g. `"mc/jets"`).
+    ///
+    /// Returns an error if any segment does not exist or is not a `TDirectoryFile`.
+    pub fn dir(&mut self, path: &str) -> crate::Result<Directory<'_>> {
+        let segments = split_dir_path(path)?;
+        self.resolve_dir_path(&segments)?;
+        Ok(Directory {
+            file: self,
+            path: segments,
+        })
+    }
+
+    /// Create (or open, like `mkdir -p`) a subdirectory at `path` (e.g. `"mc/jets"`).
+    ///
+    /// Creates any missing parent directories and succeeds if the directory
+    /// already exists. Returns an error if the file is read-only or if any path
+    /// segment collides with an existing non-directory key.
+    pub fn mkdir(&mut self, path: &str) -> crate::Result<Directory<'_>> {
+        let segments = split_dir_path(path)?;
+        self.ensure_dir_path(&segments)?;
+        Ok(Directory {
+            file: self,
+            path: segments,
+        })
+    }
+
+    /// Read an object of type `T` stored at `name` (root key or path such as `"a/b/obj"`).
     pub fn get<T: ReadableObject>(&mut self, name: &str) -> crate::Result<T> {
         T::read_from_file(self, name)
     }
 
-    /// Write an object of type `T` under key `name` at the file root.
+    /// Write an object of type `T` at `name` (root key or path such as `"a/b/obj"`).
+    ///
+    /// Any missing parent subdirectories in the path are created automatically.
     pub fn put<T: WritableObject>(&mut self, name: &str, obj: &T) -> crate::Result<()> {
         obj.write_to_file(self, name)
     }
 
-    /// Read a [`TTree`](ReaderTree) stored under key `name` at the file root.
+    /// Read a [`TTree`](ReaderTree) stored at `name` (root key or path such as `"a/b/tree"`).
     pub fn get_tree(&mut self, name: &str) -> crate::Result<ReaderTree> {
         self.get::<ReaderTree>(name)
     }
 
-    /// Read a [`TH1D`](crate::TH1D) histogram stored under key `name` at the file root.
+    /// Read a [`TH1D`](crate::TH1D) histogram stored at `name` (root key or path such as `"a/b/h1"`).
     pub fn get_th1d(&mut self, name: &str) -> crate::Result<crate::TH1D> {
         self.get::<crate::TH1D>(name)
     }
@@ -1098,7 +1284,7 @@ impl RootFile {
     pub fn keys(&self) -> Vec<KeyInfo> {
         self.dir.keys().iter().map(KeyInfo::from).collect()
     }
-    pub(crate) fn dir(&self) -> &TDirectoryFile {
+    pub(crate) fn dir_info(&self) -> &TDirectoryFile {
         &self.dir
     }
     pub(crate) fn mut_dir(&mut self) -> &mut TDirectoryFile {
@@ -1110,7 +1296,7 @@ impl RootFile {
     }
 
     fn title(&self) -> &str {
-        self.dir().dir().named().title()
+        self.dir_info().dir().named().title()
     }
     /// Return the decoded [`Compression`] setting configured on this file, or
     /// `None` if the file header stores a legacy/unknown `fCompress` code.
@@ -1132,6 +1318,134 @@ impl Drop for RootFile {
     }
 }
 
+/// Handle to a ROOT subdirectory (`TDirectoryFile`) inside a [`RootFile`].
+///
+/// Obtained via [`RootFile::dir`] (existing subdirectory), [`RootFile::mkdir`]
+/// (create if missing), [`Directory::dir`], or [`Directory::mkdir`].
+pub struct Directory<'a> {
+    file: &'a mut RootFile,
+    path: Vec<String>,
+}
+
+impl Directory<'_> {
+    /// Return the name of this directory (the final path segment).
+    pub fn name(&self) -> &str {
+        self.path.last().map(String::as_str).unwrap_or("")
+    }
+
+    /// Return the slash-separated path of this directory from the file root.
+    pub fn path(&self) -> String {
+        self.path.join("/")
+    }
+
+    /// Return metadata ([`KeyInfo`]) for all keys stored directly in this directory.
+    pub fn keys(&self) -> Vec<KeyInfo> {
+        self.file
+            .dir_at(&self.path)
+            .map(|d| d.keys().iter().map(KeyInfo::from).collect())
+            .unwrap_or_default()
+    }
+
+    /// Return the key names stored directly in this directory.
+    pub fn keys_name(&self) -> Vec<&str> {
+        self.file
+            .dir_at(&self.path)
+            .map(|d| d.keys().iter().map(|k| k.name()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Open an existing subdirectory relative to this directory.
+    pub fn dir(&mut self, path: &str) -> crate::Result<Directory<'_>> {
+        let mut full = self.path.clone();
+        full.extend(split_dir_path(path)?);
+        self.file.resolve_dir_path(&full)?;
+        Ok(Directory {
+            file: self.file,
+            path: full,
+        })
+    }
+
+    /// Create (or open, like `mkdir -p`) a subdirectory relative to this directory.
+    pub fn mkdir(&mut self, path: &str) -> crate::Result<Directory<'_>> {
+        let mut full = self.path.clone();
+        full.extend(split_dir_path(path)?);
+        self.file.ensure_dir_path(&full)?;
+        Ok(Directory {
+            file: self.file,
+            path: full,
+        })
+    }
+
+    /// Read an object of type `T` from `name` relative to this directory.
+    pub fn get<T: ReadableObject>(&mut self, name: &str) -> crate::Result<T> {
+        let mut full = self.path.clone();
+        let (sub_dirs, leaf) = split_object_path(name)?;
+        full.extend(sub_dirs);
+        T::read_from_file_in_dir(self.file, &full, leaf)
+    }
+
+    /// Read a [`TTree`](ReaderTree) from `name` relative to this directory.
+    pub fn get_tree(&mut self, name: &str) -> crate::Result<ReaderTree> {
+        self.get::<ReaderTree>(name)
+    }
+
+    /// Read a [`TH1D`](crate::TH1D) histogram from `name` relative to this directory.
+    pub fn get_th1d(&mut self, name: &str) -> crate::Result<crate::TH1D> {
+        self.get::<crate::TH1D>(name)
+    }
+
+    /// Write an object of type `T` at `name` relative to this directory.
+    pub fn put<T: WritableObject>(&mut self, name: &str, obj: &T) -> crate::Result<()> {
+        if name.is_empty() {
+            return obj.write_to_file_in_dir(self.file, &self.path, "");
+        }
+        let mut full = self.path.clone();
+        let (sub_dirs, leaf) = split_object_path(name)?;
+        full.extend(sub_dirs);
+        obj.write_to_file_in_dir(self.file, &full, leaf)
+    }
+
+    /// Write a [`WriterTree`](crate::WriterTree) directly into this directory.
+    pub fn write_tree(&mut self, tree: &mut crate::WriterTree<'_>) -> crate::Result<()> {
+        tree.write_in_dir(self.file, &self.path, None)
+    }
+}
+
+pub(crate) fn split_dir_path(path: &str) -> Result<Vec<String>> {
+    let trimmed = path.trim_matches('/');
+    if trimmed.is_empty() {
+        return Err(Error::NameContainsSlash(path.to_string()));
+    }
+    let mut segments = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(Error::NameContainsSlash(path.to_string()));
+        }
+        segments.push(seg.to_string());
+    }
+    Ok(segments)
+}
+
+pub(crate) fn split_object_path(path: &str) -> Result<(Vec<String>, &str)> {
+    let trimmed = path.trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.ends_with('/') {
+        return Err(Error::NameContainsSlash(path.to_string()));
+    }
+    let mut parts: Vec<&str> = trimmed.split('/').collect();
+    let leaf = parts.pop().unwrap();
+    if leaf.is_empty() || leaf == "." || leaf == ".." {
+        return Err(Error::NameContainsSlash(path.to_string()));
+    }
+    let mut dirs = Vec::with_capacity(parts.len());
+    for seg in parts {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(Error::NameContainsSlash(path.to_string()));
+        }
+        dirs.push(seg.to_string());
+    }
+    Ok((dirs, leaf))
+}
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -1141,6 +1455,12 @@ mod sealed {
 pub trait ReadableObject: Sized + sealed::Sealed {
     #[doc(hidden)]
     fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self>;
+    #[doc(hidden)]
+    fn read_from_file_in_dir(
+        file: &mut RootFile,
+        dir_path: &[String],
+        name: &str,
+    ) -> crate::Result<Self>;
 }
 
 /// Marker/dispatch trait for ROOT object types that can be written to a
@@ -1148,6 +1468,13 @@ pub trait ReadableObject: Sized + sealed::Sealed {
 pub trait WritableObject: sealed::Sealed {
     #[doc(hidden)]
     fn write_to_file(&self, file: &mut RootFile, name: &str) -> crate::Result<()>;
+    #[doc(hidden)]
+    fn write_to_file_in_dir(
+        &self,
+        file: &mut RootFile,
+        dir_path: &[String],
+        name: &str,
+    ) -> crate::Result<()>;
 }
 
 impl sealed::Sealed for ReaderTree {}
@@ -1155,6 +1482,25 @@ impl sealed::Sealed for ReaderTree {}
 impl ReadableObject for ReaderTree {
     fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self> {
         let objet = file.get_object(name)?;
+        Self::from_boxed(file, name, objet)
+    }
+
+    fn read_from_file_in_dir(
+        file: &mut RootFile,
+        dir_path: &[String],
+        name: &str,
+    ) -> crate::Result<Self> {
+        let objet = file.get_object_in_dir(dir_path, name)?;
+        Self::from_boxed(file, name, objet)
+    }
+}
+
+impl ReaderTree {
+    fn from_boxed(
+        file: &RootFile,
+        name: &str,
+        objet: Box<dyn FactoryItemRead>,
+    ) -> crate::Result<Self> {
         let actual_class = objet.class().to_string();
         let mut objet: ReaderTree =
             *objet
@@ -1176,6 +1522,21 @@ impl sealed::Sealed for crate::TH1D {}
 impl ReadableObject for crate::TH1D {
     fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self> {
         let objet = file.get_object(name)?;
+        Self::from_boxed(name, objet)
+    }
+
+    fn read_from_file_in_dir(
+        file: &mut RootFile,
+        dir_path: &[String],
+        name: &str,
+    ) -> crate::Result<Self> {
+        let objet = file.get_object_in_dir(dir_path, name)?;
+        Self::from_boxed(name, objet)
+    }
+}
+
+impl crate::TH1D {
+    fn from_boxed(name: &str, objet: Box<dyn FactoryItemRead>) -> crate::Result<Self> {
         let actual_class = objet.class().to_string();
         let objet = objet
             .downcast::<crate::TH1D>()
@@ -1191,6 +1552,21 @@ impl ReadableObject for crate::TH1D {
 impl WritableObject for crate::TH1D {
     fn write_to_file(&self, file: &mut RootFile, name: &str) -> crate::Result<()> {
         file.put_object(name, self)?;
+        if self.has_labels() {
+            if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
+                file.add_streamer_info(si);
+            }
+        }
+        Ok(())
+    }
+
+    fn write_to_file_in_dir(
+        &self,
+        file: &mut RootFile,
+        dir_path: &[String],
+        name: &str,
+    ) -> crate::Result<()> {
+        file.put_object_in_dir(dir_path, name, self)?;
         if self.has_labels() {
             if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
                 file.add_streamer_info(si);
@@ -1516,5 +1892,114 @@ mod tests {
 
         let _ = std::fs::remove_file(&path_close);
         let _ = std::fs::remove_file(&path_finish);
+    }
+
+    #[test]
+    fn subdirectories_roundtrip_dir_mkdir_paths_cycles_and_collisions() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_subdirs_unit_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut f = RootFile::create(&path).expect("create temp RootFile");
+
+            // mkdir -p semantics + idempotency
+            {
+                let mut d = f.mkdir("a/b").expect("mkdir a/b");
+                assert_eq!(d.name(), "b");
+                assert_eq!(d.path(), "a/b");
+                let mut h2 = crate::TH1D::new("h2", "Via dir", 2, 0.0, 2.0);
+                h2.fill(0.5);
+                d.put("h2", &h2).expect("put in dir");
+            }
+            f.mkdir("a/b").expect("idempotent mkdir a/b");
+            f.mkdir("empty").expect("mkdir empty");
+
+            // Hierarchical path put creating missing parents automatically
+            let mut h1 = crate::TH1D::new("h1", "Via path", 2, 0.0, 2.0);
+            h1.fill(1.5);
+            f.put("a/b/h1", &h1).expect("put a/b/h1");
+            // Write a second cycle of h1
+            h1.fill(0.5);
+            f.put("a/b/h1", &h1).expect("put second cycle of a/b/h1");
+
+            // WriterTree via write_in and write_at
+            let mut t1 = crate::WriterTree::new("t1");
+            t1.new_branch("x", vec![1_i32, 2, 3]);
+            {
+                let mut da = f.dir("a").expect("dir a");
+                t1.write_in(&mut da).expect("write_in dir a");
+            }
+            let mut t2 = crate::WriterTree::new("ignored_name");
+            t2.new_branch("y", vec![4.0_f64, 5.0]);
+            t2.write_at(&mut f, "c/d/t2").expect("write_at c/d/t2");
+
+            // Collision: non-directory key used as parent directory
+            let err = f.mkdir("a/b/h1/sub").err().expect("collision must fail");
+            assert!(
+                matches!(
+                    err,
+                    crate::Error::KeyClassMismatch {
+                        ref key_class,
+                        ref obj_class,
+                        ..
+                    } if key_class == "TH1D" && obj_class == "TDirectoryFile"
+                ),
+                "unexpected collision error: {err:?}"
+            );
+
+            f.finish().expect("finish file");
+        }
+
+        {
+            let mut f = RootFile::open(&path).expect("reopen");
+            assert_eq!(f.dir("empty").unwrap().keys().len(), 0);
+
+            {
+                let mut da = f.dir("a").expect("dir a");
+                let db = da.dir("b").expect("sub dir b");
+                assert_eq!(db.name(), "b");
+                assert_eq!(db.keys_name(), vec!["h2", "h1", "h1"]);
+            }
+
+            // Latest cycle vs explicit cycle ;1
+            assert_eq!(f.get_th1d("a/b/h1").unwrap().values(), &[1.0, 1.0]);
+            assert_eq!(f.get_th1d("a/b/h1;1").unwrap().values(), &[0.0, 1.0]);
+            assert_eq!(f.get_th1d("a/b/h1;2").unwrap().values(), &[1.0, 1.0]);
+            assert_eq!(f.get_th1d("a/b/h2").unwrap().values(), &[1.0, 0.0]);
+
+            let t1 = f.get_tree("a/t1").expect("get_tree a/t1");
+            assert_eq!(
+                t1.branch("x")
+                    .unwrap()
+                    .as_iter::<i32>()
+                    .unwrap()
+                    .collect::<Vec<_>>(),
+                vec![1, 2, 3]
+            );
+
+            let mut dc = f.dir("c").unwrap();
+            let mut dd = dc.dir("d").unwrap();
+            let t2 = dd.get_tree("t2").expect("get_tree c/d/t2");
+            assert_eq!(
+                t2.branch("y")
+                    .unwrap()
+                    .as_iter::<f64>()
+                    .unwrap()
+                    .collect::<Vec<_>>(),
+                vec![4.0, 5.0]
+            );
+
+            // Missing directory returns KeyNotFound
+            let err = f.dir("missing/dir").err().expect("missing dir must fail");
+            assert!(
+                matches!(err, crate::Error::KeyNotFound { .. }),
+                "expected KeyNotFound, got {err:?}"
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 }
