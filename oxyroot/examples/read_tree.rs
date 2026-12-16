@@ -8,8 +8,8 @@ fn main() -> oxyroot::Result<()> {
     let path =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/from_uproot/data/simple.root");
 
-    let mut file = RootFile::open(path).expect("cannot open simple.root");
-    let tree = file.get_tree("tree").expect("missing tree");
+    let mut file = RootFile::open(path)?;
+    let tree = file.get_tree("tree")?;
 
     // Print branch names, C++ types, and oxyroot Rust interpretations.
     tree.show();

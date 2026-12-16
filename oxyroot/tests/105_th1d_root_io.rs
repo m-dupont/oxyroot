@@ -295,7 +295,14 @@ fn root_to_oxyroot_mixed_hist_and_tree() -> Result<()> {
 
     let err = f.get_th1d("t_mix").unwrap_err();
     assert!(
-        err.to_string().contains("KeyClassMismatch"),
+        matches!(
+            err,
+            oxyroot::Error::KeyClassMismatch {
+                ref key_class,
+                ref obj_class,
+                ..
+            } if key_class == "TTree" && obj_class == "TH1D"
+        ),
         "expected KeyClassMismatch, got {err:?}"
     );
     Ok(())

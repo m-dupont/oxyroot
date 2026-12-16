@@ -10,8 +10,7 @@ fn main() -> oxyroot::Result<()> {
     ));
 
     {
-        let mut file = RootFile::create_with_compression(&path, Compression::Zstd(5))
-            .expect("cannot create file");
+        let mut file = RootFile::create_with_compression(&path, Compression::Zstd(5))?;
 
         let mut tree = WriterTree::new("events");
         tree.new_branch("id", 0..5_i32);
@@ -19,14 +18,14 @@ fn main() -> oxyroot::Result<()> {
         tree.new_branch("tag", (0..5).map(|i| format!("evt_{i}")));
         tree.new_branch("hits", (0..5).map(|i| vec![i, i * 2]));
 
-        tree.write(&mut file).expect("cannot write tree");
-        file.close().expect("cannot close file");
+        tree.write(&mut file)?;
+        file.close()?;
     }
 
     {
-        let mut file = RootFile::open(&path).expect("cannot open written file");
+        let mut file = RootFile::open(&path)?;
         assert_eq!(file.compression(), Some(Compression::Zstd(5)));
-        let tree = file.get_tree("events").expect("missing tree");
+        let tree = file.get_tree("events")?;
         tree.show();
 
         let ids: Vec<i32> = tree.branch("id").unwrap().as_iter::<i32>()?.collect();

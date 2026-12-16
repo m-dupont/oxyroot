@@ -17,7 +17,6 @@ use crate::rbytes::{Marshaler, StreamerInfoContext};
 use crate::rcont::list::{ReaderList, WriterList};
 use crate::rdict::streamers::db::streamer_info_from;
 use crate::rdict::{Streamer, StreamerInfo, Visitor};
-use crate::riofs;
 use crate::riofs::blocks::{FreeList, FreeSegments};
 use crate::riofs::consts::kStartBigFile;
 use crate::riofs::dir::TDirectoryFile;
@@ -194,7 +193,7 @@ impl RootFile {
     }
 
     /// Open file, use [std::io::BufReader] for reading, so it can only handle local files for now.
-    pub fn open<P>(path: P) -> Result<Self>
+    pub fn open<P>(path: P) -> crate::Result<Self>
     where
         P: AsRef<Path>,
     {
@@ -213,7 +212,7 @@ impl RootFile {
     }
 
     /// Create a new writable ROOT file at `path` (defaulting to [`Compression::Zlib(1)`](Compression::Zlib)).
-    pub fn create<P>(path: P) -> Result<Self>
+    pub fn create<P>(path: P) -> crate::Result<Self>
     where
         P: AsRef<Path>,
     {
@@ -227,10 +226,11 @@ impl RootFile {
     ///
     /// # Errors
     ///
-    /// Returns an error if the compression level is not in `1..=9`
-    /// ([`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel))
-    /// or if the file cannot be created.
-    pub fn create_with_compression<P>(path: P, compression: Compression) -> Result<Self>
+    /// Returns [`crate::Error::Compression`] wrapping
+    /// [`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)
+    /// if the compression level is not in `1..=9`, or [`crate::Error::Io`] if
+    /// the file cannot be created.
+    pub fn create_with_compression<P>(path: P, compression: Compression) -> crate::Result<Self>
     where
         P: AsRef<Path>,
     {
@@ -332,9 +332,10 @@ impl RootFile {
     ///
     /// # Errors
     ///
-    /// Returns an error if the compression level is not in `1..=9`
-    /// ([`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)).
-    pub fn set_compression(&mut self, compression: Compression) -> riofs::Result<()> {
+    /// Returns [`crate::Error::Compression`] wrapping
+    /// [`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)
+    /// if the compression level is not in `1..=9`.
+    pub fn set_compression(&mut self, compression: Compression) -> crate::Result<()> {
         self.header.compression = compression.to_root_code()?;
         Ok(())
     }
@@ -409,7 +410,7 @@ impl RootFile {
     }
 
     /// Flush directory keys, `TStreamerInfo` records, free segments, and the file header to disk.
-    pub fn close(&mut self) -> Result<()> {
+    pub fn close(&mut self) -> crate::Result<()> {
         let mut dir = self.dir().clone();
         dir.close(self)?;
         let _ = std::mem::replace(&mut self.dir, dir);
@@ -1043,22 +1044,22 @@ impl RootFile {
     }
 
     /// Read an object of type `T` stored under key `name` at the file root.
-    pub fn get<T: ReadableObject>(&mut self, name: &str) -> Result<T> {
+    pub fn get<T: ReadableObject>(&mut self, name: &str) -> crate::Result<T> {
         T::read_from_file(self, name)
     }
 
     /// Write an object of type `T` under key `name` at the file root.
-    pub fn put<T: WritableObject>(&mut self, name: &str, obj: &T) -> Result<()> {
+    pub fn put<T: WritableObject>(&mut self, name: &str, obj: &T) -> crate::Result<()> {
         obj.write_to_file(self, name)
     }
 
     /// Read a [`TTree`](ReaderTree) stored under key `name` at the file root.
-    pub fn get_tree(&mut self, name: &str) -> Result<ReaderTree> {
+    pub fn get_tree(&mut self, name: &str) -> crate::Result<ReaderTree> {
         self.get::<ReaderTree>(name)
     }
 
     /// Read a [`TH1D`](crate::TH1D) histogram stored under key `name` at the file root.
-    pub fn get_th1d(&mut self, name: &str) -> Result<crate::TH1D> {
+    pub fn get_th1d(&mut self, name: &str) -> crate::Result<crate::TH1D> {
         self.get::<crate::TH1D>(name)
     }
 
@@ -1105,20 +1106,20 @@ mod sealed {
 /// [`RootFile`] via [`RootFile::get`].
 pub trait ReadableObject: Sized + sealed::Sealed {
     #[doc(hidden)]
-    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self>;
+    fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self>;
 }
 
 /// Marker/dispatch trait for ROOT object types that can be written to a
 /// [`RootFile`] via [`RootFile::put`].
 pub trait WritableObject: sealed::Sealed {
     #[doc(hidden)]
-    fn write_to_file(&self, file: &mut RootFile, name: &str) -> Result<()>;
+    fn write_to_file(&self, file: &mut RootFile, name: &str) -> crate::Result<()>;
 }
 
 impl sealed::Sealed for ReaderTree {}
 
 impl ReadableObject for ReaderTree {
-    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self> {
+    fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self> {
         let objet = file.get_object(name)?;
         let actual_class = objet.class().to_string();
         let mut objet: ReaderTree =
@@ -1139,7 +1140,7 @@ impl ReadableObject for ReaderTree {
 impl sealed::Sealed for crate::TH1D {}
 
 impl ReadableObject for crate::TH1D {
-    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self> {
+    fn read_from_file(file: &mut RootFile, name: &str) -> crate::Result<Self> {
         let objet = file.get_object(name)?;
         let actual_class = objet.class().to_string();
         let objet = objet
@@ -1154,7 +1155,7 @@ impl ReadableObject for crate::TH1D {
 }
 
 impl WritableObject for crate::TH1D {
-    fn write_to_file(&self, file: &mut RootFile, name: &str) -> Result<()> {
+    fn write_to_file(&self, file: &mut RootFile, name: &str) -> crate::Result<()> {
         file.put_object(name, self)?;
         if self.has_labels() {
             if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
@@ -1327,8 +1328,8 @@ mod tests {
     }
 
     /// `RootFile::set_compression` and `RootFile::create_with_compression` must
-    /// return `Err(RCompress(InvalidCompressionLevel(_)))` when given a level
-    /// outside `1..=9`, leaving the current setting (and the filesystem)
+    /// return `Err(Error::Compression(InvalidCompressionLevel(_)))` when given
+    /// a level outside `1..=9`, leaving the current setting (and the filesystem)
     /// untouched. Valid `Compression` variants update both `compression()` and
     /// `raw_compression()`, while unknown raw header codes yield `compression() == None`.
     #[test]
@@ -1349,9 +1350,7 @@ mod tests {
             assert!(
                 matches!(
                     err,
-                    crate::riofs::Error::RCompress(
-                        crate::rcompress::Error::InvalidCompressionLevel(_)
-                    )
+                    crate::Error::Compression(crate::CompressionError::InvalidCompressionLevel(_))
                 ),
                 "{bad:?} -> {err:?}"
             );
@@ -1391,7 +1390,7 @@ mod tests {
         };
         assert!(matches!(
             err,
-            crate::riofs::Error::RCompress(crate::rcompress::Error::InvalidCompressionLevel(20))
+            crate::Error::Compression(crate::CompressionError::InvalidCompressionLevel(20))
         ));
         assert!(
             !bad_path.exists(),

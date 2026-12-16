@@ -19,7 +19,7 @@ struct ParticleView {
     pdg_code: i32,
 }
 
-fn main() {
+fn main() -> oxyroot::Result<()> {
     let path = std::env::temp_dir().join(format!(
         "oxyroot_example_derive_tree_{}.root",
         std::process::id()
@@ -39,21 +39,19 @@ fn main() {
     ];
 
     {
-        let mut file = RootFile::create(&path).expect("cannot create file");
+        let mut file = RootFile::create(&path)?;
         let mut tree = WriterTree::new("particles");
-        Particle::to_tree(input.into_iter(), &mut tree).expect("cannot bind branches");
-        tree.write(&mut file).expect("cannot write tree");
-        file.close().expect("cannot close file");
+        Particle::to_tree(input.into_iter(), &mut tree)?;
+        tree.write(&mut file)?;
+        file.close()?;
     }
 
     {
-        let mut file = RootFile::open(&path).expect("cannot open file");
-        let tree = file.get_tree("particles").expect("missing tree");
+        let mut file = RootFile::open(&path)?;
+        let tree = file.get_tree("particles")?;
         tree.show();
 
-        let read_back: Vec<ParticleView> = ParticleView::from_tree(&tree)
-            .expect("cannot read particles")
-            .collect();
+        let read_back: Vec<ParticleView> = ParticleView::from_tree(&tree)?.collect();
         assert_eq!(read_back.len(), 2);
         assert_eq!(read_back[0].pdg_code, 11);
         assert_eq!(read_back[1].pdg_code, -13);
@@ -61,4 +59,5 @@ fn main() {
     }
 
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }

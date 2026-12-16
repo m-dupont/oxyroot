@@ -167,7 +167,7 @@ impl WriterTree {
     /// registered with [add_callback](#method.add_callback) are called for each new entry:
     /// - Before writing branches with the argument [StateCallBack::Before](enum.StateCallBack.html)
     /// - Before writing each branch with the argument [StateCallBack::Branch](enum.StateCallBack.html)
-    pub fn write(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+    pub fn write(&mut self, file: &mut RootFile) -> crate::Result<()> {
         let mut branchs_done = self
             .tree
             .branches
@@ -204,7 +204,8 @@ impl WriterTree {
 
         trace!(";WriterTree.write_all.entries:{:?}", self.tree.entries);
 
-        self.close(file)
+        self.close(file)?;
+        Ok(())
     }
 
     fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {

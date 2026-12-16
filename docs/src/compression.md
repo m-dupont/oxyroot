@@ -29,7 +29,7 @@ file2.set_compression(Compression::Lz4(4))?;
 
 ## Validation & Interoperability with ROOT `fCompress` Codes
 
-- Levels outside `1..=9` (e.g. `Compression::Zstd(0)` or `Compression::Zstd(12)`) are rejected with `CompressionError::InvalidCompressionLevel` without modifying the current compression setting or creating a file on disk.
+- Levels outside `1..=9` (e.g. `Compression::Zstd(0)` or `Compression::Zstd(12)`) are rejected with `Error::Compression(CompressionError::InvalidCompressionLevel(_))` without modifying the current compression setting or creating a file on disk.
 - To inspect the compression of an opened file:
   - `file.compression()` returns `Option<Compression>` (`None` if the header holds a legacy/unknown `fCompress` code).
   - `file.raw_compression()` returns the raw `i32` header `fCompress` value.

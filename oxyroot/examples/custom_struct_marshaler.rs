@@ -22,7 +22,7 @@ struct RecoEvent {
     primary_vertex: Vertex,
 }
 
-fn main() {
+fn main() -> oxyroot::Result<()> {
     let path = std::env::temp_dir().join(format!(
         "oxyroot_example_marshaler_{}.root",
         std::process::id()
@@ -54,21 +54,22 @@ fn main() {
     ];
 
     {
-        let mut file = RootFile::create(&path).expect("cannot create file");
+        let mut file = RootFile::create(&path)?;
         let mut tree = WriterTree::new("T");
         tree.new_branch("event", events.into_iter());
-        tree.write(&mut file).expect("cannot write tree");
-        file.close().expect("cannot close file");
+        tree.write(&mut file)?;
+        file.close()?;
     }
 
     {
-        let mut file = RootFile::open(&path).expect("cannot open file");
+        let mut file = RootFile::open(&path)?;
         for key in file.keys() {
             println!("Key: {} ({})", key.name(), key.class());
         }
-        let tree = file.get_tree("T").expect("missing tree");
+        let tree = file.get_tree("T")?;
         tree.show();
     }
 
     let _ = std::fs::remove_file(&path);
+    Ok(())
 }

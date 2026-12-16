@@ -20,6 +20,10 @@ The `TTree` API is iterator-based:
 
 [`RootFile::create`] defaults to [`Compression::Zlib(1)`](Compression::Zlib). Use [`RootFile::create_with_compression`] or [`RootFile::set_compression`] to select [`Compression::None`], [`Compression::Zlib`], [`Compression::Lzma`], [`Compression::Lz4`], or [`Compression::Zstd`].
 
+# Error Handling
+
+All public fallible operations return [`Result<T>`](Result) with the unified [`Error`] enum, so `?` works seamlessly across [`RootFile`], [`ReaderTree`], [`WriterTree`], [`Branch`], and [`TH1D`].
+
 # Example: Iter over a branch tree containing `i32` values
 
 ```rust
@@ -257,6 +261,7 @@ pub use rusty::Slice;
 pub use root::traits::Named;
 pub use root::traits::Object;
 
+pub use error::Error;
 pub use error::Result;
 
 /// Derive macro available if oxyroot is built with `features = ["derive"]`.

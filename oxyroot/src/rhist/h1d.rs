@@ -388,12 +388,12 @@ impl TH1D {
     }
 
     /// Write this histogram into `file` under its own [`TH1D::name`].
-    pub fn write(&self, file: &mut RootFile) -> crate::riofs::Result<()> {
+    pub fn write(&self, file: &mut RootFile) -> crate::Result<()> {
         file.put(self.name(), self)
     }
 
     /// Write this histogram into `file` under a custom key `name`.
-    pub fn write_as(&self, file: &mut RootFile, name: &str) -> crate::riofs::Result<()> {
+    pub fn write_as(&self, file: &mut RootFile, name: &str) -> crate::Result<()> {
         file.put(name, self)
     }
 
@@ -454,7 +454,7 @@ mod tests {
     use crate::rcont::list::WriterList;
     use crate::rcont::ArrayD;
     use crate::rhist::TAxis;
-    use crate::riofs::Error;
+    use crate::Error;
     use crate::RootFile;
 
     #[test]
