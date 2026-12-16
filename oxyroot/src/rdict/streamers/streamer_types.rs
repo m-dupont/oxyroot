@@ -406,6 +406,41 @@ impl RVersioner for StreamerObjectAny {
 }
 
 #[derive(Default, Debug, Clone)]
+pub struct StreamerObjectAnyPointer {
+    pub(crate) element: StreamerElement,
+}
+
+impl Unmarshaler for StreamerObjectAnyPointer {
+    fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
+        let hdr = r.read_header(self.class())?;
+
+        ensure_maximum_supported_version(
+            hdr.vers,
+            rvers::STREAMER_OBJECT_ANY_POINTER,
+            self.class(),
+        )?;
+
+        r.read_object(&mut self.element)?;
+        r.check_header(&hdr)?;
+        Ok(())
+    }
+}
+
+impl Marshaler for StreamerObjectAnyPointer {
+    fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+        let hdr = w.write_header(self.class(), Self::rversion(self))?;
+        w.write_object(&self.element)?;
+        w.set_header(hdr)
+    }
+}
+
+impl RVersioner for StreamerObjectAnyPointer {
+    fn rversion(&self) -> i16 {
+        rvers::STREAMER_OBJECT_ANY_POINTER
+    }
+}
+
+#[derive(Default, Debug, Clone)]
 pub struct StreamerBasicPointer {
     pub(crate) element: StreamerElement,
     /// version number of the class with the counter
@@ -628,6 +663,7 @@ factory_all_for_register_impl!(StreamerBasicType, "TStreamerBasicType");
 factory_all_for_register_impl!(StreamerObject, "TStreamerObject");
 factory_all_for_register_impl!(StreamerObjectPointer, "TStreamerObjectPointer");
 factory_all_for_register_impl!(StreamerObjectAny, "TStreamerObjectAny");
+factory_all_for_register_impl!(StreamerObjectAnyPointer, "TStreamerObjectAnyPointer");
 factory_all_for_register_impl!(StreamerBasicPointer, "TStreamerBasicPointer");
 factory_all_for_register_impl!(StreamerSTL, "TStreamerSTL");
 factory_all_for_register_impl!(StreamerSTLstring, "TStreamerSTLstring");

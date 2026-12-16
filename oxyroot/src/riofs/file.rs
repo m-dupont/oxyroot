@@ -336,7 +336,7 @@ impl RootFile {
         Ok(())
     }
 
-    pub(crate) fn put<T>(&mut self, name: &str, obj: &T) -> Result<()>
+    pub(crate) fn put_object<T>(&mut self, name: &str, obj: &T) -> Result<()>
     where
         T: FactoryItemWrite,
     {
@@ -922,6 +922,17 @@ impl RootFile {
                             }
                         }
                     }
+                    Streamer::ObjectAnyPointer(o) => {
+                        let ename = o.element.ename.trim_end_matches('*').to_string();
+                        if !is_core_type(&ename)
+                            && !is_cxx_builtin(&ename)
+                            && !self.sinfos.list().iter().any(|si| si.name() == ename)
+                        {
+                            if let Some(si) = DBSTREAMER.get(&ename, -1) {
+                                pending.push(si);
+                            }
+                        }
+                    }
                     Streamer::ObjectPointer(o) => {
                         let tname = o.element.ename.trim_end_matches('*').to_string();
                         let d = DepsType {
@@ -1027,13 +1038,24 @@ impl RootFile {
         // Ok(obj)
     }
 
-    pub fn get_tree(&mut self, name: &str) -> Result<ReaderTree> {
-        let objet = self.get_object(name)?;
-        let mut objet: ReaderTree = *objet.downcast::<ReaderTree>().expect("");
+    /// Read an object of type `T` stored under key `name` at the file root.
+    pub fn get<T: ReadableObject>(&mut self, name: &str) -> Result<T> {
+        T::read_from_file(self, name)
+    }
 
-        objet.set_reader(Some(self.reader()?.clone()));
-        objet.set_streamer_info(self.sinfos.clone());
-        Ok(objet)
+    /// Write an object of type `T` under key `name` at the file root.
+    pub fn put<T: WritableObject>(&mut self, name: &str, obj: &T) -> Result<()> {
+        obj.write_to_file(self, name)
+    }
+
+    /// Read a [`TTree`](ReaderTree) stored under key `name` at the file root.
+    pub fn get_tree(&mut self, name: &str) -> Result<ReaderTree> {
+        self.get::<ReaderTree>(name)
+    }
+
+    /// Read a [`TH1D`](crate::TH1D) histogram stored under key `name` at the file root.
+    pub fn get_th1d(&mut self, name: &str) -> Result<crate::TH1D> {
+        self.get::<crate::TH1D>(name)
     }
 
     pub fn keys_name(&self) -> impl Iterator<Item = &str> {
@@ -1059,6 +1081,74 @@ impl RootFile {
     }
     pub fn compression(&self) -> i32 {
         self.header.compression()
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Marker/dispatch trait for ROOT object types that can be read from a
+/// [`RootFile`] via [`RootFile::get`].
+pub trait ReadableObject: Sized + sealed::Sealed {
+    #[doc(hidden)]
+    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self>;
+}
+
+/// Marker/dispatch trait for ROOT object types that can be written to a
+/// [`RootFile`] via [`RootFile::put`].
+pub trait WritableObject: sealed::Sealed {
+    #[doc(hidden)]
+    fn write_to_file(&self, file: &mut RootFile, name: &str) -> Result<()>;
+}
+
+impl sealed::Sealed for ReaderTree {}
+
+impl ReadableObject for ReaderTree {
+    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self> {
+        let objet = file.get_object(name)?;
+        let actual_class = objet.class().to_string();
+        let mut objet: ReaderTree =
+            *objet
+                .downcast::<ReaderTree>()
+                .map_err(|_| Error::KeyClassMismatch {
+                    key: name.to_string(),
+                    key_class: actual_class,
+                    obj_class: "TTree".to_string(),
+                })?;
+
+        objet.set_reader(Some(file.reader()?.clone()));
+        objet.set_streamer_info(file.sinfos.clone());
+        Ok(objet)
+    }
+}
+
+impl sealed::Sealed for crate::TH1D {}
+
+impl ReadableObject for crate::TH1D {
+    fn read_from_file(file: &mut RootFile, name: &str) -> Result<Self> {
+        let objet = file.get_object(name)?;
+        let actual_class = objet.class().to_string();
+        let objet = objet
+            .downcast::<crate::TH1D>()
+            .map_err(|_| Error::KeyClassMismatch {
+                key: name.to_string(),
+                key_class: actual_class,
+                obj_class: "TH1D".to_string(),
+            })?;
+        Ok(*objet)
+    }
+}
+
+impl WritableObject for crate::TH1D {
+    fn write_to_file(&self, file: &mut RootFile, name: &str) -> Result<()> {
+        file.put_object(name, self)?;
+        if self.has_labels() {
+            if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
+                file.add_streamer_info(si);
+            }
+        }
+        Ok(())
     }
 }
 

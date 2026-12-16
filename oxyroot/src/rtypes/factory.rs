@@ -178,6 +178,7 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     use crate::rdict::streamers::streamer_types::StreamerBasicType;
     use crate::rdict::streamers::streamer_types::StreamerObject;
     use crate::rdict::streamers::streamer_types::StreamerObjectAny;
+    use crate::rdict::streamers::streamer_types::StreamerObjectAnyPointer;
     use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
     use crate::rdict::streamers::streamer_types::StreamerString;
     use crate::rdict::StreamerInfo;
@@ -194,6 +195,7 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     StreamerObject::register(&mut f);
     StreamerObjectPointer::register(&mut f);
     StreamerObjectAny::register(&mut f);
+    StreamerObjectAnyPointer::register(&mut f);
     StreamerBasicPointer::register(&mut f);
     crate::rdict::streamers::streamer_types::StreamerSTL::register(&mut f);
     crate::rdict::streamers::streamer_types::StreamerSTLstring::register(&mut f);
@@ -201,6 +203,10 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     crate::rbase::AttLine::register(&mut f);
     crate::rbase::AttFill::register(&mut f);
     crate::rbase::AttMarker::register(&mut f);
+    crate::rbase::AttAxis::register(&mut f);
+    crate::rcont::list::ReaderHashList::register(&mut f);
+    crate::rhist::TAxis::register(&mut f);
+    crate::rhist::TH1D::register(&mut f);
     crate::rtree::tree::ReaderTree::register(&mut f);
     crate::rtree::branch::TBranch::register(&mut f);
     crate::rtree::branch::TBranchElement::register(&mut f);

@@ -27,6 +27,7 @@ pub(crate) enum Streamer {
     BasicType(StreamerBasicType),
     BasicPointer(StreamerBasicPointer),
     ObjectAny(StreamerObjectAny),
+    ObjectAnyPointer(StreamerObjectAnyPointer),
     Stl(StreamerSTL),
     Base(StreamerBase),
     Object(StreamerObject),
@@ -58,6 +59,9 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
             "TStreamerObjectAny" => {
                 Streamer::ObjectAny(*value.downcast::<StreamerObjectAny>().unwrap())
             }
+            "TStreamerObjectAnyPointer" => {
+                Streamer::ObjectAnyPointer(*value.downcast::<StreamerObjectAnyPointer>().unwrap())
+            }
             _ => {
                 return Err(Misc(format!(
                     "Unknow type or write code for {}",
@@ -77,6 +81,7 @@ impl Streamer {
             Streamer::BasicType(a) => a.element.name(),
             Streamer::BasicPointer(a) => a.element.name(),
             Streamer::ObjectAny(a) => a.element.name(),
+            Streamer::ObjectAnyPointer(a) => a.element.name(),
             Streamer::Stl(a) => a.element.name(),
             Streamer::Base(a) => a.element.name(),
             Streamer::Object(a) => a.element.name(),
@@ -93,6 +98,7 @@ impl Streamer {
             Streamer::BasicType(a) => &a.element,
             Streamer::BasicPointer(a) => &a.element,
             Streamer::ObjectAny(a) => &a.element,
+            Streamer::ObjectAnyPointer(a) => &a.element,
             Streamer::Stl(a) => &a.element,
             Streamer::Base(a) => &a.element,
             Streamer::Object(a) => &a.element,
@@ -113,6 +119,7 @@ impl Marshaler for Streamer {
             Streamer::BasicType(a) => a.marshal(w),
             Streamer::BasicPointer(a) => a.marshal(w),
             Streamer::ObjectAny(a) => a.marshal(w),
+            Streamer::ObjectAnyPointer(a) => a.marshal(w),
             Streamer::Stl(a) => a.marshal(w),
             Streamer::Base(a) => a.marshal(w),
             Streamer::Object(a) => a.marshal(w),
@@ -129,6 +136,7 @@ impl Object for Streamer {
             Streamer::BasicType(_) => "TStreamerBasicType",
             Streamer::BasicPointer(_) => "TStreamerBasicPointer",
             Streamer::ObjectAny(_) => "TStreamerObjectAny",
+            Streamer::ObjectAnyPointer(_) => "TStreamerObjectAnyPointer",
             Streamer::Stl(_) => "TStreamerSTL",
             Streamer::Base(_) => "TStreamerBase",
             Streamer::Object(_) => "TStreamerObject",
@@ -158,6 +166,7 @@ impl RVersioner for Streamer {
             Streamer::BasicType(a) => a.rversion(),
             Streamer::BasicPointer(a) => a.rversion(),
             Streamer::ObjectAny(a) => a.rversion(),
+            Streamer::ObjectAnyPointer(a) => a.rversion(),
             Streamer::Stl(a) => a.rversion(),
             Streamer::Base(a) => a.rversion(),
             Streamer::Object(a) => a.rversion(),
@@ -534,6 +543,14 @@ where
                 self.run(depth + 1, &si)?
                 // itt.push(Box::new(X));
             }
+            Streamer::ObjectAnyPointer(se) => {
+                let tname = se.element.ename.trim_end_matches('*');
+                let si = match crate::rdict::streamers::db::try_streamer_info(tname, -1) {
+                    Ok(si) => si,
+                    Err(_) => return Ok(()),
+                };
+                self.run(depth + 1, &si)?
+            }
             Streamer::Stl(stl) => {
                 match &stl.vtype {
                     ESTLType::STLvector => {
@@ -576,7 +593,7 @@ where
 
 #[derive(Default, Debug)]
 pub(crate) struct StreamerElement {
-    named: rbase::Named,
+    pub(crate) named: rbase::Named,
     etype: rmeta::Enum,
     // element type
     /// size of element
@@ -818,7 +835,8 @@ pub use error::Error;
 use streamers::streamer_types;
 use streamers::streamer_types::{
     StreamerBase, StreamerBasicPointer, StreamerBasicType, StreamerObject, StreamerObjectAny,
-    StreamerObjectPointer, StreamerSTL, StreamerSTLstring, StreamerString,
+    StreamerObjectAnyPointer, StreamerObjectPointer, StreamerSTL, StreamerSTLstring,
+    StreamerString,
 };
 
 #[cfg(test)]

@@ -51,8 +51,28 @@ fn main() {
             k.name(),
             k.title()
         );
-        println!("> Data in {}:", k.name());
-        let tree = f.get_tree(k.name()).unwrap();
-        tree.show();
+        match k.class() {
+            "TTree" => {
+                println!("> Data in {}:", k.name());
+                let tree = f.get_tree(k.name()).unwrap();
+                tree.show();
+            }
+            "TH1D" => {
+                let hist = f.get_th1d(k.name()).unwrap();
+                let ax = hist.xaxis();
+                println!(
+                    "> TH1D '{}': nbins={}, range=[{}, {}], entries={}, mean={}, std_dev={}, integral={}",
+                    hist.name(),
+                    hist.nbins(),
+                    ax.xmin(),
+                    ax.xmax(),
+                    hist.entries(),
+                    hist.mean(),
+                    hist.std_dev(),
+                    hist.integral(),
+                );
+            }
+            _ => {}
+        }
     }
 }

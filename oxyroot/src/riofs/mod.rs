@@ -10,3 +10,4 @@ pub(crate) use key::Key;
 
 pub use error::Error;
 pub use error::Result;
+pub use file::{ReadableObject, WritableObject};

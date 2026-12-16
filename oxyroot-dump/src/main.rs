@@ -1,5 +1,5 @@
 use clap::Parser;
-use oxyroot::{Branch, RBuffer, SizedSlice, Unmarshaler, UnmarshalerInto};
+use oxyroot::{Branch, Named, Object, RBuffer, SizedSlice, Unmarshaler, UnmarshalerInto};
 use oxyroot::{RootFile, Slice};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
@@ -1611,14 +1611,19 @@ fn main() {
     }
 
     let mut f = RootFile::open(file).unwrap();
-    let keys = f
-        .keys_name()
-        .map(|s| s.to_string())
-        .collect::<Vec<String>>();
+    let keys = f.keys();
 
-    for trees in keys {
-        println!(">>> tree: {:?}", trees);
-        let tree = f.get_tree(&trees).unwrap();
+    for key in keys {
+        if key.class() != "TTree" {
+            println!(
+                ">>> skipping non-TTree key {:?} (class={:?})",
+                key.name(),
+                key.class()
+            );
+            continue;
+        }
+        println!(">>> tree: {:?}", key.name());
+        let tree = f.get_tree(key.name()).unwrap();
         tree.show();
 
         let mut zip = ZiperDumperBranch::new(&tree);

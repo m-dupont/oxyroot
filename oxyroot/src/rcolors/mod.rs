@@ -20,7 +20,7 @@ impl std::error::Error for Error {}
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Color {
     Named(ColorNamed),
     Int(i16),
@@ -48,7 +48,7 @@ impl Color {
     }
 }
 
-#[derive(FromPrimitive, ToPrimitive, Default, Debug)]
+#[derive(FromPrimitive, ToPrimitive, Default, Debug, Clone)]
 pub enum ColorNamed {
     #[default]
     White = 0,

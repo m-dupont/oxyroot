@@ -1,7 +1,7 @@
 /// ROOT version
 pub const ROOT: i32 = 63002;
 
-pub const _ATT_AXIS: i16 = 4;
+pub const ATT_AXIS: i16 = 4;
 // ROOT version for TAttAxis
 pub const ATT_FILL: i16 = 2;
 // ROOT version for TAttFill
@@ -42,7 +42,6 @@ pub const UUID: i16 = 1;
 #[allow(dead_code)]
 pub const STRING: i16 = 2;
 // ROOT version for TString
-#[allow(dead_code)]
 pub const ARRAY: i16 = 1;
 // ROOT version for TArray
 #[allow(dead_code)]
@@ -58,7 +57,8 @@ pub const ARRAY_C: i16 = 1;
 // // ROOT version for TArrayL64
 // pub const ARRAY_F: i16 = 1;
 // // ROOT version for TArrayF
-// pub const ARRAY_D: i16 = 1;
+// ROOT version for TArrayD
+pub const ARRAY_D: i16 = 1;
 // // ROOT version for TArrayD
 // pub const BITS: i16 = 1;
 // // ROOT version for TBits
@@ -69,7 +69,8 @@ pub const CLONES_ARRAY: i16 = 4;
 // ROOT version for TClonesArray
 /// ROOT version for TList
 pub const LIST: i16 = 5;
-// HashList                 = 0  // ROOT version for THashList
+/// ROOT version for THashList
+pub const HASH_LIST: i16 = 0;
 // HashTable                = 0  // ROOT version for THashTable
 // Map                      = 3  // ROOT version for TMap
 /// ROOT version for TObjArray
@@ -107,7 +108,8 @@ pub const STREAMER_OBJECT: i16 = 2;
 pub const STREAMER_OBJECT_POINTER: i16 = 2;
 /// ROOT version for TStreamerObjectAny
 pub const STREAMER_OBJECT_ANY: i16 = 2;
-// StreamerObjectAnyPointer = 1  // ROOT version for TStreamerObjectAnyPointer
+/// ROOT version for TStreamerObjectAnyPointer
+pub const STREAMER_OBJECT_ANY_POINTER: i16 = 1;
 /// ROOT version for TStreamerString
 pub const STREAMER_STRING: i16 = 2;
 /// ROOT version for TStreamerSTL
@@ -115,7 +117,8 @@ pub const STREAMER_STL: i16 = 3;
 /// ROOT version for TStreamerSTLstring
 pub const STREAMER_STLSTRING: i16 = 2;
 // StreamerArtificial       = 0  // ROOT version for TStreamerArtificial
-// Axis                     = 10 // ROOT version for TAxis
+/// ROOT version for TAxis
+pub const AXIS: i16 = 10;
 // ConfidenceLevel          = 1  // ROOT version for TConfidenceLevel
 // Efficiency               = 2  // ROOT version for TEfficiency
 // F1                       = 12 // ROOT version for TF1
@@ -128,9 +131,11 @@ pub const STREAMER_STLSTRING: i16 = 2;
 // GraphErrors              = 3  // ROOT version for TGraphErrors
 // GraphAsymmErrors         = 3  // ROOT version for TGraphAsymmErrors
 // GraphMultiErrors         = 1  // ROOT version for TGraphMultiErrors
-// H1                       = 8  // ROOT version for TH1
+/// ROOT version for TH1
+pub const H1: i16 = 8;
 // H1C                      = 3  // ROOT version for TH1C
-// H1D                      = 3  // ROOT version for TH1D
+/// ROOT version for TH1D
+pub const H1D: i16 = 3;
 // H1F                      = 3  // ROOT version for TH1F
 // H1I                      = 3  // ROOT version for TH1I
 // H1K                      = 2  // ROOT version for TH1K

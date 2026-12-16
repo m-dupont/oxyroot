@@ -7,6 +7,7 @@ use crate::{rvers, Marshaler};
 
 use crate::rcolors::{Color, ColorNamed};
 
+#[derive(Debug, Clone)]
 pub(crate) struct AttLine {
     color: Color,
     style: i16,

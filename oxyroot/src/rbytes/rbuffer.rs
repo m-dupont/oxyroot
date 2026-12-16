@@ -1,5 +1,5 @@
 use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag, kNullTag};
-use crate::rbytes::rbuffer::RBufferRefsItem::Func;
+use crate::rbytes::rbuffer::RBufferRefsItem::{Func, SkippedClass};
 use crate::rbytes::Error;
 use crate::rbytes::Error::Misc;
 use crate::rbytes::Result;
@@ -109,6 +109,7 @@ impl<'a> Read for Rbuff<'a> {
 #[derive(Debug)]
 pub(crate) enum RBufferRefsItem {
     Func(FactoryBuilderValue),
+    SkippedClass(String),
     // Obj(&'a Box<dyn FactoryItem>),
 }
 
@@ -287,6 +288,87 @@ impl<'a> RBuffer<'a> {
     }
 
     pub(crate) fn read_object_any_into(&mut self) -> Result<Option<Box<dyn FactoryItemRead>>> {
+        self.read_object_any_impl(false)
+    }
+
+    pub(crate) fn read_object_any_or_skip(&mut self) -> Result<Option<Box<dyn FactoryItemRead>>> {
+        self.read_object_any_impl(true)
+    }
+
+    pub(crate) fn skip_object_any(&mut self) -> Result<()> {
+        let bcnt = self.read_u32()?;
+        let mut vers = 0;
+        let tag: u32;
+        let mut start = 0;
+
+        if (bcnt as i64) & kByteCountMask == 0 || (bcnt as i64) == kNewClassTag {
+            tag = bcnt;
+        } else {
+            vers = 1;
+            start = self.pos();
+            tag = self.read_u32()?;
+        }
+
+        let tag64 = tag as i64;
+        if tag64 & kClassMask == 0 {
+            if tag64 == kNullTag {
+                return Ok(());
+            }
+            if tag == 1 {
+                return Err(Misc(
+                    "rbytes: tag == 1 means 'self'; not implemented yet".to_string(),
+                ));
+            }
+            if vers > 0 {
+                let end_pos = start + ((bcnt as i64) & !kByteCountMask);
+                self.skip_to_end_pos(end_pos)?;
+            }
+            return Ok(());
+        }
+
+        if tag64 == kNewClassTag {
+            let cname = self.read_cstring(80)?;
+            if vers > 0 {
+                let ref_item = match rtypes::FACTORY.get(cname) {
+                    Ok(fct) => Func(*fct),
+                    Err(_) => SkippedClass(cname.to_string()),
+                };
+                self.refs.insert(start + kMapOffset, ref_item);
+                let end_pos = start + ((bcnt as i64) & !kByteCountMask);
+                return self.skip_to_end_pos(end_pos);
+            }
+            return Err(Misc(format!(
+                "rbytes: cannot skip class '{}' without byte count",
+                cname
+            )));
+        }
+
+        if vers > 0 {
+            let end_pos = start + ((bcnt as i64) & !kByteCountMask);
+            return self.skip_to_end_pos(end_pos);
+        }
+
+        Err(Misc(
+            "rbytes: cannot skip object reference without byte count".to_string(),
+        ))
+    }
+
+    fn skip_to_end_pos(&mut self, end_pos: i64) -> Result<()> {
+        let cur = self.pos();
+        let max_pos = self.offset as i64 + self.r.p.len() as i64;
+        if end_pos < cur || end_pos > max_pos {
+            return Err(Misc(format!(
+                "rbytes: invalid skip end position {end_pos} (cur={cur}, max={max_pos})"
+            )));
+        }
+        self.set_pos(end_pos);
+        Ok(())
+    }
+
+    fn read_object_any_impl(
+        &mut self,
+        skip_unknown: bool,
+    ) -> Result<Option<Box<dyn FactoryItemRead>>> {
         let _beg = self.pos();
         // if (_beg == 868) {
         //     panic!(";rbuffer.ReadObjectAny.beg: {}", _beg);
@@ -306,6 +388,12 @@ impl<'a> RBuffer<'a> {
             start = self.pos();
             tag = self.read_u32()?;
         }
+
+        let end_pos = if vers > 0 {
+            Some(start + ((bcnt as i64) & !kByteCountMask))
+        } else {
+            None
+        };
 
         trace!(";rbuffer.ReadObjectAny.a{}.tag: {}", _beg, tag);
 
@@ -379,7 +467,20 @@ impl<'a> RBuffer<'a> {
             );
 
             // trace!("cname = {}", cname);
-            let fct = rtypes::FACTORY.get(cname)?;
+            let fct = match rtypes::FACTORY.get(cname) {
+                Ok(fct) => fct,
+                Err(e) => {
+                    if skip_unknown {
+                        if let Some(end) = end_pos {
+                            self.refs
+                                .insert(start + kMapOffset, SkippedClass(cname.to_string()));
+                            self.skip_to_end_pos(end)?;
+                            return Ok(None);
+                        }
+                    }
+                    return Err(e.into());
+                }
+            };
 
             if vers > 0 {
                 trace!(
@@ -427,7 +528,19 @@ impl<'a> RBuffer<'a> {
             // trace!(";rbuffer.ReadObjectAny.default.{}.uref: {}", tag64, uref);
 
             let fct = match self.refs.get(&uref) {
-                Some(fct) => fct,
+                Some(Func(fct)) => fct,
+                Some(SkippedClass(cname)) => {
+                    if skip_unknown {
+                        if let Some(end) = end_pos {
+                            self.skip_to_end_pos(end)?;
+                            return Ok(None);
+                        }
+                    }
+                    return Err(Misc(format!(
+                        "rbytes: class '{}' is not registered in factory",
+                        cname
+                    )));
+                }
                 None => {
                     return Err(Misc(format!(
                         "rbytes: unknown factory reference tag {}",
@@ -435,14 +548,6 @@ impl<'a> RBuffer<'a> {
                     )));
                 }
             };
-
-            // let fct = if let Func(fct) = fct {
-            //     fct
-            // } else {
-            //     unimplemented!()
-            // };
-
-            let Func(fct) = fct;
 
             let mut obj: Box<dyn rtypes::FactoryItemRead> = fct();
             self.read_boxed_object(&mut obj)?;

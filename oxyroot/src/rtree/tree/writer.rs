@@ -222,7 +222,7 @@ impl WriterTree {
 
         // let t: ReaderTree = self.into();
 
-        file.put(self.tree.named.name(), self)?;
+        file.put_object(self.tree.named.name(), self)?;
 
         let sis = self.tree.sinfos.take().unwrap();
 

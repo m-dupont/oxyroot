@@ -1,3 +1,4 @@
+mod attaxis;
 mod attfill;
 mod attline;
 mod attmarker;
@@ -6,6 +7,7 @@ pub(crate) mod named;
 mod object;
 mod objstring;
 
+pub(crate) use attaxis::AttAxis;
 pub(crate) use attfill::AttFill;
 pub(crate) use attline::AttLine;
 pub(crate) use attmarker::AttMarker;

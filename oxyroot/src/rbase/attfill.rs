@@ -7,7 +7,7 @@ use crate::{factory_all_for_register_impl, Marshaler};
 
 use crate::rcolors::Color;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct AttFill {
     color: Color,
     style: i16,

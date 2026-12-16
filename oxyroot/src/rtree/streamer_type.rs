@@ -121,6 +121,7 @@ pub(crate) fn header_bytes_from_type(
             Streamer::BasicType(_) => {}
             Streamer::BasicPointer(_) => {}
             Streamer::ObjectAny(_) => {}
+            Streamer::ObjectAnyPointer(_) => {}
             Streamer::Stl(_) => {}
             Streamer::Base(_) => {}
             Streamer::Object(_) => {}

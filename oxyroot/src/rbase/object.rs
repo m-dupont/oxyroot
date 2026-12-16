@@ -15,6 +15,14 @@ impl Object {
     fn test_bits(&self, bits: u32) -> bool {
         self.bits & bits != 0
     }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.id
+    }
+
+    pub(crate) fn set_id(&mut self, id: u32) {
+        self.id = id;
+    }
 }
 impl traits::Object for Object {
     fn class(&self) -> &'_ str {

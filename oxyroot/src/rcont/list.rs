@@ -2,7 +2,8 @@ use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{
-    ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, Unmarshaler,
+    ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, RVersioner,
+    Unmarshaler,
 };
 use crate::root::traits;
 use crate::root::traits::Object;
@@ -62,6 +63,52 @@ impl ReaderList {
         let v = &self.objs[i].downcast_ref::<T>().unwrap();
         v
     }
+
+    /// Unmarshal a `TList` while skipping any item whose class is not
+    /// registered in `FACTORY` (e.g. `TF1` or `TPaveStats` inside `TH1::fFunctions`).
+    pub(crate) fn unmarshal_tolerant(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
+        self.unmarshal_list_body(r, true)
+    }
+
+    fn unmarshal_list_body(
+        &mut self,
+        r: &mut RBuffer,
+        skip_unknown: bool,
+    ) -> crate::rbytes::Result<()> {
+        let hdr = r.read_header(self.class())?;
+
+        ensure_maximum_supported_version(hdr.vers, rvers::LIST, self.class())?;
+        ensure_minimum_supported_version(hdr.vers, 3, self.class())?;
+
+        r.read_object(&mut self.obj)?;
+
+        self.name = Some(r.read_string()?.to_string());
+        let size = r.read_i32()?;
+
+        for _ in 0..size {
+            let obj = if skip_unknown {
+                r.read_object_any_or_skip()?
+            } else {
+                r.read_object_any_into()?
+            };
+            if let Some(obj) = obj {
+                self.objs.push(obj);
+            }
+
+            let nch = r.read_u8()?;
+            let nbig = if hdr.vers > 4 && nch == 255 {
+                r.read_i32()? as usize
+            } else {
+                nch as usize
+            };
+            if nbig > 0 {
+                let _opt = r.read_array_u8(nbig)?;
+            }
+        }
+
+        r.check_header(&hdr)?;
+        Ok(())
+    }
 }
 
 impl traits::Object for ReaderList {
@@ -84,34 +131,7 @@ impl traits::Object for WriterList<'_> {
 
 impl Unmarshaler for ReaderList {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
-        let hdr = r.read_header(self.class())?;
-
-        ensure_maximum_supported_version(hdr.vers, rvers::LIST, self.class())?;
-
-        ensure_minimum_supported_version(hdr.vers, 3, self.class())?;
-
-        r.read_object(&mut self.obj)?;
-
-        self.name = Some(r.read_string()?.to_string());
-        let size = r.read_i32()?;
-
-        for _ in 0..size {
-            let obj = r.read_object_any_into()?.expect("something is wrong");
-            self.objs.push(obj);
-
-            let n = r.read_u8()?;
-
-            if n > 0 {
-                unimplemented!()
-            }
-
-            // todo!()
-        }
-
-        r.check_header(&hdr)?;
-        Ok(())
-
-        // ensure!()
+        self.unmarshal_list_body(r, false)
     }
 }
 
@@ -154,31 +174,155 @@ impl FactoryBuilder for ReaderList {
     }
 }
 
+fn marshal_list_body<'a, I>(
+    class: &str,
+    obj: &rbase::Object,
+    name: Option<&String>,
+    len: usize,
+    items: I,
+    w: &mut WBuffer,
+) -> crate::rbytes::Result<i64>
+where
+    I: Iterator<Item = (&'a dyn FactoryItemWrite, RefKey)>,
+{
+    let beg = w.pos();
+    let hdr = w.write_header(class, rvers::LIST)?;
+    obj.marshal(w)?;
+    w.write_string(name.map(String::as_str).unwrap_or(""))?;
+    w.write_i32(len as i32)?;
+
+    for (item, addr) in items {
+        w.write_object_any(item, addr)?;
+        w.write_string("")?;
+    }
+
+    w.set_header(hdr)?;
+    Ok(w.pos() - beg)
+}
+
 impl Marshaler for WriterList<'_> {
     fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
         trace!(";List.marshal.call.w.pos:{:?}", w.pos());
-        let beg = w.pos();
+        marshal_list_body(
+            self.class(),
+            &self.obj,
+            self.name.as_ref(),
+            self.objs.len(),
+            self.objs.iter().map(|&(o, k)| (o, k)),
+            w,
+        )
+    }
+}
 
-        let hdr = w.write_header(self.class(), rvers::LIST)?;
+/// Reader wrapper for ROOT's `THashList` (serialized identically to `TList`).
+#[derive(Default)]
+pub struct ReaderHashList(ReaderList);
 
-        self.obj.marshal(w)?;
+impl ReaderHashList {
+    pub fn new() -> Self {
+        Self(ReaderList::new())
+    }
 
-        w.write_string(self.name.as_ref().unwrap_or(&String::new()))?;
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
 
-        w.write_i32(self.objs.len() as i32)?;
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 
-        trace!(";List.marshal.buf.value:{:?}", w.p());
-        for (obj, addr) in self.objs.iter() {
-            trace!(";List.marshal.buf.pos:{:?}", w.pos());
-            w.write_object_any(*obj, *addr)?;
-            w.write_string("")?;
+    pub fn remove(&mut self, i: usize) -> Box<dyn FactoryItemRead> {
+        self.0.remove(i)
+    }
+}
+
+impl traits::Object for ReaderHashList {
+    fn class(&self) -> &'_ str {
+        "THashList"
+    }
+}
+
+impl traits::Named for ReaderHashList {
+    fn name(&self) -> &'_ str {
+        self.0.name()
+    }
+
+    fn title(&self) -> &'_ str {
+        "Doubly linked list with hashtable for lookup"
+    }
+}
+
+impl Unmarshaler for ReaderHashList {
+    fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
+        self.0.unmarshal(r)
+    }
+}
+
+impl FactoryBuilder for ReaderHashList {
+    fn register(factory: &mut Factory) {
+        let f = || {
+            let v: ReaderHashList = ReaderHashList::new();
+            let b: Box<dyn FactoryItemRead> = Box::new(v);
+            b
+        };
+
+        factory.add("THashList", f);
+    }
+}
+
+/// Writer wrapper for ROOT's `THashList` (serialized identically to `TList`),
+/// owning boxed items so it satisfies `'static` for `FactoryItemWrite`.
+#[derive(Default, Debug)]
+pub struct WriterHashList {
+    name: Option<String>,
+    obj: rbase::Object,
+    objs: Vec<(Box<dyn FactoryItemWrite>, RefKey)>,
+}
+
+impl WriterHashList {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn push(&mut self, obj: Box<dyn FactoryItemWrite>, key: RefKey) {
+        self.objs.push((obj, key));
+    }
+}
+
+impl traits::Object for WriterHashList {
+    fn class(&self) -> &'_ str {
+        "THashList"
+    }
+}
+
+impl traits::Named for WriterHashList {
+    fn name(&self) -> &'_ str {
+        match &self.name {
+            None => "THashList",
+            Some(s) => s,
         }
+    }
 
-        trace!(";List.marshal.buf.value:{:?}", w.p());
-        trace!(";List.marshal.buf.pos:{:?}", w.pos());
+    fn title(&self) -> &'_ str {
+        "Doubly linked list with hashtable for lookup"
+    }
+}
 
-        w.set_header(hdr)?;
+impl RVersioner for WriterHashList {
+    fn rversion(&self) -> i16 {
+        rvers::HASH_LIST
+    }
+}
 
-        Ok(w.pos() - beg)
+impl Marshaler for WriterHashList {
+    fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+        marshal_list_body(
+            self.class(),
+            &self.obj,
+            self.name.as_ref(),
+            self.objs.len(),
+            self.objs.iter().map(|(o, k)| (o.as_ref(), *k)),
+            w,
+        )
     }
 }

@@ -190,6 +190,7 @@ mod rcolors;
 mod rcompress;
 pub mod rcont;
 mod rdict;
+pub mod rhist;
 mod riofs;
 mod rmeta;
 mod root;
@@ -199,7 +200,9 @@ mod rusty;
 mod rvers;
 mod utils;
 
+pub use rhist::{TAxis, TH1D};
 pub use riofs::file::RootFile;
+pub use riofs::{ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
 pub use rtree::tree::reader::ReaderTree;
 
