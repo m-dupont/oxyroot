@@ -50,7 +50,12 @@ lint:
     - cargo clippy --workspace --all-targets --all-features -- -D warnings
     - RUSTFLAGS="-D warnings" cargo check --workspace --all-targets --all-features
     - RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
-    - cargo test -p oxyroot --all-features --doc
+    - cargo test --workspace --all-features --doc
+    - cargo run -p oxyroot --all-features --example read_tree
+    - cargo run -p oxyroot --all-features --example write_tree
+    - cargo run -p oxyroot --all-features --example derive_tree
+    - cargo run -p oxyroot --all-features --example custom_struct_marshaler
+    - cargo run -p oxyroot --all-features --example histograms_th1d
 
 build_rust-latest:
   stage: build

@@ -6,7 +6,7 @@
 
 `RootFile::create` defaults to `Compression::Zlib(1)`. Either pass a `Compression` directly to `RootFile::create_with_compression`, or call `RootFile::set_compression` before writing trees or histograms:
 
-```rust
+```rust,no_run
 use oxyroot::{Compression, RootFile};
 
 // At file creation:
@@ -15,6 +15,7 @@ let mut file = RootFile::create_with_compression("/tmp/compressed.root", Compres
 // Or on an already created writer:
 let mut file2 = RootFile::create("/tmp/compressed2.root")?;
 file2.set_compression(Compression::Lz4(4))?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Supported Settings

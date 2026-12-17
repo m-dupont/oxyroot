@@ -14,7 +14,7 @@ Following Rust slice conventions and `uproot5`:
 
 ## Creating, Filling, and Writing a `TH1D`
 
-```rust
+```rust,no_run
 use oxyroot::{RootFile, TH1D};
 
 let mut file = RootFile::create("/tmp/hist.root")?;
@@ -32,6 +32,7 @@ file.put("h1_generic", &h)?;
 file.put("mc/jets/h1", &h)?;
 
 file.close()?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Variable Binning, `sumw2`, and Axis Labels
@@ -53,7 +54,7 @@ h_lab.set_bin_content(0, 12.0);
 
 ## Reading a `TH1D`
 
-```rust
+```rust,no_run
 use oxyroot::{RootFile, TH1D};
 
 let mut file = RootFile::open("/tmp/hist.root")?;
@@ -65,6 +66,7 @@ let h2: TH1D = file.get("h1_copy")?;
 println!("nbins={}, entries={}, mean={}, std_dev={}", h.nbins(), h.entries(), h.mean(), h.std_dev());
 println!("values={:?}, errors={:?}", h.values(), h.errors());
 println!("edges={:?}", h.edges());
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Reading Fitted Histograms from ROOT

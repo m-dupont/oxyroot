@@ -284,3 +284,26 @@ pub use oxyroot_derive::{Marshaler, ReadFromTree, WriteToTree};
 
 pub use rtree::tree::branch_name::BranchName;
 pub use rtree::tree::StateCallBack;
+
+#[cfg(doctest)]
+mod doc_tests {
+    #[doc = include_str!("../../readme.md")]
+    mod readme {}
+
+    #[doc = include_str!("../../docs/src/compression.md")]
+    mod compression {}
+
+    #[doc = include_str!("../../docs/src/histograms.md")]
+    mod histograms {}
+
+    #[doc = include_str!("../../docs/src/from-root-and-uproot.md")]
+    mod from_root_and_uproot {}
+
+    #[cfg(feature = "derive")]
+    #[doc = include_str!("../../docs/src/reading-trees.md")]
+    mod reading_trees {}
+
+    #[cfg(feature = "derive")]
+    #[doc = include_str!("../../docs/src/writing-trees.md")]
+    mod writing_trees {}
+}

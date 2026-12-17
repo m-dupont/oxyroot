@@ -4,7 +4,7 @@
 
 `WriterTree::new_branch` accepts any [`IntoIterator`] whose items implement `Marshaler` (collections like `vec![...]`, arrays `[...]`, ranges `0..100`, or iterators borrowing local data like `xs.iter().copied()`):
 
-```rust
+```rust,no_run
 use oxyroot::{RootFile, WriterTree};
 
 let mut file = RootFile::create("/tmp/out.root")?;
@@ -17,6 +17,7 @@ tree.new_branch("hits", (0..100).map(|i| vec![i, i + 1]));
 
 tree.write(&mut file)?; // or `tree.write_at(&mut file, "a/b/events")?` / `tree.write_in(&mut dir)?`
 file.close()?; // or `file.finish()?;` to consume `file`
+# Ok::<(), oxyroot::Error>(())
 ```
 
 > **Note:** Dropping a writable `RootFile` also performs best-effort finalization automatically, though calling `file.close()?` or `file.finish()?` explicitly is still recommended so any I/O error is returned rather than ignored.
@@ -33,7 +34,7 @@ file.close()?; // or `file.finish()?;` to consume `file`
 
 With `features = ["derive"]`:
 
-```rust
+```rust,no_run
 use oxyroot::{RootFile, WriteToTree, WriterTree};
 
 #[derive(WriteToTree)]
@@ -53,13 +54,14 @@ let mut tree = WriterTree::new("particles");
 Particle::to_tree(particles, &mut tree)?;
 tree.write(&mut file)?;
 file.close()?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Writing Custom Structs as `TBranchElement` (`#[derive(Marshaler)]`)
 
 To write a struct into a **single** unsplit (`splitlevel = 0`) `TBranchElement` branch readable directly by ROOT (generating ROOT-compatible `TStreamerInfo` checksums and metadata):
 
-```rust
+```rust,no_run
 use oxyroot::{Marshaler, RootFile, WriterTree};
 
 #[derive(Marshaler)]
@@ -83,9 +85,11 @@ struct RecoEvent {
 
 let mut file = RootFile::create("/tmp/reco.root")?;
 let mut tree = WriterTree::new("T");
-tree.new_branch("event", vec![/* RecoEvent ... */]);
+let events: Vec<RecoEvent> = vec![/* RecoEvent { ... } */];
+tree.new_branch("event", events);
 tree.write(&mut file)?;
 file.close()?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 Supported field types inside `#[derive(Marshaler)]`:

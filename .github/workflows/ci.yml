@@ -36,7 +36,14 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --workspace --no-deps --all-features
       - name: Doctests
-        run: cargo test -p oxyroot --all-features --doc
+        run: cargo test --workspace --all-features --doc
+      - name: Run examples
+        run: |
+          cargo run -p oxyroot --all-features --example read_tree
+          cargo run -p oxyroot --all-features --example write_tree
+          cargo run -p oxyroot --all-features --example derive_tree
+          cargo run -p oxyroot --all-features --example custom_struct_marshaler
+          cargo run -p oxyroot --all-features --example histograms_th1d
 
   build_and_test:
     name: Build & Test (${{ matrix.name }})

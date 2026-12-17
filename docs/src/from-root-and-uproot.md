@@ -18,13 +18,14 @@ print(f.keys())
 ```
 
 **oxyroot (Rust)**
-```rust
-use oxyroot::{Named, Object, RootFile};
+```rust,no_run
+use oxyroot::RootFile;
 
 let f = RootFile::open("data.root")?;
 for k in f.keys() {
     println!("{}: {} ({})", k.name(), k.class(), k.title());
 }
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ---
@@ -48,10 +49,12 @@ pts = f["events"]["pt"].array(library="np")
 ```
 
 **oxyroot (Rust)**
-```rust
+```rust,no_run
+# use oxyroot::RootFile;
 let mut f = RootFile::open("data.root")?;
 let tree = f.get_tree("events")?;
 let pts: Vec<f64> = tree.branch("pt").unwrap().as_iter::<f64>()?.collect();
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ---
@@ -86,7 +89,7 @@ with uproot.recreate("out.root", compression=uproot.ZSTD(5)) as f:
 ```
 
 **oxyroot (Rust)**
-```rust
+```rust,no_run
 use oxyroot::{Compression, RootFile, WriterTree};
 
 let mut f = RootFile::create_with_compression("out.root", Compression::Zstd(5))?;
@@ -95,6 +98,7 @@ tree.new_branch("id", 0..10_i32);
 tree.new_branch("hits", (0..10).map(|i| vec![i as f32, (i * 2) as f32]));
 tree.write(&mut f)?;
 f.close()?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ---
@@ -126,7 +130,7 @@ with uproot.recreate("hist.root") as f:
 ```
 
 **oxyroot (Rust)**
-```rust
+```rust,no_run
 use oxyroot::{RootFile, TH1D};
 
 let mut f = RootFile::create("hist.root")?;
@@ -138,6 +142,7 @@ h.fill_weight(1.5, 1.0);
 h.fill(-1.0); // underflow
 h.write(&mut f)?;
 f.close()?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ---
@@ -166,7 +171,8 @@ entries   = h.member("fEntries")
 ```
 
 **oxyroot (Rust)** *(0-based interior bins)*
-```rust
+```rust,no_run
+# use oxyroot::RootFile;
 let mut f = RootFile::open("hist.root")?;
 let h = f.get_th1d("h1")?; // or: let h: TH1D = f.get("h1")?;
 
@@ -179,4 +185,5 @@ let overflow  = h.overflow();
 let edges     = h.edges();             // Vec<f64> of length nbins+1
 let low0      = h.xaxis().bin_low_edge(0);
 let entries   = h.entries();
+# Ok::<(), oxyroot::Error>(())
 ```

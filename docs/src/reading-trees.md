@@ -2,7 +2,7 @@
 
 ## Opening a File and Inspecting a Tree
 
-```rust
+```rust,no_run
 use oxyroot::RootFile;
 
 let mut file = RootFile::open("oxyroot/examples/from_uproot/data/simple.root")?;
@@ -10,13 +10,14 @@ let tree = file.get_tree("tree")?;
 
 // Print branch names, C++ types, and Rust interpretations
 tree.show();
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ### Reading from Memory or Any `Read + Seek` (`from_bytes` / `from_reader`)
 
 To read `.root` data that is already in memory (`Vec<u8>`, `include_bytes!`, `Arc<[u8]>`, ...) or streamed from any [`std::io::Read`] + [`std::io::Seek`] source (HTTP range readers, XRootD, archives, etc.), use [`RootFile::from_bytes`](https://docs.rs/oxyroot/latest/oxyroot/struct.RootFile.html#method.from_bytes) or [`RootFile::from_reader`](https://docs.rs/oxyroot/latest/oxyroot/struct.RootFile.html#method.from_reader):
 
-```rust
+```rust,no_run
 use std::io::Cursor;
 use oxyroot::RootFile;
 
@@ -26,15 +27,18 @@ let mut file = RootFile::from_bytes(bytes)?;
 // Or pass any Read + Seek source directly (not wrapped in BufReader internally):
 let bytes = std::fs::read("oxyroot/examples/from_uproot/data/simple.root")?;
 let mut file = RootFile::from_reader(Cursor::new(bytes))?;
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Reading Individual Branches (`as_iter`)
 
 [`Branch::as_iter`](https://docs.rs/oxyroot/latest/oxyroot/struct.Branch.html#method.as_iter) streams entries lazily basket-by-basket:
 
-```rust
+```rust,no_run
+# let tree: oxyroot::ReaderTree = todo!();
 let ones: Vec<i32> = tree.branch("one").unwrap().as_iter::<i32>()?.collect();
 let threes: Vec<String> = tree.branch("three").unwrap().as_iter::<String>()?.collect();
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ### Supported Branch Types on Read
@@ -51,15 +55,17 @@ let threes: Vec<String> = tree.branch("three").unwrap().as_iter::<String>()?.col
 
 For variable-length C arrays (`T*`) whose length is stored in another counter branch, use `Slice<T>`:
 
-```rust
+```rust,no_run
+# let tree: oxyroot::ReaderTree = todo!();
 let pts: Vec<oxyroot::Slice<f32>> = tree.branch("Muon_pt").unwrap().as_iter()?.collect();
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Reading Multiple Branches into a Struct (`ReadFromTree`)
 
 Enable `features = ["derive"]`:
 
-```rust
+```rust,no_run
 use oxyroot::{ReadFromTree, RootFile};
 
 #[derive(ReadFromTree)]
@@ -75,6 +81,7 @@ let tree = file.get_tree("events")?;
 for event in Event::from_tree(&tree)? {
     println!("n_jet={}, pts={:?}", event.n_jet, event.pt.inner());
 }
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ### `#[derive(ReadFromTree)]` Attributes
@@ -103,7 +110,7 @@ For each field, the final branch name is constructed in this order:
 
 **1. Nested structs**
 
-```rust
+```rust,no_run
 use oxyroot::ReadFromTree;
 
 #[derive(ReadFromTree)]
@@ -121,7 +128,7 @@ struct TwoPoints {
 
 **2. Combining `rename`, `branch_prefix`, and `absolute_name`**
 
-```rust
+```rust,no_run
 use oxyroot::ReadFromTree;
 
 #[derive(ReadFromTree)]
@@ -141,7 +148,7 @@ struct Measurements {
 
 When ROOT stores a split `std::vector<Point>` member (branches `points.x` and `points.y`), annotate the element struct with `#[oxyroot(slicable)]` and the parent `Vec<Point>` field with `#[oxyroot(slicable = "Point")]`:
 
-```rust
+```rust,no_run
 use oxyroot::ReadFromTree;
 
 #[derive(ReadFromTree)]
@@ -177,7 +184,7 @@ public:
 
 For unsplit `TBranchElement` structs serialized with ROOT's binary layout, provide a parser closure operating on `RBuffer`:
 
-```rust
+```rust,no_run
 use oxyroot::{RBuffer, RootFile};
 
 struct Point {
@@ -191,6 +198,7 @@ let points = tree.branch("point").unwrap().get_basket(|r: &mut RBuffer| Point {
     x: r.read_i32().unwrap(),
     y: r.read_i32().unwrap(),
 });
+# Ok::<(), oxyroot::Error>(())
 ```
 
 ## Reading `TTree::GetUserInfo`
