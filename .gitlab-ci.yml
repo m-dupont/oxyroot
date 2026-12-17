@@ -174,7 +174,7 @@ test_geant4:
   <<: *cargo_cache
   script:
     - cat /etc/os-release
-    - if [ -f /opt/geant4/bin/geant4.sh ]; then source /opt/geant4/bin/geant4.sh; fi
+    - for f in /opt/geant4/bin/geant4.sh /usr/local/bin/geant4.sh; do [ -f "$f" ] && source "$f"; done
     - apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates
     - g++ --version
     - geant4-config --version

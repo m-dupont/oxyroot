@@ -153,9 +153,6 @@ jobs:
       RUSTUP_HOME: ${{ github.workspace }}/.rustup
     steps:
       - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: geant4-11.5.0
       - name: Install build & Rust toolchain dependencies
         shell: bash
         run: |
@@ -165,10 +162,13 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
           fi
           echo "${CARGO_HOME}/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: geant4-11.5.0
       - name: Run Geant4 integration tests
         shell: bash
         run: |
-          if [ -f /opt/geant4/bin/geant4.sh ]; then source /opt/geant4/bin/geant4.sh; fi
+          for f in /opt/geant4/bin/geant4.sh /usr/local/bin/geant4.sh; do [ -f "$f" ] && source "$f"; done
           g++ --version
           geant4-config --version
           rustc --version
