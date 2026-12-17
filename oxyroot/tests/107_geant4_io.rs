@@ -1,5 +1,7 @@
 //! Differential tests against real Geant4 (`G4AnalysisManager` / `g4tools`).
 //!
+//! Standalone C++ generator programs live in `oxyroot/tests/107_geant4_io/`
+//! (alongside a `CMakeLists.txt` for IDE / manual builds).
 //! Marked `#[ignore = "requires Geant4"]` because Geant4 is not installed in
 //! standard Rust/ROOT CI containers. Executed explicitly in the Geant4 CI job
 //! (`carlomt/geant4:11.5.0`) via:
@@ -62,15 +64,25 @@ fn query_geant4_config(config_bin: &Path, arg: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn run_geant4_program(dir: &Path, name: &str, cpp_source: &str) -> Result<()> {
+fn geant4_source_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/107_geant4_io")
+}
+
+fn run_geant4_program(dir: &Path, name: &str) -> Result<()> {
+    let src_path = geant4_source_dir().join(format!("{name}.cc"));
+    if !src_path.is_file() {
+        return Err(anyhow!(
+            "missing Geant4 C++ generator source: {}",
+            src_path.display()
+        ));
+    }
+
     let config_bin = find_geant4_config();
     let cflags = query_geant4_config(&config_bin, "--cflags")?;
     let libs = query_geant4_config(&config_bin, "--libs")?;
     let prefix = query_geant4_config(&config_bin, "--prefix")?;
 
-    let src_path = dir.join(format!("{name}.cc"));
     let bin_path = dir.join(name);
-    fs::write(&src_path, cpp_source)?;
 
     let mut compile_cmd = Command::new("g++");
     compile_cmd.arg("-std=c++17");
@@ -122,83 +134,32 @@ fn run_geant4_program(dir: &Path, name: &str, cpp_source: &str) -> Result<()> {
 }
 
 #[test]
+fn geant4_cpp_sources_exist() {
+    let src_dir = geant4_source_dir();
+    assert!(
+        src_dir.join("CMakeLists.txt").is_file(),
+        "missing CMakeLists.txt in {}",
+        src_dir.display()
+    );
+    for name in [
+        "gen_col_wise.cc",
+        "gen_th1d.cc",
+        "gen_subdirs.cc",
+        "gen_row_wise.cc",
+    ] {
+        assert!(
+            src_dir.join(name).is_file(),
+            "missing {name} in {}",
+            src_dir.display()
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires Geant4"]
 fn geant4_column_wise_ntuple_single_and_multi_basket() -> Result<()> {
     let guard = TempDirGuard::new("col_wise")?;
-    let cpp = r#"
-#include "G4AnalysisManager.hh"
-#include <string>
-#include <vector>
-
-int main() {
-    auto* man = G4AnalysisManager::Instance();
-    man->SetDefaultFileType("root");
-    man->SetCompressionLevel(1);
-    man->SetBasketSize(256);
-
-    std::vector<int> vi_small;
-    std::vector<double> vd_small;
-    std::vector<std::string> vs_small;
-
-    const G4int nt_small = man->CreateNtuple("nt_small", "Small col-wise");
-    man->CreateNtupleIColumn(nt_small, "i");
-    man->CreateNtupleFColumn(nt_small, "f");
-    man->CreateNtupleDColumn(nt_small, "d");
-    man->CreateNtupleSColumn(nt_small, "s");
-    man->CreateNtupleIColumn(nt_small, "vi", vi_small);
-    man->CreateNtupleDColumn(nt_small, "vd", vd_small);
-    man->CreateNtupleSColumn(nt_small, "vs", vs_small);
-    man->FinishNtuple(nt_small);
-
-    std::vector<int> vi_multi;
-    std::vector<double> vd_multi;
-    std::vector<std::string> vs_multi;
-
-    const G4int nt_multi = man->CreateNtuple("nt_multi", "Multi-basket col-wise");
-    man->CreateNtupleIColumn(nt_multi, "i");
-    man->CreateNtupleFColumn(nt_multi, "f");
-    man->CreateNtupleDColumn(nt_multi, "d");
-    man->CreateNtupleSColumn(nt_multi, "s");
-    man->CreateNtupleIColumn(nt_multi, "vi", vi_multi);
-    man->CreateNtupleDColumn(nt_multi, "vd", vd_multi);
-    man->CreateNtupleSColumn(nt_multi, "vs", vs_multi);
-    man->FinishNtuple(nt_multi);
-
-    if (!man->OpenFile("col_wise.root")) return 1;
-
-    for (int k = 0; k < 5; ++k) {
-        man->FillNtupleIColumn(nt_small, 0, k * 10);
-        man->FillNtupleFColumn(nt_small, 1, static_cast<float>(k) + 0.25f);
-        man->FillNtupleDColumn(nt_small, 2, static_cast<double>(k) * 1.5);
-        man->FillNtupleSColumn(nt_small, 3, "small_" + std::to_string(k));
-        vi_small = {k, k + 1};
-        vd_small = {static_cast<double>(k), static_cast<double>(k) + 0.5};
-        vs_small = {"a" + std::to_string(k), "b" + std::to_string(k)};
-        man->AddNtupleRow(nt_small);
-    }
-
-    for (int k = 0; k < 120; ++k) {
-        man->FillNtupleIColumn(nt_multi, 0, k);
-        man->FillNtupleFColumn(nt_multi, 1, static_cast<float>(k) * 0.5f);
-        man->FillNtupleDColumn(nt_multi, 2, static_cast<double>(k) * 2.25);
-        man->FillNtupleSColumn(nt_multi, 3, "row_" + std::to_string(k));
-        vi_multi.clear();
-        vd_multi.clear();
-        vs_multi.clear();
-        for (int j = 0; j < (k % 4); ++j) {
-            vi_multi.push_back(k * 10 + j);
-            vd_multi.push_back(static_cast<double>(k) + 0.1 * j);
-            vs_multi.push_back("e" + std::to_string(j));
-        }
-        man->AddNtupleRow(nt_multi);
-    }
-
-    if (!man->Write()) return 2;
-    if (!man->CloseFile()) return 3;
-    return 0;
-}
-"#;
-    run_geant4_program(guard.path(), "gen_col_wise", cpp)?;
+    run_geant4_program(guard.path(), "gen_col_wise")?;
 
     let mut file = RootFile::open(guard.path().join("col_wise.root"))?;
 
@@ -280,39 +241,7 @@ int main() {
 #[ignore = "requires Geant4"]
 fn geant4_th1d_uniform_and_variable_bins() -> Result<()> {
     let guard = TempDirGuard::new("th1d")?;
-    let cpp = r#"
-#include "G4AnalysisManager.hh"
-#include <vector>
-
-int main() {
-    auto* man = G4AnalysisManager::Instance();
-    man->SetDefaultFileType("root");
-    man->SetCompressionLevel(1);
-
-    const G4int h_unif = man->CreateH1("h_unif", "Uniform spectrum", 4, 0.0, 4.0);
-    man->SetH1XAxisTitle(h_unif, "Energy [MeV]");
-    man->SetH1YAxisTitle(h_unif, "Counts");
-
-    const G4int h_var = man->CreateH1("h_var", "Variable bins", std::vector<G4double>{0.0, 1.0, 3.0, 7.0});
-
-    if (!man->OpenFile("histos.root")) return 1;
-
-    man->FillH1(h_unif, -1.0, 1.0); // underflow
-    man->FillH1(h_unif, 0.5, 1.0);
-    man->FillH1(h_unif, 1.5, 2.5);
-    man->FillH1(h_unif, 3.5, 1.5);
-    man->FillH1(h_unif, 5.0, 2.0); // overflow
-
-    man->FillH1(h_var, 0.5, 2.0);
-    man->FillH1(h_var, 2.0, 3.0);
-    man->FillH1(h_var, 5.0, 1.5);
-
-    if (!man->Write()) return 2;
-    if (!man->CloseFile()) return 3;
-    return 0;
-}
-"#;
-    run_geant4_program(guard.path(), "gen_th1d", cpp)?;
+    run_geant4_program(guard.path(), "gen_th1d")?;
 
     let mut file = RootFile::open(guard.path().join("histos.root"))?;
 
@@ -347,40 +276,7 @@ int main() {
 #[ignore = "requires Geant4"]
 fn geant4_subdirectories_histos_and_ntuples() -> Result<()> {
     let guard = TempDirGuard::new("subdirs")?;
-    let cpp = r#"
-#include "G4AnalysisManager.hh"
-
-int main() {
-    auto* man = G4AnalysisManager::Instance();
-    man->SetDefaultFileType("root");
-    man->SetCompressionLevel(1);
-    man->SetHistoDirectoryName("histos");
-    man->SetNtupleDirectoryName("ntuples");
-
-    const G4int h_sub = man->CreateH1("h_sub", "Subdir histo", 3, 0.0, 3.0);
-
-    const G4int nt_sub = man->CreateNtuple("nt_sub", "Subdir ntuple");
-    man->CreateNtupleIColumn(nt_sub, "i");
-    man->CreateNtupleDColumn(nt_sub, "d");
-    man->FinishNtuple(nt_sub);
-
-    if (!man->OpenFile("subdirs.root")) return 1;
-
-    man->FillH1(h_sub, 0.5);
-    man->FillH1(h_sub, 2.5, 2.0);
-
-    for (int k = 0; k < 6; ++k) {
-        man->FillNtupleIColumn(nt_sub, 0, k * 3);
-        man->FillNtupleDColumn(nt_sub, 1, static_cast<double>(k) * 0.5);
-        man->AddNtupleRow(nt_sub);
-    }
-
-    if (!man->Write()) return 2;
-    if (!man->CloseFile()) return 3;
-    return 0;
-}
-"#;
-    run_geant4_program(guard.path(), "gen_subdirs", cpp)?;
+    run_geant4_program(guard.path(), "gen_subdirs")?;
 
     let mut file = RootFile::open(guard.path().join("subdirs.root"))?;
 
@@ -410,65 +306,7 @@ int main() {
 #[ignore = "requires Geant4"]
 fn geant4_row_wise_ntuple_multi_basket() -> Result<()> {
     let guard = TempDirGuard::new("row_wise")?;
-    let cpp = r#"
-#include "G4AnalysisManager.hh"
-#include <string>
-#include <vector>
-
-int main() {
-    auto* man = G4AnalysisManager::Instance();
-    man->SetDefaultFileType("root");
-    man->SetCompressionLevel(1);
-    man->SetNtupleRowWise(true);
-    man->SetBasketSize(256);
-
-    std::vector<int> vi;
-    std::vector<double> vd;
-
-    const G4int nt = man->CreateNtuple("rw_nt", "Row-wise ntuple");
-    man->CreateNtupleIColumn(nt, "i");
-    man->CreateNtupleFColumn(nt, "f");
-    man->CreateNtupleDColumn(nt, "d");
-    man->CreateNtupleSColumn(nt, "s");
-    man->CreateNtupleIColumn(nt, "vi", vi);
-    man->CreateNtupleDColumn(nt, "vd", vd);
-    man->FinishNtuple(nt);
-
-    if (!man->OpenFile("row_wise.root")) return 1;
-
-    for (int row = 0; row < 80; ++row) {
-        man->FillNtupleIColumn(nt, 0, row * 2);
-        man->FillNtupleFColumn(nt, 1, static_cast<float>(row) * 0.25f);
-        man->FillNtupleDColumn(nt, 2, static_cast<double>(row) * 1.5);
-
-        std::string s;
-        if (row == 0) {
-            s = "";
-        } else if (row == 5) {
-            s = std::string(260, 'z');
-        } else {
-            s = "row_" + std::to_string(row);
-        }
-        man->FillNtupleSColumn(nt, 3, s);
-
-        vi.clear();
-        for (int j = 0; j < (row % 5); ++j) {
-            vi.push_back(row * 100 + j);
-        }
-        vd.clear();
-        for (int j = 0; j < ((row + 2) % 4); ++j) {
-            vd.push_back(static_cast<double>(row) + 0.1 * j);
-        }
-
-        man->AddNtupleRow(nt);
-    }
-
-    if (!man->Write()) return 2;
-    if (!man->CloseFile()) return 3;
-    return 0;
-}
-"#;
-    run_geant4_program(guard.path(), "gen_row_wise", cpp)?;
+    run_geant4_program(guard.path(), "gen_row_wise")?;
 
     let mut file = RootFile::open(guard.path().join("row_wise.root"))?;
     let tree = file.get_tree("rw_nt")?;
