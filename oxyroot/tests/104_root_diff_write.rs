@@ -621,14 +621,14 @@ fn vec_len(i: i32) -> usize {
 #[test]
 fn write_vec_i32_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_vec_i32_verified_by_root")?;
-    let gen = |i: i32| {
+    let make_vec = |i: i32| {
         (0..vec_len(i))
             .map(|j| i * 13 + j as i32)
             .collect::<Vec<i32>>()
     };
 
     let path = write_tree(&case, oxyroot::Compression::None, |tree| {
-        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+        tree.new_branch("v_vec", (0..VEC_N).map(make_vec));
     })?;
 
     // (a) oxyroot read-back.
@@ -696,14 +696,14 @@ fn write_vec_i32_verified_by_root() -> Result<()> {
 #[test]
 fn write_vec_f64_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_vec_f64_verified_by_root")?;
-    let gen = |i: i32| {
+    let make_vec = |i: i32| {
         (0..vec_len(i))
             .map(|j| (i * 7 + j as i32) as f64 * 0.25)
             .collect::<Vec<f64>>()
     };
 
     let path = write_tree(&case, oxyroot::Compression::None, |tree| {
-        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+        tree.new_branch("v_vec", (0..VEC_N).map(make_vec));
     })?;
 
     let mut f =
@@ -776,14 +776,14 @@ fn write_vec_f64_verified_by_root() -> Result<()> {
 #[test]
 fn write_vec_u8_verified_by_root() -> Result<()> {
     let case = CaseDir::new("write_vec_u8_verified_by_root")?;
-    let gen = |i: i32| {
+    let make_vec = |i: i32| {
         (0..vec_len(i))
             .map(|j| (i * 3 + j as i32) as u8)
             .collect::<Vec<u8>>()
     };
 
     let path = write_tree(&case, oxyroot::Compression::None, |tree| {
-        tree.new_branch("v_vec", (0..VEC_N).map(gen));
+        tree.new_branch("v_vec", (0..VEC_N).map(make_vec));
     })?;
 
     let mut f =

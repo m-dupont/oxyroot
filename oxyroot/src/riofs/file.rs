@@ -1042,13 +1042,12 @@ impl RootFile {
                         if !is_core_type(&ename)
                             && !is_cxx_builtin(&ename)
                             && !self.sinfos.list().iter().any(|si| si.name() == ename)
+                            && let Some(si) = DBSTREAMER.get(&ename, -1)
                         {
-                            if let Some(si) = DBSTREAMER.get(&ename, -1) {
-                                // Collect first: `add_streamer_info` takes
-                                // `&mut self` while the visitor closure
-                                // borrows `self.sinfos`.
-                                pending.push(si);
-                            }
+                            // Collect first: `add_streamer_info` takes
+                            // `&mut self` while the visitor closure
+                            // borrows `self.sinfos`.
+                            pending.push(si);
                         }
                     }
                     Streamer::ObjectAnyPointer(o) => {
@@ -1056,10 +1055,9 @@ impl RootFile {
                         if !is_core_type(&ename)
                             && !is_cxx_builtin(&ename)
                             && !self.sinfos.list().iter().any(|si| si.name() == ename)
+                            && let Some(si) = DBSTREAMER.get(&ename, -1)
                         {
-                            if let Some(si) = DBSTREAMER.get(&ename, -1) {
-                                pending.push(si);
-                            }
+                            pending.push(si);
                         }
                     }
                     Streamer::ObjectPointer(o) => {
@@ -1630,10 +1628,10 @@ impl crate::TH1D {
 impl WritableObject for crate::TH1D {
     fn write_to_file(&self, file: &mut RootFile, name: &str) -> crate::Result<()> {
         file.put_object(name, self)?;
-        if self.has_labels() {
-            if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
-                file.add_streamer_info(si);
-            }
+        if self.has_labels()
+            && let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING)
+        {
+            file.add_streamer_info(si);
         }
         Ok(())
     }
@@ -1645,10 +1643,10 @@ impl WritableObject for crate::TH1D {
         name: &str,
     ) -> crate::Result<()> {
         file.put_object_in_dir(dir_path, name, self)?;
-        if self.has_labels() {
-            if let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING) {
-                file.add_streamer_info(si);
-            }
+        if self.has_labels()
+            && let Ok(si) = try_streamer_info("TObjString", rvers::OBJ_STRING)
+        {
+            file.add_streamer_info(si);
         }
         Ok(())
     }

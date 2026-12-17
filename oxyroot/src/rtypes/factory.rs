@@ -154,10 +154,10 @@ impl<'a> Factory<'a> {
     where
         T: FactoryItemRead,
     {
-        if let Some(boxed) = self.get_as_box(s) {
-            if let Ok(v) = boxed.downcast::<T>() {
-                return Ok(v);
-            }
+        if let Some(boxed) = self.get_as_box(s)
+            && let Ok(v) = boxed.downcast::<T>()
+        {
+            return Ok(v);
         }
 
         unimplemented!("should not happen")

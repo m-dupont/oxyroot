@@ -470,13 +470,11 @@ impl<'a> RBuffer<'a> {
             let fct = match rtypes::FACTORY.get(cname) {
                 Ok(fct) => fct,
                 Err(e) => {
-                    if skip_unknown {
-                        if let Some(end) = end_pos {
-                            self.refs
-                                .insert(start + kMapOffset, SkippedClass(cname.to_string()));
-                            self.skip_to_end_pos(end)?;
-                            return Ok(None);
-                        }
+                    if skip_unknown && let Some(end) = end_pos {
+                        self.refs
+                            .insert(start + kMapOffset, SkippedClass(cname.to_string()));
+                        self.skip_to_end_pos(end)?;
+                        return Ok(None);
                     }
                     return Err(e.into());
                 }
@@ -530,11 +528,9 @@ impl<'a> RBuffer<'a> {
             let fct = match self.refs.get(&uref) {
                 Some(Func(fct)) => fct,
                 Some(SkippedClass(cname)) => {
-                    if skip_unknown {
-                        if let Some(end) = end_pos {
-                            self.skip_to_end_pos(end)?;
-                            return Ok(None);
-                        }
+                    if skip_unknown && let Some(end) = end_pos {
+                        self.skip_to_end_pos(end)?;
+                        return Ok(None);
                     }
                     return Err(Misc(format!(
                         "rbytes: class '{}' is not registered in factory",

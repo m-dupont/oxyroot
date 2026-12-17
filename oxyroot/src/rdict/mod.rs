@@ -699,10 +699,10 @@ impl Unmarshaler for StreamerElement {
 
         self.ename = r.read_string()?.to_string();
 
-        if let Enum::Named(EnumNamed::UChar) = &self.etype {
-            if self.ename == "Bool_t" || self.ename == "bool" {
-                self.etype = Enum::Named(EnumNamed::Bool);
-            }
+        if let Enum::Named(EnumNamed::UChar) = &self.etype
+            && (self.ename == "Bool_t" || self.ename == "bool")
+        {
+            self.etype = Enum::Named(EnumNamed::Bool);
         }
 
         match hdr.vers.cmp(&3) {

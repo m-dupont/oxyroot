@@ -62,8 +62,8 @@ impl From<Box<dyn FactoryItemRead>> for Branch {
 impl Branch {
     fn tbranch_mut(&mut self) -> &mut TBranch {
         match self {
-            Branch::Base(ref mut bb) => bb,
-            Branch::Element(ref mut be) => &mut be.branch,
+            Branch::Base(bb) => bb,
+            Branch::Element(be) => &mut be.branch,
         }
     }
 
@@ -184,62 +184,57 @@ impl Branch {
         );
         assert!(tbranch.reader().is_some());
 
-        let it = if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 {
-            let b: Box<dyn Iterator<Item = T>> = Box::new(
+        if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 {
+            Box::new(
                 ZiperBranches::<usize>::new(tbranch.branches(), tbranch.entries() as u32).map(
                     move |(_n, _chunk_size, buf)| {
                         let mut r = RBuffer::new(&buf, 0);
                         func(&mut r)
                     },
                 ),
-            );
-            b
+            ) as Box<dyn Iterator<Item = T>>
         } else {
-            let b: Box<dyn Iterator<Item = T>> =
-                Box::new(self.get_baskets_buffer().flat_map(move |chunk| {
-                    match chunk {
-                        BranchChunks::RegularSized((n, _chunk_size, buf)) => {
-                            let mut r = RBuffer::new(&buf, 0);
-                            let mut v = Vec::with_capacity(n as usize);
+            Box::new(self.get_baskets_buffer().flat_map(move |chunk| {
+                match chunk {
+                    BranchChunks::RegularSized((n, _chunk_size, buf)) => {
+                        let mut r = RBuffer::new(&buf, 0);
+                        let mut v = Vec::with_capacity(n as usize);
 
-                            for _i in 0..n {
-                                v.push(func(&mut r));
-                            }
-                            v
+                        for _i in 0..n {
+                            v.push(func(&mut r));
                         }
-                        BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
-                            trace!(";Branch.get_baskets.unzip.IrregularSized.call:{:?}", true);
-                            trace!(
-                                ";Branch.get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
-                                header_bytes
-                            );
-
-                            data_chuncked
-                                .iter()
-                                .map(|buf| {
-                                    trace!("buf = {:?}", buf);
-                                    // if buf.is_empty() {
-                                    //     return T::default();
-                                    // }
-
-                                    trace!(
-                                        ";Branch.get_baskets.unzip.IrregularSized.map.buf:{:?}",
-                                        buf
-                                    );
-
-                                    let mut r = RBuffer::new(buf, 0);
-                                    r.set_skip_header(Some(header_bytes));
-
-                                    func(&mut r)
-                                })
-                                .collect::<Vec<_>>()
-                        }
+                        v
                     }
-                }));
-            b
-        };
+                    BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
+                        trace!(";Branch.get_baskets.unzip.IrregularSized.call:{:?}", true);
+                        trace!(
+                            ";Branch.get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
+                            header_bytes
+                        );
 
-        it
+                        data_chuncked
+                            .iter()
+                            .map(|buf| {
+                                trace!("buf = {:?}", buf);
+                                // if buf.is_empty() {
+                                //     return T::default();
+                                // }
+
+                                trace!(
+                                    ";Branch.get_baskets.unzip.IrregularSized.map.buf:{:?}",
+                                    buf
+                                );
+
+                                let mut r = RBuffer::new(buf, 0);
+                                r.set_skip_header(Some(header_bytes));
+
+                                func(&mut r)
+                            })
+                            .collect::<Vec<_>>()
+                    }
+                }
+            }))
+        }
     }
 
     /// Create an iterator over the data of a column (`TBranch`)

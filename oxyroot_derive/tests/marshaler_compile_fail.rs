@@ -92,18 +92,17 @@ fn all_matching_newest_first(dir: &Path, pred: impl Fn(&str) -> bool) -> Vec<Pat
 /// `CARGO_TARGET_DIR` or `../target/debug`.
 fn profile_dir() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            if parent.file_name().is_some_and(|name| name == "deps") {
-                if let Some(profile) = parent.parent() {
-                    return profile.to_path_buf();
-                }
-            }
+        if let Some(parent) = exe.parent()
+            && parent.file_name().is_some_and(|name| name == "deps")
+            && let Some(profile) = parent.parent()
+        {
+            return profile.to_path_buf();
         }
         for ancestor in exe.ancestors() {
-            if ancestor.file_name().is_some_and(|name| name == "build") {
-                if let Some(profile) = ancestor.parent() {
-                    return profile.to_path_buf();
-                }
+            if ancestor.file_name().is_some_and(|name| name == "build")
+                && let Some(profile) = ancestor.parent()
+            {
+                return profile.to_path_buf();
             }
         }
     }

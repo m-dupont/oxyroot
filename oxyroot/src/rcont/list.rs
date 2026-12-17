@@ -60,8 +60,7 @@ impl ReaderList {
     }
 
     pub fn at<T: 'static>(&self, i: usize) -> &T {
-        let v = &self.objs[i].downcast_ref::<T>().unwrap();
-        v
+        self.objs[i].downcast_ref::<T>().unwrap()
     }
 
     /// Unmarshal a `TList` while skipping any item whose class is not

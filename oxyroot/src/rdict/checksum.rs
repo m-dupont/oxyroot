@@ -334,13 +334,12 @@ fn short_type_drop_stl_default(name: &str) -> String {
                 const ALLOC_LEN: usize = "allocator<".len();
                 if a.starts_with("allocator<") && a.ends_with('>') {
                     let inner = &a[ALLOC_LEN..a.len() - 1];
-                    if let Some((_, iv)) = split_template(inner) {
-                        if iv.len() == 2
-                            && remove_std(&iv[0]) == remove_std(&args[0])
-                            && remove_std(&iv[1]) == remove_std(&args[1])
-                        {
-                            args.pop();
-                        }
+                    if let Some((_, iv)) = split_template(inner)
+                        && iv.len() == 2
+                        && remove_std(&iv[0]) == remove_std(&args[0])
+                        && remove_std(&iv[1]) == remove_std(&args[1])
+                    {
+                        args.pop();
                     }
                 }
             }
@@ -458,10 +457,8 @@ fn fold_base(id: u32, base_name: &str) -> u32 {
         && crate::rdict::streamers::db::DBSTREAMER
             .keys()
             .any(|k| k == &format!("{}-", base_name) || k.starts_with(&format!("{}-", base_name)));
-    if known {
-        if let Some(base) = crate::rdict::streamers::db::DBSTREAMER.get(base_name, -1) {
-            id = fold_num(id, base.chksum as i32);
-        }
+    if known && let Some(base) = crate::rdict::streamers::db::DBSTREAMER.get(base_name, -1) {
+        id = fold_num(id, base.chksum as i32);
     }
 
     id

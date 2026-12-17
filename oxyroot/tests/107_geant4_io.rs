@@ -37,12 +37,12 @@ impl Drop for TempDirGuard {
 }
 
 fn find_geant4_config() -> PathBuf {
-    if let Ok(output) = Command::new("which").arg("geant4-config").output() {
-        if output.status.success() {
-            let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !p.is_empty() {
-                return PathBuf::from(p);
-            }
+    if let Ok(output) = Command::new("which").arg("geant4-config").output()
+        && output.status.success()
+    {
+        let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !p.is_empty() {
+            return PathBuf::from(p);
         }
     }
     PathBuf::from("/opt/geant4/bin/geant4-config")
@@ -110,11 +110,11 @@ fn run_geant4_program(dir: &Path, name: &str) -> Result<()> {
     }
 
     let mut ld_paths = format!("{prefix}/lib:{prefix}/lib64");
-    if let Ok(existing) = std::env::var("LD_LIBRARY_PATH") {
-        if !existing.is_empty() {
-            ld_paths.push(':');
-            ld_paths.push_str(&existing);
-        }
+    if let Ok(existing) = std::env::var("LD_LIBRARY_PATH")
+        && !existing.is_empty()
+    {
+        ld_paths.push(':');
+        ld_paths.push_str(&existing);
     }
 
     let run_out = Command::new(&bin_path)
