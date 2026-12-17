@@ -30,6 +30,14 @@ pub(crate) struct Header {
     len: u32,
 }
 
+impl Header {
+    /// Return whether unread bytes remain within this header's byte-count
+    /// span (or `true` when no byte count was written).
+    pub(crate) fn has_more_bytes(&self, current_pos: i64) -> bool {
+        self.len == 0 || current_pos < self.pos + 4 + self.len as i64
+    }
+}
+
 /// RVersioner is the interface implemented by an object that
 /// can tell the ROOT system what is its current version.
 pub(crate) trait RVersioner {

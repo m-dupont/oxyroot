@@ -86,7 +86,7 @@ impl RVersioner for H1 {
 impl Unmarshaler for H1 {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
         let hdr = r.read_header(self.class())?;
-        ensure_minimum_supported_version(hdr.vers, 4, self.class())?;
+        ensure_minimum_supported_version(hdr.vers, 2, self.class())?;
         ensure_maximum_supported_version(hdr.vers, rvers::H1, self.class())?;
 
         r.read_object(&mut self.named)?;
@@ -120,20 +120,22 @@ impl Unmarshaler for H1 {
         let mut funcs = ReaderList::new();
         funcs.unmarshal_tolerant(r)?;
 
-        let buf_size = r.read_i32()?;
-        let has_buf = r.read_u8()?;
         self.buffer.clear();
-        if has_buf != 0 && buf_size > 0 {
-            let n = buf_size as usize;
-            let max_possible = (r.len() as usize) / std::mem::size_of::<f64>();
-            if n > max_possible {
-                return Err(crate::rbytes::Error::Misc(format!(
-                    "rhist: TH1 fBufferSize {n} exceeds remaining buffer capacity"
-                )));
-            }
-            self.buffer.reserve(n);
-            for _ in 0..n {
-                self.buffer.push(r.read_f64()?);
+        if hdr.vers >= 4 {
+            let buf_size = r.read_i32()?;
+            let has_buf = r.read_u8()?;
+            if has_buf != 0 && buf_size > 0 {
+                let n = buf_size as usize;
+                let max_possible = (r.len() as usize) / std::mem::size_of::<f64>();
+                if n > max_possible {
+                    return Err(crate::rbytes::Error::Misc(format!(
+                        "rhist: TH1 fBufferSize {n} exceeds remaining buffer capacity"
+                    )));
+                }
+                self.buffer.reserve(n);
+                for _ in 0..n {
+                    self.buffer.push(r.read_f64()?);
+                }
             }
         }
 

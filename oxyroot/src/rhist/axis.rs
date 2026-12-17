@@ -328,42 +328,45 @@ impl Unmarshaler for TAxis {
         self.time_display = r.read_bool()?;
         self.time_format = r.read_string()?.to_string();
 
-        let labels_obj = r.read_object_any_or_skip()?;
+        let has_more_in_record = hdr.has_more_bytes(r.pos());
         self.labels = None;
-        if let Some(obj) = labels_obj {
-            let n = self.nbins();
-            let mut raw_labels: Vec<(usize, String)> = Vec::new();
-            match obj.class() {
-                "THashList" => {
-                    if let Ok(mut hlist) = obj.downcast::<ReaderHashList>() {
-                        while !hlist.is_empty() {
-                            if let Ok(s) = hlist.remove(0).downcast::<rbase::TObjString>() {
-                                raw_labels.push((s.id() as usize, s.as_str().to_string()));
+        if has_more_in_record {
+            let labels_obj = r.read_object_any_or_skip()?;
+            if let Some(obj) = labels_obj {
+                let n = self.nbins();
+                let mut raw_labels: Vec<(usize, String)> = Vec::new();
+                match obj.class() {
+                    "THashList" => {
+                        if let Ok(mut hlist) = obj.downcast::<ReaderHashList>() {
+                            while !hlist.is_empty() {
+                                if let Ok(s) = hlist.remove(0).downcast::<rbase::TObjString>() {
+                                    raw_labels.push((s.id() as usize, s.as_str().to_string()));
+                                }
                             }
                         }
                     }
-                }
-                "TList" => {
-                    if let Ok(mut list) = obj.downcast::<ReaderList>() {
-                        while !list.is_empty() {
-                            if let Ok(s) = list.remove(0).downcast::<rbase::TObjString>() {
-                                raw_labels.push((s.id() as usize, s.as_str().to_string()));
+                    "TList" => {
+                        if let Ok(mut list) = obj.downcast::<ReaderList>() {
+                            while !list.is_empty() {
+                                if let Ok(s) = list.remove(0).downcast::<rbase::TObjString>() {
+                                    raw_labels.push((s.id() as usize, s.as_str().to_string()));
+                                }
                             }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
-            }
-            if !raw_labels.is_empty() && n > 0 {
-                let mut vec = vec![String::new(); n];
-                for (idx, (uid, label)) in raw_labels.into_iter().enumerate() {
-                    if uid >= 1 && uid <= n {
-                        vec[uid - 1] = label;
-                    } else if uid == 0 && idx < n && vec[idx].is_empty() {
-                        vec[idx] = label;
+                if !raw_labels.is_empty() && n > 0 {
+                    let mut vec = vec![String::new(); n];
+                    for (idx, (uid, label)) in raw_labels.into_iter().enumerate() {
+                        if uid >= 1 && uid <= n {
+                            vec[uid - 1] = label;
+                        } else if uid == 0 && idx < n && vec[idx].is_empty() {
+                            vec[idx] = label;
+                        }
                     }
+                    self.labels = Some(vec);
                 }
-                self.labels = Some(vec);
             }
         }
 
@@ -540,5 +543,43 @@ mod tests {
             assert_eq!(ax.bits2, if vers >= 9 { 0x3 } else { 0 });
             assert_eq!(r.len(), 0);
         }
+    }
+
+    #[test]
+    fn axis_v6_without_flabels_unmarshal() {
+        let mut w = WBuffer::new(0);
+        let beg = w.pos();
+        w.write_u32(0).unwrap();
+        w.write_i16(6).unwrap();
+        Named::default()
+            .with_name("xaxis".to_string())
+            .with_title("Energy [MeV]".to_string())
+            .marshal(&mut w)
+            .unwrap();
+        AttAxis::default().marshal(&mut w).unwrap();
+        w.write_i32(3).unwrap();
+        w.write_f64(0.0).unwrap();
+        w.write_f64(6.0).unwrap();
+        ArrayD::new(vec![0.0, 1.0, 3.0, 6.0])
+            .marshal(&mut w)
+            .unwrap();
+        w.write_i32(0).unwrap();
+        w.write_i32(0).unwrap();
+        w.write_i8(0).unwrap(); // TimeDisplay
+        w.write_string("").unwrap(); // TimeFormat
+                                     // Record ends immediately (Geant4 tools::wroot::axis_stream omits fLabels)
+        let bcnt = (w.pos() - beg - 4) | kByteCountMask;
+        w.write_in_place(&(bcnt as u32).to_be_bytes(), beg as usize)
+            .unwrap();
+
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let mut ax = TAxis::default();
+        ax.unmarshal(&mut r).unwrap();
+        assert_eq!(ax.nbins(), 3);
+        assert_eq!(ax.title(), "Energy [MeV]");
+        assert_eq!(ax.edges(), vec![0.0, 1.0, 3.0, 6.0]);
+        assert!(ax.labels().is_none());
+        assert_eq!(r.len(), 0);
     }
 }

@@ -275,3 +275,70 @@ int main() {
 
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Geant4"]
+fn geant4_th1d_uniform_and_variable_bins() -> Result<()> {
+    let guard = TempDirGuard::new("th1d")?;
+    let cpp = r#"
+#include "G4AnalysisManager.hh"
+#include <vector>
+
+int main() {
+    auto* man = G4AnalysisManager::Instance();
+    man->SetDefaultFileType("root");
+    man->SetCompressionLevel(1);
+
+    const G4int h_unif = man->CreateH1("h_unif", "Uniform spectrum", 4, 0.0, 4.0);
+    man->SetH1XAxisTitle(h_unif, "Energy [MeV]");
+    man->SetH1YAxisTitle(h_unif, "Counts");
+
+    const G4int h_var = man->CreateH1("h_var", "Variable bins", std::vector<G4double>{0.0, 1.0, 3.0, 7.0});
+
+    if (!man->OpenFile("histos.root")) return 1;
+
+    man->FillH1(h_unif, -1.0, 1.0); // underflow
+    man->FillH1(h_unif, 0.5, 1.0);
+    man->FillH1(h_unif, 1.5, 2.5);
+    man->FillH1(h_unif, 3.5, 1.5);
+    man->FillH1(h_unif, 5.0, 2.0); // overflow
+
+    man->FillH1(h_var, 0.5, 2.0);
+    man->FillH1(h_var, 2.0, 3.0);
+    man->FillH1(h_var, 5.0, 1.5);
+
+    if (!man->Write()) return 2;
+    if (!man->CloseFile()) return 3;
+    return 0;
+}
+"#;
+    run_geant4_program(guard.path(), "gen_th1d", cpp)?;
+
+    let mut file = RootFile::open(guard.path().join("histos.root"))?;
+
+    let h_unif = file.get_th1d("h_unif")?;
+    assert_eq!(h_unif.nbins(), 4);
+    assert_eq!(h_unif.edges(), vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(h_unif.values(), &[1.0, 2.5, 0.0, 1.5]);
+    assert_eq!(h_unif.underflow(), 1.0);
+    assert_eq!(h_unif.overflow(), 2.0);
+    assert!(h_unif.has_sumw2());
+    assert_eq!(h_unif.sumw2(), Some(&[1.0, 6.25, 0.0, 2.25][..]));
+    assert_eq!(h_unif.entries(), 5.0);
+    assert_eq!(h_unif.xaxis().title(), "Energy [MeV]");
+    assert_eq!(h_unif.yaxis().title(), "Counts");
+    let exp_mean = (0.5 * 1.0 + 1.5 * 2.5 + 3.5 * 1.5) / 5.0;
+    let exp_var = (0.5 * 0.5 * 1.0 + 1.5 * 1.5 * 2.5 + 3.5 * 3.5 * 1.5) / 5.0 - exp_mean * exp_mean;
+    assert!((h_unif.mean() - exp_mean).abs() < 1e-12);
+    assert!((h_unif.std_dev() - exp_var.sqrt()).abs() < 1e-12);
+
+    let h_var = file.get_th1d("h_var")?;
+    assert_eq!(h_var.nbins(), 3);
+    assert_eq!(h_var.edges(), vec![0.0, 1.0, 3.0, 7.0]);
+    assert_eq!(h_var.values(), &[2.0, 3.0, 1.5]);
+    assert!(h_var.has_sumw2());
+    assert_eq!(h_var.sumw2(), Some(&[4.0, 9.0, 2.25][..]));
+    assert_eq!(h_var.entries(), 3.0);
+
+    Ok(())
+}

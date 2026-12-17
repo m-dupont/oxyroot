@@ -627,6 +627,88 @@ mod tests {
     }
 
     #[test]
+    fn th1d_v1_th1_v3_without_bytecount_unmarshal() {
+        let mut w = WBuffer::new(0);
+        // TH1D v1 without byte count (as written by Geant4 tools::wroot::TH1D_stream)
+        w.write_i16(1).unwrap();
+        // TH1 v3 without byte count (no fBufferSize / fBuffer)
+        w.write_i16(3).unwrap();
+        Named::default()
+            .with_name("h_g4".to_string())
+            .with_title("G4 Spectrum".to_string())
+            .marshal(&mut w)
+            .unwrap();
+        AttLine::default().marshal(&mut w).unwrap();
+        AttFill::default().marshal(&mut w).unwrap();
+        AttMarker::default().marshal(&mut w).unwrap();
+        w.write_i32(4).unwrap(); // ncells (2 interior + flow)
+
+        for (name, title, nbins, xmin, xmax) in [
+            ("xaxis", "E [MeV]", 2, 0.0, 4.0),
+            ("yaxis", "Counts", 1, 0.0, 1.0),
+            ("zaxis", "", 1, 0.0, 1.0),
+        ] {
+            let ax_beg = w.pos();
+            w.write_u32(0).unwrap();
+            w.write_i16(6).unwrap();
+            Named::default()
+                .with_name(name.to_string())
+                .with_title(title.to_string())
+                .marshal(&mut w)
+                .unwrap();
+            crate::rbase::AttAxis::default().marshal(&mut w).unwrap();
+            w.write_i32(nbins).unwrap();
+            w.write_f64(xmin).unwrap();
+            w.write_f64(xmax).unwrap();
+            ArrayD::default().marshal(&mut w).unwrap();
+            w.write_i32(0).unwrap();
+            w.write_i32(0).unwrap();
+            w.write_i8(0).unwrap();
+            w.write_string("").unwrap();
+            let bcnt = (w.pos() - ax_beg - 4) | kByteCountMask;
+            w.write_in_place(&(bcnt as u32).to_be_bytes(), ax_beg as usize)
+                .unwrap();
+        }
+
+        w.write_i16(250).unwrap(); // fBarOffset
+        w.write_i16(500).unwrap(); // fBarWidth
+        w.write_f64(5.0).unwrap(); // fEntries
+        w.write_f64(5.0).unwrap(); // fTsumw
+        w.write_f64(7.0).unwrap(); // fTsumw2
+        w.write_f64(11.0).unwrap(); // fTsumwx
+        w.write_f64(29.0).unwrap(); // fTsumwx2
+        w.write_f64(-1111.0).unwrap(); // fMaximum
+        w.write_f64(-1111.0).unwrap(); // fMinimum
+        w.write_f64(0.0).unwrap(); // fNormFactor
+        ArrayD::default().marshal(&mut w).unwrap(); // fContour
+        ArrayD::new(vec![1.0, 2.0, 5.0, 4.0])
+            .marshal(&mut w)
+            .unwrap(); // fSumw2
+        w.write_string("").unwrap(); // fOption
+        WriterList::new().marshal(&mut w).unwrap(); // fFunctions
+        ArrayD::new(vec![1.0, 2.0, 3.0, 2.0])
+            .marshal(&mut w)
+            .unwrap(); // fArray
+
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let mut out = TH1D::default();
+        out.unmarshal(&mut r).unwrap();
+        assert_eq!(r.len(), 0);
+        assert_eq!(out.name(), "h_g4");
+        assert_eq!(out.title(), "G4 Spectrum");
+        assert_eq!(out.xaxis().title(), "E [MeV]");
+        assert_eq!(out.yaxis().title(), "Counts");
+        assert_eq!(out.edges(), vec![0.0, 2.0, 4.0]);
+        assert_eq!(out.values(), &[2.0, 3.0]);
+        assert_eq!(out.underflow(), 1.0);
+        assert_eq!(out.overflow(), 2.0);
+        assert_eq!(out.sumw2(), Some(&[2.0, 5.0][..]));
+        assert_eq!(out.entries(), 5.0);
+        assert!((out.mean() - 11.0 / 5.0).abs() < 1e-12);
+    }
+
+    #[test]
     fn th1d_rootfile_roundtrip_and_key_mismatch() {
         let dir = std::env::temp_dir().join(format!("oxyroot_th1d_unit_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
