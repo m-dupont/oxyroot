@@ -52,151 +52,127 @@ struct OptionByField {
     slicables: HashMap<Ident, String>,
 }
 
+/// Derive macro for reading struct fields from a `TTree` (`oxyroot::ReadFromTree`).
 ///
-/// Derive macro in order to read struct data from TTree. Branch names and types  are deduced from fields.
+/// Supports structs with named fields only. Branch names and types are deduced from
+/// field identifiers and types, and can be customized with `#[oxyroot(...)]` attributes.
+///
 /// ## Basic usage
+///
 /// ```no_run
 /// use oxyroot::{ReadFromTree, RootFile};
 ///
 /// #[derive(ReadFromTree)]
 /// struct MyStruct {
-///     a: i32,     // will be read from branch "a" as 32 bits integer
-///     s: String,  // will be read from branch "s" as String
+///     a: i32,     // read from branch "a"
+///     s: String,  // read from branch "s"
 /// }
-/// let tree = RootFile::open("in.root").unwrap().get_tree("tree").unwrap();
-/// MyStruct::from_tree(&tree).unwrap().map(|m: MyStruct | {  /* do something with m */ });
+///
+/// let mut file = RootFile::open("in.root").unwrap();
+/// let tree = file.get_tree("tree").unwrap();
+/// MyStruct::from_tree(&tree).unwrap().for_each(|m: MyStruct| {
+///     let _ = m;
+/// });
 /// ```
 ///
 /// ## Nested structures
+///
 /// ```no_run
 /// use oxyroot::{ReadFromTree, RootFile};
 ///
 /// #[derive(ReadFromTree)]
 /// struct NestedStruct {
-///     a: i32,     // will be read from branch "s.a" as 32 bits integer
-///     s: String,  // will be read from branch "s.s" as String
+///     a: i32,     // read from branch "s.a"
+///     s: String,  // read from branch "s.s"
 /// }
 ///
 /// #[derive(ReadFromTree)]
 /// struct MyStruct {
-///     s: NestedStruct,  // will be constructed from branch "s.a" and "s.s"
-///     i: i32,           // will be read from branch "i" as 32 bits integer
+///     s: NestedStruct, // constructed from branches "s.a" and "s.s"
+///     i: i32,          // read from branch "i"
 /// }
-/// let tree = RootFile::open("in.root").unwrap().get_tree("tree").unwrap();
-/// MyStruct::from_tree(&tree).unwrap().map(|m: MyStruct | {  /* do something with m */ });
+///
+/// let mut file = RootFile::open("in.root").unwrap();
+/// let tree = file.get_tree("tree").unwrap();
+/// MyStruct::from_tree(&tree).unwrap().for_each(|m: MyStruct| {
+///     let _ = m;
+/// });
 /// ```
 ///
+/// ## Attributes
 ///
+/// | Scope | Attribute | Effect |
+/// |---|---|---|
+/// | Struct | `#[oxyroot(branch_prefix = "pfx_")]` | Prepends `"pfx_"` to every field's branch name (after any parent `name.`) |
+/// | Struct | `#[oxyroot(slicable)]` | Allows this struct to be read as `Vec<Self>` from parallel split branches (safe to keep when also used as a plain field) |
+/// | Field | `#[oxyroot(rename = "name")]` | Uses `"name"` instead of the field identifier as the base branch name |
+/// | Field | `#[oxyroot(branch_prefix = "pfx_")]` | Sets or overrides the branch prefix for this single field |
+/// | Field | `#[oxyroot(absolute_name = "full")]` | Ignores any parent struct path and any struct-level `branch_prefix` |
+/// | Field | `#[oxyroot(slicable = "TypeName")]` | Marks a `Vec<TypeName>` field whose element struct `TypeName` has `#[oxyroot(slicable)]` (argument is the **Rust type name**, not a branch name) |
 ///
+/// ### Branch name resolution order
 ///
-/// ## Customisation
-/// This macro can be customized with the following attributes:
-/// - By using attribute `#[oxyroot(rename = "...")]`, it is possible to use different branch name:
-/// ```no_run
-/// use oxyroot::ReadFromTree;
+/// 1. Start from `parent.<field_or_rename>` (or `<field_or_rename>` at the root struct).
+/// 2. Apply struct-level `#[oxyroot(branch_prefix = "...")]` before `<field_or_rename>`.
+/// 3. Apply field-level `#[oxyroot(absolute_name = "...")]`, clearing parent path and struct-level prefix.
+/// 4. Apply field-level `#[oxyroot(branch_prefix = "...")]` last (even after `absolute_name`).
 ///
-/// #[derive(ReadFromTree)]
-///  struct MyStruct {
-///      #[oxyroot(rename = "b")]
-///      a: i32,     // will be read from branch *"b"* as 32 bits integer
-///      s: String,  // will be read from branch "s" as String
-///  }
-/// ```
+/// ### Examples
 ///
-/// - By using attribute `#[oxyroot(branch_prefix = "...")]` directly on the struct, it is
-///   globally (i.e. for all fields) prefix all branch names:
-/// ```no_run
-/// use oxyroot::ReadFromTree;
+/// #### Renaming, prefixes, and `absolute_name`
 ///
-/// #[derive(ReadFromTree)]
-/// #[oxyroot(branch_prefix = "branch_")]
-///  struct MyStruct {
-///      a: i32,     // will be read from branch *"branch_a"* as 32 bits integer
-///      s: String,  // will be read from branch *"branch_s"* as String
-///  }
-/// ```
-///
-/// - By using attribute `#[oxyroot(branch_prefix = "...")]` on a field, it is possible to
-///   locally prefix branch name:
-/// ```no_run
-/// use oxyroot::ReadFromTree;
-///
-/// #[derive(ReadFromTree)]
-///  struct MyStruct {
-///      a: i32,     // will be read from branch *"a"* as 32 bits integer
-///     #[oxyroot(branch_prefix = "branch_")]
-///      s: String,  // will be read from branch *"branch_s"* as String
-///  }
-/// ```
-///
-/// - By using attribute `#[oxyroot(absolute_name = "...")]` on a field, it is possible to
-///   precisely set the branch name, even in a nested struct:
-/// ```no_run
-/// use oxyroot::ReadFromTree;
-///
-/// #[derive(ReadFromTree)]
-///  struct MyStruct {
-///      a: i32,     // will be read from branch *"a"* as 32 bits integer
-///     #[oxyroot(absolute_name = "branch_s")]
-///      s: String,  // will be read from branch *"branch_s"* as String
-///  }
-/// ```
-/// - In combination with `#[oxyroot(branch_prefix = "...")]`:
 /// ```no_run
 /// use oxyroot::ReadFromTree;
 ///
 /// #[derive(ReadFromTree)]
 /// #[oxyroot(branch_prefix = "branch_")]
 /// struct MyStruct {
-///    a: i32,     // will be read from branch *"branch_a"* as 32 bits integer
-///    c: f64,     // will be read from branch *"branch_c"* as 64 bits float
-///   #[oxyroot(absolute_name = "zweig_s")]
-///   s: String,  // will be read from branch *"zweig_s"* as String
+///     a: i32,                              // reads "branch_a"
+///     #[oxyroot(rename = "x")]
+///     b: i32,                              // reads "branch_x"
+///     #[oxyroot(branch_prefix = "local_")]
+///     c: f64,                              // reads "local_c"
+///     #[oxyroot(absolute_name = "zweig_s")]
+///     s: String,                           // reads "zweig_s"
 /// }
 /// ```
 ///
-/// - Use `#[oxyroot(slicable)]` if the C++ class has a `std::vector` as a member.  
+/// #### Split `std::vector<T>` with `slicable`
+///
+/// Annotate the element struct with `#[oxyroot(slicable)]` and the parent `Vec<Point>` field
+/// with `#[oxyroot(slicable = "Point")]`:
+///
 /// ```no_run
 /// use oxyroot::ReadFromTree;
 ///
 /// #[derive(ReadFromTree)]
 /// #[oxyroot(slicable)]
 /// struct Point {
-///     x: i32, // will be read from branch "points.x" as 32 bits integer
-///     y: i32, // will be read from branch "points.y" as 32 bits integer
+///     x: i32, // reads "points.x"
+///     y: i32, // reads "points.y"
 /// }
 ///
 /// #[derive(ReadFromTree)]
 /// struct SeveralPoints {
 ///     #[oxyroot(slicable = "Point")]
-///     points: Vec<Point>, // will be read from branches "points.x" and "points.y" as a vector of
-///                         // Point
+///     points: Vec<Point>, // reads "points.x" and "points.y" into Vec<Point>
 /// }
 /// ```
-/// This combinaison can be used to read `TTree` created from C++ classes like:
-/// ```c++
+///
+/// This combination reads a `TTree` created from C++ classes such as:
+///
+/// ```cpp
 /// class Point {
-///     public:
-///         int x = 0;
-///         int y = 0;
+/// public:
+///     int x = 0;
+///     int y = 0;
 /// };
+///
 /// class SeveralPoints {
-///     public:
-///         std::vector<Point> points;
+/// public:
+///     std::vector<Point> points;
 /// };
-///
-/// TTree *myTree = new TTree("myTree", "");
-/// SeveralPoints tp;
-/// for (int i = 0; i < 10; ++i)
-/// {
-///     Point p;
-///     p.x = i;
-///     p.y = i*i;
-///     tp.points.push_back(p);
-///     myTree->Fill();
-/// }
 /// ```
-///
 #[proc_macro_derive(ReadFromTree, attributes(oxyroot))]
 pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

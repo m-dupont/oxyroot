@@ -79,14 +79,99 @@ for event in Event::from_tree(&tree)? {
 
 ### `#[derive(ReadFromTree)]` Attributes
 
+`#[derive(ReadFromTree)]` supports structs with named fields only. Branch mapping can be customized at the struct or field level:
+
 | Scope | Attribute | Effect |
 |---|---|---|
-| Struct | `#[oxyroot(branch_prefix = "pfx_")]` | Prepends `"pfx_"` to every field's branch name |
-| Struct | `#[oxyroot(slicable)]` | Allows slicing across counter-indexed branches |
-| Field | `#[oxyroot(rename = "name")]` | Reads from branch `"name"` instead of the Rust field identifier |
-| Field | `#[oxyroot(branch_prefix = "pfx_")]` | Overrides the prefix for a single field |
-| Field | `#[oxyroot(absolute_name = "full")]` | Uses `"full"` verbatim, ignoring any struct-level prefix |
-| Field | `#[oxyroot(slicable = "branch")]` | Links a `Vec` / nested field to its counter/slice branch |
+| Struct | `#[oxyroot(branch_prefix = "pfx_")]` | Prepends `"pfx_"` to every field's branch name (inserted after any parent struct's `name.` prefix) |
+| Struct | `#[oxyroot(slicable)]` | Allows an element struct to be read as a `Vec<Self>` from parallel split branches (when referenced via `#[oxyroot(slicable = "TypeName")]`); safe to keep on a struct also used as a plain single field |
+| Field | `#[oxyroot(rename = "name")]` | Uses `"name"` instead of the Rust field identifier as the base branch name |
+| Field | `#[oxyroot(branch_prefix = "pfx_")]` | Sets or overrides the branch prefix for this single field |
+| Field | `#[oxyroot(absolute_name = "full")]` | Ignores any parent struct path and any struct-level `branch_prefix`, using `"full"` directly |
+| Field | `#[oxyroot(slicable = "TypeName")]` | Marks a `Vec<TypeName>` field whose element struct `TypeName` carries `#[oxyroot(slicable)]`, reading parallel split branches (e.g. `points.x`, `points.y`) into `Vec<TypeName>`. The argument is the **Rust element type name**, not a branch name |
+
+#### Branch Name Resolution Order
+
+For each field, the final branch name is constructed in this order:
+
+1. Start from `parent.<field_or_rename>` (or `<field_or_rename>` at the root struct).
+2. Apply struct-level `#[oxyroot(branch_prefix = "...")]` before `<field_or_rename>`.
+3. Apply field-level `#[oxyroot(absolute_name = "...")]`, which clears the parent path and any struct-level prefix.
+4. Apply field-level `#[oxyroot(branch_prefix = "...")]` last (even after `absolute_name`).
+
+#### Examples
+
+**1. Nested structs**
+
+```rust
+use oxyroot::ReadFromTree;
+
+#[derive(ReadFromTree)]
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+#[derive(ReadFromTree)]
+struct TwoPoints {
+    p1: Point, // reads "p1.x" and "p1.y"
+    p2: Point, // reads "p2.x" and "p2.y"
+}
+```
+
+**2. Combining `rename`, `branch_prefix`, and `absolute_name`**
+
+```rust
+use oxyroot::ReadFromTree;
+
+#[derive(ReadFromTree)]
+#[oxyroot(branch_prefix = "branch_")]
+struct Measurements {
+    a: i32,                               // reads "branch_a"
+    #[oxyroot(rename = "x")]
+    b: i32,                               // reads "branch_x"
+    #[oxyroot(branch_prefix = "local_")]
+    c: f64,                               // reads "local_c"
+    #[oxyroot(absolute_name = "zweig_s")]
+    s: String,                            // reads "zweig_s"
+}
+```
+
+**3. Split `std::vector<T>` with `slicable`**
+
+When ROOT stores a split `std::vector<Point>` member (branches `points.x` and `points.y`), annotate the element struct with `#[oxyroot(slicable)]` and the parent `Vec<Point>` field with `#[oxyroot(slicable = "Point")]`:
+
+```rust
+use oxyroot::ReadFromTree;
+
+#[derive(ReadFromTree)]
+#[oxyroot(slicable)]
+struct Point {
+    x: i32, // reads "points.x"
+    y: i32, // reads "points.y"
+}
+
+#[derive(ReadFromTree)]
+struct SeveralPoints {
+    #[oxyroot(slicable = "Point")]
+    points: Vec<Point>,
+}
+```
+
+Matching ROOT C++ layout:
+
+```cpp
+class Point {
+public:
+    int x = 0;
+    int y = 0;
+};
+
+class SeveralPoints {
+public:
+    std::vector<Point> points;
+};
+```
 
 ## Reading Custom Structs (`Branch::get_basket`)
 

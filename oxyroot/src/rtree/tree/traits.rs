@@ -24,6 +24,13 @@ impl<T> ReadFromTreeResult<T> {
     }
 }
 
+/// Trait for reading entries across one or more [`TTree`](ReaderTree) branches into
+/// Rust values via [`ReadFromTree::from_tree`].
+///
+/// A blanket implementation exists for every `T: UnmarshalerInto<Item = T>` (reading a
+/// single branch). Enable `features = ["derive"]` to derive `#[derive(ReadFromTree)]` on
+/// structs with named fields, with branch mapping customizable via `#[oxyroot(...)]`
+/// attributes (`rename`, `branch_prefix`, `absolute_name`, `slicable`).
 pub trait ReadFromTree<'a> {
     fn from_branch_tree(
         tree: &'a crate::ReaderTree,
@@ -39,6 +46,7 @@ pub trait ReadFromTree<'a> {
     where
         Self: Sized;
 
+    /// Stream all entries from `tree`, yielding one `Self` per entry.
     fn from_tree(tree: &'a crate::ReaderTree) -> crate::Result<impl Iterator<Item = Self>>
     where
         Self: Sized,
