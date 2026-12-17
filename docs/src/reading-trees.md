@@ -61,6 +61,10 @@ let pts: Vec<oxyroot::Slice<f32>> = tree.branch("Muon_pt").unwrap().as_iter()?.c
 # Ok::<(), oxyroot::Error>(())
 ```
 
+### Multi-leaf Branches & Geant4 Row-wise Ntuples
+
+When a `TBranch` holds multiple `TLeaf` entries in a single row buffer (for example Geant4 ntuples written with `SetNtupleRowWise(true)`), `oxyroot` exposes each leaf as a readable child branch via `tree.branch("col")` and `#[derive(ReadFromTree)]`. Variable-length vector columns inside row-wise branches can be read as `Slice<T>`.
+
 ## Reading Multiple Branches into a Struct (`ReadFromTree`)
 
 Enable `features = ["derive"]`:

@@ -13,6 +13,7 @@ use crate::{factory_fn_register_impl, rbase, rvers, Branch, Marshaler, RBuffer, 
 use itertools::izip;
 use log::trace;
 use regex::Regex;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 pub(crate) const DEFAULT_BASKET_SIZE: i32 = 32 * 1024;
@@ -36,6 +37,189 @@ pub(crate) const MIN_BASKET_SIZE: i32 = 100;
 /// underflow a basket buffer.
 pub(crate) fn clamp_basket_size(size: i32) -> i32 {
     size.max(MIN_BASKET_SIZE)
+}
+
+#[derive(Debug, Clone)]
+enum MultiLeafFieldKind {
+    FixedBytes,
+    LeafC,
+}
+
+#[derive(Debug, Clone)]
+struct MultiLeafSchemaEntry {
+    kind: MultiLeafFieldKind,
+    fixed_len: usize,
+    etype: usize,
+    unsigned: bool,
+    count_leaf_idx: Option<usize>,
+    is_count_source: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MultiLeafProjection {
+    leaf_index: usize,
+    schema: Vec<MultiLeafSchemaEntry>,
+}
+
+fn extract_dynamic_count_name(title: &str) -> Option<&str> {
+    let open = title.find('[')?;
+    let rest = &title[open + 1..];
+    let close = rest.find(']')?;
+    let inner = &rest[..close];
+    if inner.is_empty() || inner.bytes().all(|b| b.is_ascii_digit()) {
+        None
+    } else {
+        Some(inner)
+    }
+}
+
+fn decode_count_value(slice: &[u8], unsigned: bool) -> usize {
+    match slice.len() {
+        1 => {
+            if unsigned {
+                slice[0] as usize
+            } else {
+                (slice[0] as i8).max(0) as usize
+            }
+        }
+        2 => {
+            let arr: [u8; 2] = slice.try_into().unwrap();
+            if unsigned {
+                u16::from_be_bytes(arr) as usize
+            } else {
+                i16::from_be_bytes(arr).max(0) as usize
+            }
+        }
+        4 => {
+            let arr: [u8; 4] = slice.try_into().unwrap();
+            if unsigned {
+                u32::from_be_bytes(arr) as usize
+            } else {
+                i32::from_be_bytes(arr).max(0) as usize
+            }
+        }
+        8 => {
+            let arr: [u8; 8] = slice.try_into().unwrap();
+            if unsigned {
+                u64::from_be_bytes(arr) as usize
+            } else {
+                i64::from_be_bytes(arr).max(0) as usize
+            }
+        }
+        other => panic!("unsupported count leaf byte size: {other}"),
+    }
+}
+
+fn project_one_entry(entry: &[u8], proj: &MultiLeafProjection, full_row: bool) -> (Vec<u8>, usize) {
+    let end_idx = if full_row {
+        proj.schema.len()
+    } else {
+        proj.leaf_index + 1
+    };
+    let mut counts: Vec<Option<usize>> = vec![None; proj.schema.len()];
+    let mut pos = 0usize;
+    let mut target = Vec::new();
+
+    for (i, field) in proj.schema[..end_idx].iter().enumerate() {
+        match field.kind {
+            MultiLeafFieldKind::LeafC => {
+                let b0 = entry[pos];
+                let (hdr_len, str_len) = if b0 == 255 {
+                    (
+                        5usize,
+                        u32::from_be_bytes(entry[pos + 1..pos + 5].try_into().unwrap()) as usize,
+                    )
+                } else {
+                    (1usize, b0 as usize)
+                };
+                let slice = &entry[pos..pos + hdr_len + str_len];
+                pos += hdr_len + str_len;
+                if i == proj.leaf_index {
+                    target = slice.to_vec();
+                }
+            }
+            MultiLeafFieldKind::FixedBytes => {
+                let elem_count = match field.count_leaf_idx {
+                    Some(cidx) => counts[cidx].unwrap_or(0) * field.fixed_len,
+                    None => field.fixed_len,
+                };
+                let byte_len = elem_count * field.etype;
+                let slice = &entry[pos..pos + byte_len];
+                if field.is_count_source {
+                    counts[i] = Some(decode_count_value(slice, field.unsigned));
+                }
+                pos += byte_len;
+                if i == proj.leaf_index {
+                    target = slice.to_vec();
+                }
+            }
+        }
+    }
+
+    (target, pos)
+}
+
+fn extract_projected_leaf_entries(
+    raw: &[u8],
+    n: i32,
+    offsets: Option<&[i32]>,
+    proj: &MultiLeafProjection,
+) -> Vec<Vec<u8>> {
+    if n <= 0 {
+        return Vec::new();
+    }
+    let count = n as usize;
+    let mut out = Vec::with_capacity(count);
+    if let Some(offs) = offsets {
+        for w in offs.windows(2).take(count) {
+            let entry = &raw[w[0] as usize..w[1] as usize];
+            out.push(project_one_entry(entry, proj, false).0);
+        }
+    } else {
+        let mut cursor = 0usize;
+        for _ in 0..count {
+            let (val, consumed) = project_one_entry(&raw[cursor..], proj, true);
+            cursor += consumed;
+            out.push(val);
+        }
+    }
+    out
+}
+
+struct EmbeddedBasketRaw<'a> {
+    n: i32,
+    raw: &'a [u8],
+    offsets: Option<Vec<i32>>,
+}
+
+fn embedded_basket_raw_and_offsets(b: &Basket) -> Option<EmbeddedBasketRaw<'_>> {
+    if b.nev_buf() <= 0 {
+        return None;
+    }
+    let key_len = b.key().key_len();
+    let buf = b.key().buffer();
+    if buf.len() < key_len as usize {
+        return None;
+    }
+    let raw = &buf[key_len as usize..];
+    let n = b.nev_buf() as usize;
+    let offsets = if !b.offsets().is_empty() {
+        let mut v: Vec<i32> = b.offsets().iter().map(|&o| o - key_len).collect();
+        if v.len() == n {
+            v.push(raw.len() as i32);
+        } else if v.len() > n {
+            v.truncate(n + 1);
+            v[n] = raw.len() as i32;
+        }
+        Some(v)
+    } else {
+        None
+    };
+    Some(EmbeddedBasketRaw {
+        n: b.nev_buf(),
+        raw,
+        offsets,
+    })
 }
 
 #[derive(Default, Debug)]
@@ -72,7 +256,7 @@ pub struct TBranch {
 
     branches: Vec<Branch>,
     pub(crate) leaves: Vec<Leaf>,
-    pub(crate) baskets: Vec<Basket>,
+    pub(crate) baskets: Rc<Vec<Basket>>,
 
     /// length of baskets on file
     pub(crate) basket_bytes: Vec<i32>,
@@ -85,6 +269,8 @@ pub struct TBranch {
 
     reader: Option<RootFileReader>,
     pub(crate) sinfos: Option<RootFileStreamerInfoContext>,
+
+    pub(crate) leaf_projection: Option<MultiLeafProjection>,
 
     pub(crate) props: TBranchProps,
 }
@@ -153,9 +339,171 @@ impl TBranch {
         self.sinfos = Some(sinfos);
     }
 
+    pub(crate) fn synthesize_multi_leaf_subbranches(&mut self) {
+        if !self.branches.is_empty() || self.leaves.len() <= 1 {
+            return;
+        }
+
+        let mut schema: Vec<MultiLeafSchemaEntry> = Vec::with_capacity(self.leaves.len());
+        for (idx, leaf) in self.leaves.iter().enumerate() {
+            let kind = match leaf {
+                Leaf::C(_) => MultiLeafFieldKind::LeafC,
+                Leaf::B(_)
+                | Leaf::S(_)
+                | Leaf::I(_)
+                | Leaf::L(_)
+                | Leaf::F(_)
+                | Leaf::D(_)
+                | Leaf::O(_) => MultiLeafFieldKind::FixedBytes,
+                Leaf::Base(_) | Leaf::Element(_) => return,
+            };
+
+            let etype = leaf.etype();
+            if matches!(kind, MultiLeafFieldKind::FixedBytes) && etype <= 0 {
+                return;
+            }
+
+            let count_leaf_idx = if matches!(kind, MultiLeafFieldKind::FixedBytes) {
+                let count_name = leaf
+                    .count_name()
+                    .or_else(|| extract_dynamic_count_name(leaf.title()));
+                if let Some(cname) = count_name {
+                    let found = (0..idx).find(|&j| {
+                        self.leaves[j].name() == cname
+                            && matches!(
+                                self.leaves[j],
+                                Leaf::B(_) | Leaf::S(_) | Leaf::I(_) | Leaf::L(_)
+                            )
+                    });
+                    let Some(cidx) = found else {
+                        return;
+                    };
+                    schema[cidx].is_count_source = true;
+                    Some(cidx)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let fixed_len = if matches!(kind, MultiLeafFieldKind::LeafC) {
+                0
+            } else {
+                leaf.len().max(1) as usize
+            };
+
+            schema.push(MultiLeafSchemaEntry {
+                kind,
+                fixed_len,
+                etype: etype.max(0) as usize,
+                unsigned: leaf.unsigned().unwrap_or(false),
+                count_leaf_idx,
+                is_count_source: false,
+            });
+        }
+
+        for (idx, leaf) in self.leaves.iter().enumerate() {
+            let child = TBranch {
+                named: rbase::Named::default()
+                    .with_name(leaf.name().to_string())
+                    .with_title(leaf.title().to_string()),
+                entries: self.entries,
+                leaves: vec![leaf.clone()],
+                baskets: Rc::clone(&self.baskets),
+                basket_bytes: self.basket_bytes.clone(),
+                basket_entry: self.basket_entry.clone(),
+                basket_seek: self.basket_seek.clone(),
+                leaf_projection: Some(MultiLeafProjection {
+                    leaf_index: idx,
+                    schema: schema.clone(),
+                }),
+                ..Default::default()
+            };
+            self.branches.push(Branch::Base(child));
+        }
+    }
+
     pub(crate) fn get_baskets_buffer(&self) -> Box<dyn Iterator<Item = BranchChunks> + '_> {
         trace!(";TBranch.get_baskets_buffer.call:{:?}", true);
         trace!("We are in branch = {}", self.name());
+
+        if let Some(proj) = self.leaf_projection.as_ref() {
+            let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
+                .filter(|(_start, len)| **len > 0)
+                .map(move |(start, len)| {
+                    let mut reader = self.reader.as_ref().unwrap().clone();
+                    let buf = reader.read_at(*start as u64, *len as u64).unwrap();
+                    let mut r = RBuffer::new(&buf, 0);
+                    let b = r.read_object_into::<Basket>().unwrap();
+                    match b.raw_data(&mut reader) {
+                        BasketData::TrustNEntries((n, buf)) => BranchChunks::IrregularSized((
+                            n,
+                            extract_projected_leaf_entries(&buf, n, None, proj),
+                            0,
+                        )),
+                        BasketData::UnTrustNEntries((n, buf, byte_offsets)) => {
+                            BranchChunks::IrregularSized((
+                                n,
+                                extract_projected_leaf_entries(&buf, n, Some(&byte_offsets), proj),
+                                0,
+                            ))
+                        }
+                    }
+                });
+
+            let embedded = self.baskets.iter().filter_map(move |b| {
+                let eb = embedded_basket_raw_and_offsets(b)?;
+                Some(BranchChunks::IrregularSized((
+                    eb.n,
+                    extract_projected_leaf_entries(eb.raw, eb.n, eb.offsets.as_deref(), proj),
+                    0,
+                )))
+            });
+
+            return Box::new(on_disk.chain(embedded));
+        }
+
+        if self.leaves.len() > 1 {
+            let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
+                .filter(|(_start, len)| **len > 0)
+                .map(|(start, len)| {
+                    let mut reader = self.reader.as_ref().unwrap().clone();
+                    let buf = reader.read_at(*start as u64, *len as u64).unwrap();
+                    let mut r = RBuffer::new(&buf, 0);
+                    let b = r.read_object_into::<Basket>().unwrap();
+                    match b.raw_data(&mut reader) {
+                        BasketData::TrustNEntries((n, buf)) => {
+                            BranchChunks::RegularSized((n, 1, buf))
+                        }
+                        BasketData::UnTrustNEntries((n, buf, byte_offsets)) => {
+                            let data: Vec<_> = byte_offsets
+                                .windows(2)
+                                .take(n.max(0) as usize)
+                                .map(|w| buf[w[0] as usize..w[1] as usize].to_vec())
+                                .collect();
+                            BranchChunks::IrregularSized((n, data, 0))
+                        }
+                    }
+                });
+
+            let embedded = self.baskets.iter().filter_map(|b| {
+                let eb = embedded_basket_raw_and_offsets(b)?;
+                if let Some(byte_offsets) = eb.offsets {
+                    let data: Vec<_> = byte_offsets
+                        .windows(2)
+                        .take(eb.n.max(0) as usize)
+                        .map(|w| eb.raw[w[0] as usize..w[1] as usize].to_vec())
+                        .collect();
+                    Some(BranchChunks::IrregularSized((eb.n, data, 0)))
+                } else {
+                    Some(BranchChunks::RegularSized((eb.n, 1, eb.raw.to_vec())))
+                }
+            });
+
+            return Box::new(on_disk.chain(embedded));
+        }
+
         let mut size_leaves = self.leaves.iter().map(|e| e.etype()).collect::<Vec<_>>();
 
         trace!("leaves = {:?}", self.leaves.len());
@@ -446,11 +794,13 @@ impl Unmarshaler for TBranch {
             {
                 let mut baskets = r.read_object_into::<ReaderObjArray>()?;
                 if !baskets.objs.is_empty() {
-                    self.baskets = baskets
-                        .take_objs()
-                        .into_iter()
-                        .map(|obj| obj.into())
-                        .collect();
+                    self.baskets = Rc::new(
+                        baskets
+                            .take_objs()
+                            .into_iter()
+                            .map(|obj| obj.into())
+                            .collect(),
+                    );
                 }
             }
 
@@ -565,11 +915,13 @@ impl Unmarshaler for TBranch {
             {
                 let mut baskets = r.read_object_into::<ReaderObjArray>()?;
                 if !baskets.objs.is_empty() {
-                    self.baskets = baskets
-                        .take_objs()
-                        .into_iter()
-                        .map(|obj| obj.into())
-                        .collect();
+                    self.baskets = Rc::new(
+                        baskets
+                            .take_objs()
+                            .into_iter()
+                            .map(|obj| obj.into())
+                            .collect(),
+                    );
                 }
             }
 
@@ -683,6 +1035,8 @@ impl Unmarshaler for TBranch {
         }
 
         r.check_header(&hdr)?;
+
+        self.synthesize_multi_leaf_subbranches();
 
         Ok(())
 
@@ -901,12 +1255,10 @@ mod tests {
     /// now return `Err`.
     #[test]
     fn tbranch_marshal_with_baskets_returns_error() {
-        let mut branch = TBranch::default();
-        // write_basket must stay within the (empty) basket arrays to reach the
-        // baskets guard: default write_basket is 0 and basket_bytes is empty,
-        // so the slices below would panic; instead set write_basket = 0 and
-        // provide a basket so the guard fires before any slicing.
-        branch.baskets.push(Basket::default());
+        let branch = TBranch {
+            baskets: Rc::new(vec![Basket::default()]),
+            ..Default::default()
+        };
 
         let mut w = WBuffer::new(0);
         let err = branch.marshal(&mut w).unwrap_err();
@@ -930,5 +1282,170 @@ mod tests {
         assert_eq!(clamp_basket_size(256), 256);
         assert_eq!(clamp_basket_size(DEFAULT_BASKET_SIZE), DEFAULT_BASKET_SIZE);
         assert_eq!(clamp_basket_size(i32::MAX), i32::MAX);
+    }
+
+    #[test]
+    fn extract_projected_leaf_entries_scalars_strings_fixed_and_slices() {
+        use crate::Slice;
+
+        let schema = vec![
+            MultiLeafSchemaEntry {
+                kind: MultiLeafFieldKind::FixedBytes,
+                fixed_len: 1,
+                etype: 4,
+                unsigned: false,
+                count_leaf_idx: None,
+                is_count_source: false,
+            },
+            MultiLeafSchemaEntry {
+                kind: MultiLeafFieldKind::LeafC,
+                fixed_len: 0,
+                etype: 0,
+                unsigned: false,
+                count_leaf_idx: None,
+                is_count_source: false,
+            },
+            MultiLeafSchemaEntry {
+                kind: MultiLeafFieldKind::FixedBytes,
+                fixed_len: 3,
+                etype: 4,
+                unsigned: false,
+                count_leaf_idx: None,
+                is_count_source: false,
+            },
+            MultiLeafSchemaEntry {
+                kind: MultiLeafFieldKind::FixedBytes,
+                fixed_len: 1,
+                etype: 4,
+                unsigned: false,
+                count_leaf_idx: None,
+                is_count_source: true,
+            },
+            MultiLeafSchemaEntry {
+                kind: MultiLeafFieldKind::FixedBytes,
+                fixed_len: 1,
+                etype: 4,
+                unsigned: false,
+                count_leaf_idx: Some(3),
+                is_count_source: false,
+            },
+        ];
+
+        let long_str = "x".repeat(260);
+        let rows: Vec<(i32, &str, [i32; 3], Vec<i32>)> = vec![
+            (10, "", [1, 2, 3], vec![]),
+            (20, "abc", [4, 5, 6], vec![100]),
+            (30, &long_str, [7, 8, 9], vec![200, 300, 400]),
+        ];
+
+        let mut raw = Vec::new();
+        let mut offsets = vec![0i32];
+        for (id, s, arr, vec_i) in &rows {
+            raw.extend_from_slice(&id.to_be_bytes());
+            if s.len() < 255 {
+                raw.push(s.len() as u8);
+            } else {
+                raw.push(255);
+                raw.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            }
+            raw.extend_from_slice(s.as_bytes());
+            for v in arr {
+                raw.extend_from_slice(&v.to_be_bytes());
+            }
+            raw.extend_from_slice(&(vec_i.len() as i32).to_be_bytes());
+            for v in vec_i {
+                raw.extend_from_slice(&v.to_be_bytes());
+            }
+            offsets.push(raw.len() as i32);
+        }
+
+        for offs in [Some(offsets.as_slice()), None] {
+            let empty = extract_projected_leaf_entries(
+                &raw,
+                0,
+                offs,
+                &MultiLeafProjection {
+                    leaf_index: 0,
+                    schema: schema.clone(),
+                },
+            );
+            assert!(empty.is_empty());
+
+            let i_chunks = extract_projected_leaf_entries(
+                &raw,
+                3,
+                offs,
+                &MultiLeafProjection {
+                    leaf_index: 0,
+                    schema: schema.clone(),
+                },
+            );
+            let i_vals: Vec<i32> = i_chunks
+                .iter()
+                .map(|c| RBuffer::new(c, 0).read_object_into::<i32>().unwrap())
+                .collect();
+            assert_eq!(i_vals, vec![10, 20, 30]);
+
+            let s_chunks = extract_projected_leaf_entries(
+                &raw,
+                3,
+                offs,
+                &MultiLeafProjection {
+                    leaf_index: 1,
+                    schema: schema.clone(),
+                },
+            );
+            let s_vals: Vec<String> = s_chunks
+                .iter()
+                .map(|c| RBuffer::new(c, 0).read_object_into::<String>().unwrap())
+                .collect();
+            assert_eq!(
+                s_vals,
+                vec!["".to_string(), "abc".to_string(), long_str.clone()]
+            );
+
+            let arr_chunks = extract_projected_leaf_entries(
+                &raw,
+                3,
+                offs,
+                &MultiLeafProjection {
+                    leaf_index: 2,
+                    schema: schema.clone(),
+                },
+            );
+            let arr_vals: Vec<[i32; 3]> = arr_chunks
+                .iter()
+                .map(|c| RBuffer::new(c, 0).read_object_into::<[i32; 3]>().unwrap())
+                .collect();
+            assert_eq!(arr_vals, vec![[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+
+            let v_chunks = extract_projected_leaf_entries(
+                &raw,
+                3,
+                offs,
+                &MultiLeafProjection {
+                    leaf_index: 4,
+                    schema: schema.clone(),
+                },
+            );
+            let v_vals: Vec<Vec<i32>> = v_chunks
+                .iter()
+                .map(|c| {
+                    RBuffer::new(c, 0)
+                        .read_object_into::<Slice<i32>>()
+                        .unwrap()
+                        .into_vec()
+                })
+                .collect();
+            assert_eq!(v_vals, vec![vec![], vec![100], vec![200, 300, 400]]);
+        }
+    }
+
+    #[test]
+    fn extract_dynamic_count_name_distinguishes_identifiers_from_digits() {
+        assert_eq!(extract_dynamic_count_name("vi[vi_count]"), Some("vi_count"));
+        assert_eq!(extract_dynamic_count_name("mat[n][3]"), Some("n"));
+        assert_eq!(extract_dynamic_count_name("arr[4]"), None);
+        assert_eq!(extract_dynamic_count_name("plain"), None);
     }
 }

@@ -405,3 +405,144 @@ int main() {
 
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Geant4"]
+fn geant4_row_wise_ntuple_multi_basket() -> Result<()> {
+    let guard = TempDirGuard::new("row_wise")?;
+    let cpp = r#"
+#include "G4AnalysisManager.hh"
+#include <string>
+#include <vector>
+
+int main() {
+    auto* man = G4AnalysisManager::Instance();
+    man->SetDefaultFileType("root");
+    man->SetCompressionLevel(1);
+    man->SetNtupleRowWise(true);
+    man->SetBasketSize(256);
+
+    std::vector<int> vi;
+    std::vector<double> vd;
+
+    const G4int nt = man->CreateNtuple("rw_nt", "Row-wise ntuple");
+    man->CreateNtupleIColumn(nt, "i");
+    man->CreateNtupleFColumn(nt, "f");
+    man->CreateNtupleDColumn(nt, "d");
+    man->CreateNtupleSColumn(nt, "s");
+    man->CreateNtupleIColumn(nt, "vi", vi);
+    man->CreateNtupleDColumn(nt, "vd", vd);
+    man->FinishNtuple(nt);
+
+    if (!man->OpenFile("row_wise.root")) return 1;
+
+    for (int row = 0; row < 80; ++row) {
+        man->FillNtupleIColumn(nt, 0, row * 2);
+        man->FillNtupleFColumn(nt, 1, static_cast<float>(row) * 0.25f);
+        man->FillNtupleDColumn(nt, 2, static_cast<double>(row) * 1.5);
+
+        std::string s;
+        if (row == 0) {
+            s = "";
+        } else if (row == 5) {
+            s = std::string(260, 'z');
+        } else {
+            s = "row_" + std::to_string(row);
+        }
+        man->FillNtupleSColumn(nt, 3, s);
+
+        vi.clear();
+        for (int j = 0; j < (row % 5); ++j) {
+            vi.push_back(row * 100 + j);
+        }
+        vd.clear();
+        for (int j = 0; j < ((row + 2) % 4); ++j) {
+            vd.push_back(static_cast<double>(row) + 0.1 * j);
+        }
+
+        man->AddNtupleRow(nt);
+    }
+
+    if (!man->Write()) return 2;
+    if (!man->CloseFile()) return 3;
+    return 0;
+}
+"#;
+    run_geant4_program(guard.path(), "gen_row_wise", cpp)?;
+
+    let mut file = RootFile::open(guard.path().join("row_wise.root"))?;
+    let tree = file.get_tree("rw_nt")?;
+    assert_eq!(tree.entries(), 80);
+
+    let i_vals: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
+    let f_vals: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
+    let d_vals: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
+    let s_vals: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
+    let vi_counts: Vec<i32> = tree.branch("vi_count").unwrap().as_iter()?.collect();
+    let vi_vals: Vec<oxyroot::Slice<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
+    let vd_counts: Vec<i32> = tree.branch("vd_count").unwrap().as_iter()?.collect();
+    let vd_vals: Vec<oxyroot::Slice<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
+
+    assert_eq!(i_vals.len(), 80);
+    assert_eq!(f_vals.len(), 80);
+    assert_eq!(d_vals.len(), 80);
+    assert_eq!(s_vals.len(), 80);
+    assert_eq!(vi_counts.len(), 80);
+    assert_eq!(vi_vals.len(), 80);
+    assert_eq!(vd_counts.len(), 80);
+    assert_eq!(vd_vals.len(), 80);
+
+    for row in 0..80 {
+        assert_eq!(i_vals[row], (row as i32) * 2);
+        assert!((f_vals[row] - (row as f32) * 0.25).abs() < 1e-6);
+        assert!((d_vals[row] - (row as f64) * 1.5).abs() < 1e-12);
+
+        let expected_s = if row == 0 {
+            String::new()
+        } else if row == 5 {
+            "z".repeat(260)
+        } else {
+            format!("row_{row}")
+        };
+        assert_eq!(s_vals[row], expected_s);
+
+        let expected_vi: Vec<i32> = (0..(row % 5)).map(|j| (row * 100 + j) as i32).collect();
+        assert_eq!(vi_counts[row] as usize, expected_vi.len());
+        assert_eq!(vi_vals[row].inner(), expected_vi.as_slice());
+
+        let expected_vd: Vec<f64> = (0..((row + 2) % 4))
+            .map(|j| (row as f64) + 0.1 * (j as f64))
+            .collect();
+        assert_eq!(vd_counts[row] as usize, expected_vd.len());
+        assert_eq!(vd_vals[row].inner().len(), expected_vd.len());
+        for (actual, exp) in vd_vals[row].inner().iter().zip(expected_vd.iter()) {
+            assert!((actual - exp).abs() < 1e-12);
+        }
+    }
+
+    #[cfg(feature = "derive")]
+    {
+        #[derive(oxyroot::ReadFromTree)]
+        struct Row {
+            i: i32,
+            f: f32,
+            d: f64,
+            s: String,
+            vi: oxyroot::Slice<i32>,
+            vd: oxyroot::Slice<f64>,
+        }
+
+        let rows: Vec<Row> = <Row as oxyroot::ReadFromTree>::from_tree(&tree)?.collect();
+        assert_eq!(rows.len(), 80);
+        for (idx, r) in rows.iter().enumerate() {
+            assert_eq!(r.i, i_vals[idx]);
+            assert!((r.f - f_vals[idx]).abs() < 1e-6);
+            assert!((r.d - d_vals[idx]).abs() < 1e-12);
+            assert_eq!(r.s, s_vals[idx]);
+            assert_eq!(r.vi.inner(), vi_vals[idx].inner());
+            assert_eq!(r.vd.inner(), vd_vals[idx].inner());
+        }
+    }
+
+    Ok(())
+}

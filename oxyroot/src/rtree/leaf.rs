@@ -12,7 +12,7 @@ use crate::{factory_fn_register_impl, rvers};
 use log::trace;
 use std::any::type_name;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Leaf {
     Base(TLeaf),
     Element(LeafElement),
@@ -158,6 +158,18 @@ impl Leaf {
         self.tleaf().etype
     }
 
+    pub(crate) fn name(&self) -> &str {
+        self.tleaf().named.name()
+    }
+
+    pub(crate) fn len(&self) -> i32 {
+        self.tleaf().len
+    }
+
+    pub(crate) fn count_name(&self) -> Option<&str> {
+        self.tleaf().count.as_ref().map(|c| c.name.as_str())
+    }
+
     pub fn title(&self) -> &str {
         self.tleaf().title()
     }
@@ -296,10 +308,12 @@ impl From<Box<dyn FactoryItemRead>> for Leaf {
         }
     }
 }
-#[derive(Debug)]
-struct LeafCount {}
+#[derive(Debug, Clone)]
+struct LeafCount {
+    name: String,
+}
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct TLeaf {
     named: rbase::Named,
     shape: Vec<i32>,
@@ -346,6 +360,10 @@ impl TLeaf {
 }
 
 impl Named for TLeaf {
+    fn name(&self) -> &'_ str {
+        self.named.name()
+    }
+
     fn title(&self) -> &'_ str {
         self.named.title()
     }
@@ -376,23 +394,63 @@ impl Unmarshaler for TLeaf {
         match ptr {
             None => {}
             Some(p) => {
-                if p.class() == "TLeafElement" {
-                    let _p = p.downcast::<LeafElement>().map_err(|_| {
-                        crate::rbytes::Error::Misc(
-                            "not yet implemented: TLeaf.unmarshal pointer is not a TLeafElement"
-                                .to_string(),
-                        )
-                    })?;
-
-                    //  todo!("");
-
-                    self.count = Some(LeafCount {});
-                } else {
-                    return Err(crate::rbytes::Error::Misc(format!(
-                        "can not read ptr:{}",
-                        p.class()
-                    )));
-                }
+                let count_name = match p.class() {
+                    "TLeafElement" => p
+                        .downcast::<LeafElement>()
+                        .map(|l| l.tleaf.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "not yet implemented: TLeaf.unmarshal pointer is not a TLeafElement"
+                                    .to_string(),
+                            )
+                        })?,
+                    "TLeafI" => p
+                        .downcast::<LeafI>()
+                        .map(|l| l.tleaf.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "TLeaf.unmarshal pointer is not a TLeafI".to_string(),
+                            )
+                        })?,
+                    "TLeafS" => p
+                        .downcast::<LeafS>()
+                        .map(|l| l.tleaf.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "TLeaf.unmarshal pointer is not a TLeafS".to_string(),
+                            )
+                        })?,
+                    "TLeafB" => p
+                        .downcast::<LeafB>()
+                        .map(|l| l.tleaf.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "TLeaf.unmarshal pointer is not a TLeafB".to_string(),
+                            )
+                        })?,
+                    "TLeafL" => p
+                        .downcast::<LeafL>()
+                        .map(|l| l.tleaf.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "TLeaf.unmarshal pointer is not a TLeafL".to_string(),
+                            )
+                        })?,
+                    "TLeaf" => p
+                        .downcast::<TLeaf>()
+                        .map(|l| l.named.name().to_string())
+                        .map_err(|_| {
+                            crate::rbytes::Error::Misc(
+                                "TLeaf.unmarshal pointer is not a TLeaf".to_string(),
+                            )
+                        })?,
+                    other => {
+                        return Err(crate::rbytes::Error::Misc(format!(
+                            "can not read ptr:{other}"
+                        )));
+                    }
+                };
+                self.count = Some(LeafCount { name: count_name });
             }
         };
 
@@ -458,7 +516,7 @@ impl RVersioner for TLeaf {
 
 factory_fn_register_impl!(TLeaf, "TLeaf");
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct LeafC {
     rvers: i16,
     tleaf: TLeaf,
@@ -539,7 +597,7 @@ factory_all_for_register_impl!(LeafC, "TLeafC");
 
 macro_rules! make_tleaf_variant {
     ($struct_name:ident, $root_name:literal, $field_type:ty) => {
-        #[derive(Default, Debug)]
+        #[derive(Default, Debug, Clone)]
         pub struct $struct_name {
             rvers: i16,
             tleaf: TLeaf,
@@ -632,7 +690,7 @@ make_tleaf_variant!(LeafD, "TLeafD", f64);
 make_tleaf_variant!(LeafO, "TLeafO", bool);
 
 /// LeafElement is a Leaf for a general object derived from OBJECT.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct LeafElement {
     rvers: i16,
     tleaf: TLeaf,
@@ -743,7 +801,9 @@ mod tests {
     #[test]
     fn tleaf_marshal_with_count_returns_error() {
         let tleaf = TLeaf {
-            count: Some(LeafCount {}),
+            count: Some(LeafCount {
+                name: "n".to_string(),
+            }),
             ..Default::default()
         };
 

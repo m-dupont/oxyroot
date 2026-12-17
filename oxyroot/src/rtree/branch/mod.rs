@@ -184,7 +184,7 @@ impl Branch {
         );
         assert!(tbranch.reader().is_some());
 
-        let it = if !tbranch.branches().is_empty() {
+        let it = if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 {
             let b: Box<dyn Iterator<Item = T>> = Box::new(
                 ZiperBranches::<usize>::new(tbranch.branches(), tbranch.entries() as u32).map(
                     move |(_n, _chunk_size, buf)| {

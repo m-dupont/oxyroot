@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/oxyroot.svg)](https://crates.io/crates/oxyroot)
 [![Documentation](https://docs.rs/oxyroot/badge.svg)](https://docs.rs/oxyroot)
 
-A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files (tested against ROOT 6.26–6.40).
+A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files (tested against ROOT 6.26–6.40 and Geant4 `g4tools`).
 
 Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the `.root` binary layer and [uproot](https://github.com/scikit-hep/uproot5) (Python) for the ergonomic branch/iterator and 0-based histogram interface.
 
@@ -15,7 +15,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 
 | ROOT Class | Read | Write | Notes |
 |---|---|---|---|
-| `TTree` / `TBranch` | Yes | Yes | Iterator-based branch reading/writing, `ReadFromTree` / `WriteToTree` |
+| `TTree` / `TBranch` | Yes | Yes | Iterator-based branch reading/writing, multi-leaf / Geant4 row-wise ntuples, `ReadFromTree` / `WriteToTree` |
 | `TBranchElement` (custom structs) | Custom parser | Yes | `#[derive(Marshaler)]` generates `TStreamerInfo` (including nested structs) |
 | `TH1D` / `TAxis` | Yes | Yes | Uniform & variable bins, `sumw2`, labels, under/overflow; skips attached `TF1`/`TPaveStats` on read |
 | `TMap`, `TObjString`, `TList`, `THashList` | Yes | Partial | `TObjString` & `THashList` read/write (axis labels); `TMap` read-only |
