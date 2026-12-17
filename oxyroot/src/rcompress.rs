@@ -1,9 +1,9 @@
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+use liblzma::read::XzDecoder;
+use liblzma::write::XzEncoder;
 use lz4::block::decompress_to_buffer as LZ4_decompress_to_buffer;
 use std::io::{Read, Write};
-use xz2::read::XzDecoder;
-use xz2::write::XzEncoder;
 use zstd::bulk::Decompressor;
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -448,14 +448,14 @@ fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<
 /// filter, CRC64 integrity check) produced at the requested compression
 /// level. ROOT's `R__unzipLZMA` decodes the payload with a generic
 /// `lzma_stream_decoder`, and `rcompress::decompress` decodes it with
-/// `xz2::read::XzDecoder`, both of which accept any valid `.xz` stream.
+/// `liblzma::read::XzDecoder`, both of which accept any valid `.xz` stream.
 ///
 /// Returns `None` if any block would exceed the 24-bit size fields
 /// (`K_MAX_COMPRESSED_BLOCK_SIZE`); the caller then falls back to the
 /// uncompressed input.
 fn compress_lzma_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<u8>> {
     // R__zipLZMA: "if (cxlevel > 9) cxlevel = 9" then
-    // lzma_lzma_preset(&opt_lzma2, cxlevel); xz2 maps the preset directly.
+    // lzma_lzma_preset(&opt_lzma2, cxlevel); liblzma maps the preset directly.
     let level = level.clamp(0, 9) as u32;
 
     let mut out: Vec<u8> = Vec::with_capacity(src.len() / 2 + HEADER_SIZE);
@@ -532,8 +532,8 @@ mod tests {
     };
     use flate2::Compression;
     use flate2::write::ZlibEncoder;
+    use liblzma::read::XzDecoder;
     use std::io::{Read, Write};
-    use xz2::read::XzDecoder;
 
     /// Frame one block the ROOT way: 9-byte header ('Z' 'L' Z_DEFLATED,
     /// 3-byte LE compressed payload size, 3-byte LE uncompressed size)

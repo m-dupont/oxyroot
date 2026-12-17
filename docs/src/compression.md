@@ -24,7 +24,7 @@ file2.set_compression(Compression::Lz4(4))?;
 |---|---|---|
 | `Compression::None` | `0` (or `<= 0`) | Fastest write, largest files |
 | `Compression::Zlib(level)` (`1..=9`) | `1`..=`9` / `101`..=`109` | Default is `Compression::Zlib(1)`. Uses pure-Rust `miniz_oxide`, or `zlib-ng` with feature `zlib-ng` |
-| `Compression::Lzma(level)` (`1..=9`) | `201`..=`209` | Highest compression ratio, slower (`xz2`) |
+| `Compression::Lzma(level)` (`1..=9`) | `201`..=`209` | Highest compression ratio, slower (`liblzma`) |
 | `Compression::Lz4(level)` (`1..=9`) | `401`..=`409` | Very fast compression/decompression (`lz4`, with ROOT's 8-byte xxHash checksum prefix) |
 | `Compression::Zstd(level)` (`1..=9`) | `501`..=`509` | Best speed/ratio balance (`zstd`) |
 

@@ -337,7 +337,7 @@ compression_test!(read_zstd_505, 505);
 //
 // `oxyroot` cannot *write* LZMA (`rcompress::compress` rejects algorithm 2),
 // but it can *decompress* it: `rcompress::decompress` dispatches on the block
-// magic `'X','Z'` to `xz2::read::XzDecoder`, which is exactly what ROOT's
+// magic `'X','Z'` to `liblzma::read::XzDecoder`, which is exactly what ROOT's
 // `R__zipLZMA` produces (a raw `.lzma2` payload behind the 9-byte block header,
 // see `core/lzma/src/ZipLZMA.c` in the ROOT sources).
 compression_test!(read_lzma_207, 207);
