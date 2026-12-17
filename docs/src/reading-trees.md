@@ -12,6 +12,22 @@ let tree = file.get_tree("tree")?;
 tree.show();
 ```
 
+### Reading from Memory or Any `Read + Seek` (`from_bytes` / `from_reader`)
+
+To read `.root` data that is already in memory (`Vec<u8>`, `include_bytes!`, `Arc<[u8]>`, ...) or streamed from any [`std::io::Read`] + [`std::io::Seek`] source (HTTP range readers, XRootD, archives, etc.), use [`RootFile::from_bytes`](https://docs.rs/oxyroot/latest/oxyroot/struct.RootFile.html#method.from_bytes) or [`RootFile::from_reader`](https://docs.rs/oxyroot/latest/oxyroot/struct.RootFile.html#method.from_reader):
+
+```rust
+use std::io::Cursor;
+use oxyroot::RootFile;
+
+let bytes = std::fs::read("oxyroot/examples/from_uproot/data/simple.root")?;
+let mut file = RootFile::from_bytes(bytes)?;
+
+// Or pass any Read + Seek source directly (not wrapped in BufReader internally):
+let bytes = std::fs::read("oxyroot/examples/from_uproot/data/simple.root")?;
+let mut file = RootFile::from_reader(Cursor::new(bytes))?;
+```
+
 ## Reading Individual Branches (`as_iter`)
 
 [`Branch::as_iter`](https://docs.rs/oxyroot/latest/oxyroot/struct.Branch.html#method.as_iter) streams entries lazily basket-by-basket:

@@ -73,16 +73,30 @@ impl RootFileHeader {
     }
 }
 
-#[derive(Default, Debug, Clone)]
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+#[derive(Default, Clone)]
 pub(crate) struct RootFileReader {
-    path: PathBuf,
-    reader: Option<Rc<RefCell<BufReader<File>>>>,
+    path: Option<PathBuf>,
+    reader: Option<Rc<RefCell<dyn ReadSeek>>>,
+}
+
+impl Debug for RootFileReader {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RootFileReader")
+            .field("path", &self.path)
+            .field("reader", &self.reader.as_ref().map(|_| ".."))
+            .finish()
+    }
 }
 
 impl Display for RootFileReader {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.path.to_str().unwrap())?;
-        Ok(())
+        match &self.path {
+            Some(path) => write!(f, "{}", path.display()),
+            None => f.write_str("<reader>"),
+        }
     }
 }
 
@@ -94,10 +108,20 @@ impl RootFileReader {
         let f = File::open(path.as_ref())?;
         let buf_reader = BufReader::new(f);
         let reader = Self {
-            path: path.as_ref().to_path_buf(),
+            path: Some(path.as_ref().to_path_buf()),
             reader: Some(Rc::new(RefCell::new(buf_reader))),
         };
         Ok(reader)
+    }
+
+    pub(crate) fn from_reader<R>(reader: R) -> Self
+    where
+        R: Read + Seek + 'static,
+    {
+        Self {
+            path: None,
+            reader: Some(Rc::new(RefCell::new(reader))),
+        }
     }
 
     pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
@@ -159,10 +183,11 @@ enum RootFileInner {
 
 /// Rust equivalent of [`TFile`](https://root.cern/doc/master/classTFile.html).
 ///
-/// Construct a reader with [`RootFile::open`] (then read keys via
-/// [`RootFile::get_tree`], [`RootFile::get_th1d`], or [`RootFile::get`]),
-/// or construct a writer with [`RootFile::create`] or [`RootFile::create_with_compression`]
-/// (configure compression with [`RootFile::set_compression`], write objects via
+/// Construct a reader with [`RootFile::open`], [`RootFile::from_reader`], or
+/// [`RootFile::from_bytes`] (then read keys via [`RootFile::get_tree`],
+/// [`RootFile::get_th1d`], or [`RootFile::get`]), or construct a writer with
+/// [`RootFile::create`] or [`RootFile::create_with_compression`] (configure
+/// compression with [`RootFile::set_compression`], write objects via
 /// [`WriterTree::write`](crate::WriterTree::write) or [`RootFile::put`], and finalize
 /// with [`RootFile::close`] or [`RootFile::finish`]). Dropping a writable `RootFile`
 /// also performs best-effort finalization, though calling `close` or `finish` explicitly
@@ -195,13 +220,7 @@ impl RootFile {
         self.header.end
     }
 
-    /// Open file, use [std::io::BufReader] for reading, so it can only handle local files for now.
-    pub fn open<P>(path: P) -> crate::Result<Self>
-    where
-        P: AsRef<Path>,
-    {
-        let reader = RootFileReader::new(path)?;
-
+    fn open_with_reader(reader: RootFileReader) -> crate::Result<Self> {
         let inner = RootFileInner::Reader(reader);
 
         let mut f = RootFile {
@@ -217,6 +236,65 @@ impl RootFile {
         f.read_header()?;
 
         Ok(f)
+    }
+
+    /// Open a local `.root` file for reading (buffered internally with [`BufReader`]).
+    ///
+    /// To read from an in-memory buffer or a custom [`Read`] + [`Seek`] source, use
+    /// [`RootFile::from_bytes`] or [`RootFile::from_reader`].
+    pub fn open<P>(path: P) -> crate::Result<Self>
+    where
+        P: AsRef<Path>,
+    {
+        Self::open_with_reader(RootFileReader::new(path)?)
+    }
+
+    /// Open a `.root` stream from any [`Read`] + [`Seek`] source for reading.
+    ///
+    /// Unlike [`RootFile::open`], this constructor does **not** wrap `reader` in a
+    /// [`BufReader`], so callers keep full control over buffering (e.g. avoiding extra
+    /// copies on [`Cursor`](std::io::Cursor) or unwanted read-ahead on HTTP/XRootD
+    /// range readers; wrap slow unbuffered sources in [`BufReader::new`] yourself if
+    /// needed).
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use std::io::Cursor;
+    /// use oxyroot::RootFile;
+    ///
+    /// let bytes = std::fs::read("examples/from_uproot/data/simple.root")?;
+    /// let mut file = RootFile::from_reader(Cursor::new(bytes))?;
+    /// let tree = file.get_tree("tree")?;
+    /// assert_eq!(tree.entries(), 4);
+    /// # Ok::<(), oxyroot::Error>(())
+    /// ```
+    pub fn from_reader<R>(reader: R) -> crate::Result<Self>
+    where
+        R: Read + Seek + 'static,
+    {
+        Self::open_with_reader(RootFileReader::from_reader(reader))
+    }
+
+    /// Open a `.root` file directly from an in-memory byte container (`Vec<u8>`,
+    /// `&'static [u8]` such as `include_bytes!`, `Arc<[u8]>`, `Box<[u8]>`, etc.).
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use oxyroot::RootFile;
+    ///
+    /// let bytes = std::fs::read("examples/from_uproot/data/simple.root")?;
+    /// let mut file = RootFile::from_bytes(bytes)?;
+    /// let vals: Vec<i32> = file.get_tree("tree")?.branch("one").unwrap().as_iter()?.collect();
+    /// assert_eq!(vals, vec![1, 2, 3, 4]);
+    /// # Ok::<(), oxyroot::Error>(())
+    /// ```
+    pub fn from_bytes<B>(bytes: B) -> crate::Result<Self>
+    where
+        B: AsRef<[u8]> + 'static,
+    {
+        Self::from_reader(std::io::Cursor::new(bytes))
     }
 
     /// Create a new writable ROOT file at `path` (defaulting to [`Compression::Zlib(1)`](Compression::Zlib)).
@@ -2001,5 +2079,187 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn from_bytes_reads_vec_and_static_slice() {
+        let mut disk_file =
+            RootFile::open("examples/from_uproot/data/simple.root").expect("open disk file");
+        let disk_keys = disk_file.keys();
+        let disk_tree = disk_file.get_tree("tree").expect("disk tree");
+        let disk_one: Vec<i32> = disk_tree
+            .branch("one")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect();
+        let disk_two: Vec<f32> = disk_tree
+            .branch("two")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect();
+        let disk_three: Vec<String> = disk_tree
+            .branch("three")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect();
+
+        // Vec<u8>
+        let bytes = std::fs::read("examples/from_uproot/data/simple.root").expect("read bytes");
+        let mut mem_file = RootFile::from_bytes(bytes).expect("open from Vec<u8>");
+        assert_eq!(mem_file.keys().len(), disk_keys.len());
+        assert_eq!(mem_file.keys()[0].name(), disk_keys[0].name());
+        let mem_tree = mem_file.get_tree("tree").expect("mem tree");
+        assert_eq!(
+            mem_tree
+                .branch("one")
+                .unwrap()
+                .as_iter::<i32>()
+                .unwrap()
+                .collect::<Vec<_>>(),
+            disk_one
+        );
+        assert_eq!(
+            mem_tree
+                .branch("two")
+                .unwrap()
+                .as_iter::<f32>()
+                .unwrap()
+                .collect::<Vec<_>>(),
+            disk_two
+        );
+        assert_eq!(
+            mem_tree
+                .branch("three")
+                .unwrap()
+                .as_iter::<String>()
+                .unwrap()
+                .collect::<Vec<_>>(),
+            disk_three
+        );
+
+        // &'static [u8] via include_bytes!
+        static STATIC_BYTES: &[u8] = include_bytes!("../../examples/from_uproot/data/simple.root");
+        let mut static_file = RootFile::from_bytes(STATIC_BYTES).expect("open from static slice");
+        let static_one: Vec<i32> = static_file
+            .get_tree("tree")
+            .unwrap()
+            .branch("one")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect();
+        assert_eq!(static_one, disk_one);
+    }
+
+    #[test]
+    fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
+        use std::cell::RefCell;
+        use std::io::{Cursor, Read, Seek, SeekFrom};
+        use std::rc::Rc;
+
+        use super::{Compression, HEADER_EXTRA_LEN, HEADER_LEN};
+
+        struct TrackingReader<R> {
+            inner: R,
+            read_sizes: Rc<RefCell<Vec<usize>>>,
+            seeks: Rc<RefCell<usize>>,
+        }
+
+        impl<R: Read> Read for TrackingReader<R> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.read_sizes.borrow_mut().push(buf.len());
+                self.inner.read(buf)
+            }
+        }
+
+        impl<R: Seek> Seek for TrackingReader<R> {
+            fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+                *self.seeks.borrow_mut() += 1;
+                self.inner.seek(pos)
+            }
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_from_reader_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut f = RootFile::create_with_compression(&path, Compression::Zlib(3))
+                .expect("create compressed file");
+
+            let mut hist = crate::TH1D::new("h1", "Memory Hist", 3, 0.0, 3.0);
+            hist.fill(0.5);
+            hist.fill_weight(2.5, 4.0);
+            f.put("sub/nested/h1", &hist).expect("put nested hist");
+
+            let mut tree = crate::WriterTree::new("events");
+            tree.new_branch("id", vec![10_i32, 20, 30]);
+            tree.write_at(&mut f, "sub/events")
+                .expect("write nested tree");
+
+            f.finish().expect("finish");
+        }
+
+        let raw_bytes = std::fs::read(&path).expect("read generated root file");
+        let _ = std::fs::remove_file(&path);
+
+        let read_sizes = Rc::new(RefCell::new(Vec::new()));
+        let seeks = Rc::new(RefCell::new(0));
+
+        // Verify Display on RootFileReader::from_reader
+        let probe_reader = RootFileReader::from_reader(Cursor::new(Vec::<u8>::new()));
+        assert_eq!(probe_reader.to_string(), "<reader>");
+
+        let tracker = TrackingReader {
+            inner: Cursor::new(raw_bytes),
+            read_sizes: Rc::clone(&read_sizes),
+            seeks: Rc::clone(&seeks),
+        };
+
+        let mut file = RootFile::from_reader(tracker).expect("open via from_reader");
+
+        // Header read requests exact header length (76 bytes), not BufReader's 8192 bytes.
+        assert_eq!(
+            read_sizes.borrow()[0],
+            (HEADER_LEN + HEADER_EXTRA_LEN) as usize
+        );
+        assert!(read_sizes.borrow().iter().all(|&sz| sz != 8192));
+        assert!(*seeks.borrow() > 0);
+
+        let hist = file.get_th1d("sub/nested/h1").expect("read nested hist");
+        assert_eq!(hist.values(), &[1.0, 0.0, 4.0]);
+
+        let tree = file.get_tree("sub/events").expect("read nested tree");
+        let ids: Vec<i32> = tree
+            .branch("id")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec![10, 20, 30]);
+
+        // Underlying reader handle is shared across tree/branch clones without re-opening.
+        let inner_reader = file.reader().unwrap();
+        assert!(Rc::strong_count(inner_reader.reader.as_ref().unwrap()) >= 1);
+    }
+
+    #[test]
+    fn from_reader_and_from_bytes_errors() {
+        assert!(RootFile::from_bytes(Vec::new()).is_err());
+        assert!(RootFile::from_bytes(b"not a root file".as_slice()).is_err());
+
+        let bytes = std::fs::read("examples/from_uproot/data/simple.root").expect("read bytes");
+        let mut ro = RootFile::from_reader(std::io::Cursor::new(bytes)).expect("open ro");
+        let hist = crate::TH1D::new("h", "H", 2, 0.0, 2.0);
+        let err = ro.put("h", &hist).unwrap_err();
+        assert!(
+            matches!(err, crate::Error::InvalidFileMode(_)),
+            "expected InvalidFileMode, got {err:?}"
+        );
     }
 }

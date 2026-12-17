@@ -98,6 +98,7 @@ See [`oxyroot/examples/derive_tree.rs`](oxyroot/examples/derive_tree.rs) and [`o
 | Task | ROOT (C++) | uproot5 (Python) | oxyroot (Rust) |
 |---|---|---|---|
 | Open file | `TFile::Open("f.root")` | `uproot.open("f.root")` | `RootFile::open("f.root")?` |
+| Open from bytes / reader | `TMemFile` | `uproot.open(io.BytesIO(buf))` | `RootFile::from_bytes(buf)?` / `RootFile::from_reader(r)?` |
 | Read `TTree` branch | `t->SetBranchAddress(...)` | `f["tree"]["x"].array()` | `tree.branch("x").unwrap().as_iter::<f64>()?` |
 | Read `TH1D` | `f->Get<TH1D>("h")` | `f["h"]` | `file.get_th1d("h")?` or `file.get::<TH1D>("h")?` |
 | Interior bins | `h->GetBinContent(1..=N)` (1-based) | `h.values()` (0-based) | `h.values()` / `h.bin_content(0..N)` (0-based) |

@@ -20,6 +20,10 @@ The `TTree` API is iterator-based:
 
 Hierarchical paths such as `"mc/jets/pt"` work directly with [`RootFile::get`], [`RootFile::get_tree`], [`RootFile::get_th1d`], [`RootFile::put`], and [`WriterTree::write_at`]. For directory navigation or listing, use [`RootFile::dir`] and [`RootFile::mkdir`] to obtain a [`Directory`] handle.
 
+# Opening from Memory or Custom Readers
+
+Besides local files via [`RootFile::open`], use [`RootFile::from_bytes`] for in-memory byte buffers (`Vec<u8>`, `&'static [u8]`, `Arc<[u8]>`, ...) or [`RootFile::from_reader`] for any [`std::io::Read`] + [`std::io::Seek`] source.
+
 # Compression
 
 [`RootFile::create`] defaults to [`Compression::Zlib(1)`](Compression::Zlib). Use [`RootFile::create_with_compression`] or [`RootFile::set_compression`] to select [`Compression::None`], [`Compression::Zlib`], [`Compression::Lzma`], [`Compression::Lz4`], or [`Compression::Zstd`].
