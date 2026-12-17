@@ -1,7 +1,7 @@
 use crate::rbytes::wbuffer::WBuffer;
 use crate::riofs::Key;
 use crate::rtree::basket::Basket;
-use crate::{riofs, Marshaler, Named, Object, RootFile};
+use crate::{Marshaler, Named, Object, RootFile, riofs};
 use log::trace;
 use riofs::Result;
 

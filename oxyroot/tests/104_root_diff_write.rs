@@ -1348,7 +1348,7 @@ fn write_exact_boundary_final_entry_flush_verified_by_root() -> Result<()> {
 
 #[cfg(feature = "derive")]
 mod derive_write {
-    use super::{run_verify_macro, verify_footer, verify_prelude, Result};
+    use super::{Result, run_verify_macro, verify_footer, verify_prelude};
     use anyhow::Context;
     use oxyroot::{Marshaler, WriteToTree, WriterTree};
     use std::fs;
@@ -3217,12 +3217,12 @@ static void capture_warning(int level, Bool_t, const char *location, const char 
             true,
         )
     } // -----------------------------------------------------------------------
-      // Lot 5b3 (criterion 3): multi-basket custom struct with variable-length
-      // vector members — 600 entries of [`VecPrims`] (each 11 `std::vector`
-      // members whose element count cycles 0..4) on a 256-byte basket, forcing
-      // many baskets. Every entry is verified exactly by ROOT and the basket
-      // count must exceed 1.
-      // -----------------------------------------------------------------------
+    // Lot 5b3 (criterion 3): multi-basket custom struct with variable-length
+    // vector members — 600 entries of [`VecPrims`] (each 11 `std::vector`
+    // members whose element count cycles 0..4) on a 256-byte basket, forcing
+    // many baskets. Every entry is verified exactly by ROOT and the basket
+    // count must exceed 1.
+    // -----------------------------------------------------------------------
 
     /// Multi-basket custom struct write with vector members: 600 entries of
     /// [`VecPrims`] on a 256-byte basket, exercising the multi-basket

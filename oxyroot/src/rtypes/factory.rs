@@ -12,7 +12,7 @@ use crate::root::traits;
 use trait_set::trait_set;
 
 use crate::Marshaler;
-use downcast::{downcast, Any};
+use downcast::{Any, downcast};
 
 use crate::rtypes::Error;
 use crate::rtypes::Result;
@@ -173,6 +173,7 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     use crate::rcont::list::ReaderList;
     use crate::rcont::objarray::ReaderObjArray;
     use crate::rcont::tmap::TMap;
+    use crate::rdict::StreamerInfo;
     use crate::rdict::streamers::streamer_types::StreamerBase;
     use crate::rdict::streamers::streamer_types::StreamerBasicPointer;
     use crate::rdict::streamers::streamer_types::StreamerBasicType;
@@ -181,7 +182,6 @@ pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     use crate::rdict::streamers::streamer_types::StreamerObjectAnyPointer;
     use crate::rdict::streamers::streamer_types::StreamerObjectPointer;
     use crate::rdict::streamers::streamer_types::StreamerString;
-    use crate::rdict::StreamerInfo;
 
     let mut f = Factory::new();
     // f.add(LIST::make_factory_name(), LIST::make_factory_builder());
@@ -230,7 +230,7 @@ mod tests {
     // use crate::as_any::Downcast;
     use crate::rcont::list::ReaderList;
     use crate::root::traits::{Named, Object};
-    use crate::rtypes::factory::{Factory, FactoryItemRead, FACTORY};
+    use crate::rtypes::factory::{FACTORY, Factory, FactoryItemRead};
 
     #[test]
     fn factory_add_and_get() {
@@ -300,9 +300,11 @@ mod tests {
 
         // let b: Box<dyn traits::NAMED> = FACTORY.get_as_box("TList").unwrap();
 
-        assert!((*FACTORY.get_as_box("TList").unwrap())
-            .downcast_ref::<ReaderList>()
-            .is_ok());
+        assert!(
+            (*FACTORY.get_as_box("TList").unwrap())
+                .downcast_ref::<ReaderList>()
+                .is_ok()
+        );
 
         if let Ok(v) = (*FACTORY.get_as_box("TList").unwrap()).downcast_ref::<ReaderList>() {
             assert_eq!(v.class(), "TList");

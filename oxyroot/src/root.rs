@@ -6,11 +6,7 @@ pub mod traits {
 
     pub(crate) fn tstring_sizeof(v: &str) -> i32 {
         let n = v.len() as i32;
-        if n > 254 {
-            n + 1 + 4
-        } else {
-            n + 1
-        }
+        if n > 254 { n + 1 + 4 } else { n + 1 }
     }
 
     pub(crate) fn datime_sizeof() -> i32 {

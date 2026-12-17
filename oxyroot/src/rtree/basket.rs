@@ -1,11 +1,11 @@
 use crate::rbytes::rbuffer::RBuffer;
-use crate::rbytes::{ensure_maximum_supported_version, Error, Unmarshaler};
+use crate::rbytes::{Error, Unmarshaler, ensure_maximum_supported_version};
 use crate::riofs::file::RootFileReader;
 use crate::root::traits::Named;
-use crate::rtree::tree::tio_features::TioFeatures;
 use crate::rtree::tree::WriterTree;
+use crate::rtree::tree::tio_features::TioFeatures;
 use crate::rtypes::FactoryItemRead;
-use crate::{factory_fn_register_impl, rvers, Branch, Object, RootFile};
+use crate::{Branch, Object, RootFile, factory_fn_register_impl, rvers};
 use log::trace;
 
 #[derive(Debug)]

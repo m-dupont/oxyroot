@@ -212,13 +212,7 @@ pub fn replace_string(s: &str, from: &str, to: &str) -> String {
     let mut g_indices = Vec::new();
     let chars = s.chars().collect::<Vec<_>>();
     for (i, _) in indices.iter() {
-        let start = {
-            if *i == 0 {
-                None
-            } else {
-                chars.get(*i - 1)
-            }
-        };
+        let start = { if *i == 0 { None } else { chars.get(*i - 1) } };
 
         let end = chars.get(*i + from.len());
 

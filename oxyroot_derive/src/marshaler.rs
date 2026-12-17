@@ -40,7 +40,7 @@
 //! `oxyroot::Marshaler`, through the rustc `Marshaler` trait-bound error of
 //! the generated code.
 
-use darling::{ast, FromDeriveInput, FromField};
+use darling::{FromDeriveInput, FromField, ast};
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, Type};
 
@@ -495,7 +495,7 @@ fn analyze_field_type(ty: &Type) -> syn::Result<Option<Result<FieldKind, String>
             return Ok(Some(Err(format!(
                 "type `{s}` is not supported (use `String` instead: &str and other \
                  references are not allowed in #[derive(Marshaler)] structs)"
-            ))))
+            ))));
         }
         Some("Vec") => {
             return Ok(Some(parse_vec_field(ty)));
@@ -619,7 +619,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
             Err(msg) => {
                 return syn::Error::new_spanned(field, msg)
                     .to_compile_error()
-                    .into()
+                    .into();
             }
         };
 

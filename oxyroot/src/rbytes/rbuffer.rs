@@ -1,12 +1,12 @@
-use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag, kNullTag};
-use crate::rbytes::rbuffer::RBufferRefsItem::{Func, SkippedClass};
 use crate::rbytes::Error;
 use crate::rbytes::Error::Misc;
 use crate::rbytes::Result;
+use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag, kNullTag};
+use crate::rbytes::rbuffer::RBufferRefsItem::{Func, SkippedClass};
 use crate::rbytes::{Header, StreamerInfoContext, Unmarshaler, UnmarshalerInto};
 use crate::rtypes;
-use crate::rtypes::factory::FactoryBuilderValue;
 use crate::rtypes::FactoryItemRead;
+use crate::rtypes::factory::FactoryBuilderValue;
 use log::trace;
 use std::cmp::min;
 use std::collections::HashMap;
@@ -427,8 +427,7 @@ impl<'a> RBuffer<'a> {
             if tag64 == kNullTag {
                 trace!(
                     ";rbuffer.ReadObjectAny.a{}.kClassMask.kNullTag: {}",
-                    _beg,
-                    true
+                    _beg, true
                 );
                 return Ok(None);
             }
@@ -457,13 +456,11 @@ impl<'a> RBuffer<'a> {
 
             trace!(
                 ";rbuffer.ReadObjectAny.a{}.kNewClassTag.cname: {}",
-                _beg,
-                cname
+                _beg, cname
             );
             trace!(
                 ";rbuffer.ReadObjectAny.a{}.kNewClassTag.vers: {}",
-                _beg,
-                vers
+                _beg, vers
             );
 
             // trace!("cname = {}", cname);
@@ -498,8 +495,7 @@ impl<'a> RBuffer<'a> {
             let pos = self.pos();
             trace!(
                 ";rbuffer.ReadObjectAny.a{}.kNewClassTag.pos_before_object: {}",
-                _beg,
-                pos
+                _beg, pos
             );
 
             // obj.unmarshal(self);

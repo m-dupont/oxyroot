@@ -1,4 +1,4 @@
-use darling::{ast, FromDeriveInput, FromField};
+use darling::{FromDeriveInput, FromField, ast};
 use proc_macro2::{Ident, TokenStream};
 use std::collections::HashMap;
 
@@ -6,10 +6,10 @@ use quote::{format_ident, quote, quote_spanned};
 
 // use oxyroot;
 
-use syn::spanned::Spanned;
 use syn::Expr;
-use syn::{parse_macro_input, parse_quote, Fields, GenericParam, Generics};
+use syn::spanned::Spanned;
 use syn::{Data, DeriveInput};
+use syn::{Fields, GenericParam, Generics, parse_macro_input, parse_quote};
 
 mod marshaler;
 

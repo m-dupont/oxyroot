@@ -165,11 +165,7 @@ pub(crate) struct ClassStrings {
 impl ClassStrings {
     pub(crate) fn rvers(&self) -> i32 {
         let rvers = self.fClassVersion;
-        if rvers < 0 {
-            1
-        } else {
-            rvers
-        }
+        if rvers < 0 { 1 } else { rvers }
     }
 
     pub fn name(&self) -> &str {

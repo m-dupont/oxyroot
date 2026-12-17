@@ -527,11 +527,11 @@ pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::{
-        compress, compress_lz4_blocks, compress_lzma_blocks, compress_zlib_blocks,
-        compress_zstd_blocks, decompress, Error, K_MAX_COMPRESSED_BLOCK_SIZE,
+        Error, K_MAX_COMPRESSED_BLOCK_SIZE, compress, compress_lz4_blocks, compress_lzma_blocks,
+        compress_zlib_blocks, compress_zstd_blocks, decompress,
     };
-    use flate2::write::ZlibEncoder;
     use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use std::io::{Read, Write};
     use xz2::read::XzDecoder;
 

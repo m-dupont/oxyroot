@@ -4,15 +4,15 @@ mod tbranch_props;
 
 pub(crate) mod wbranch;
 
-pub(crate) use crate::rtree::branch::tbranch::TBranch;
 #[cfg(test)]
 pub(crate) use crate::rtree::branch::tbranch::MIN_BASKET_SIZE;
-pub(crate) use crate::rtree::branch::tbranch::{clamp_basket_size, DEFAULT_BASKET_SIZE};
+pub(crate) use crate::rtree::branch::tbranch::TBranch;
+pub(crate) use crate::rtree::branch::tbranch::{DEFAULT_BASKET_SIZE, clamp_basket_size};
 pub(crate) use crate::rtree::branch::tbranch_element::TBranchElement;
 use std::fmt::Debug;
 
-use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::UnmarshalerInto;
+use crate::rbytes::rbuffer::RBuffer;
 use crate::riofs::file::{RootFileReader, RootFileStreamerInfoContext};
 use crate::root::traits::{Named, Object};
 

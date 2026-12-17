@@ -1,13 +1,13 @@
+use crate::rdict::StreamerInfo;
 use crate::rdict::error::Result;
 use crate::rdict::streamers::streamers_db_generated::populate_db;
-use crate::rdict::StreamerInfo;
 use crate::riofs::dir::TDirectoryFile;
 use crate::root::traits::Named;
 use crate::rtypes::factory::FactoryItemWrite;
 use log::trace;
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicUsize;
 
 #[derive(Debug)]
 pub struct DbStreamer {

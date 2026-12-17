@@ -1,7 +1,7 @@
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{
-    ensure_maximum_supported_version, Marshaler, MarshallerKind, RVersioner, Unmarshaler,
+    Marshaler, MarshallerKind, RVersioner, Unmarshaler, ensure_maximum_supported_version,
 };
 use crate::root::traits::Named;
 use crate::root::traits::Object;

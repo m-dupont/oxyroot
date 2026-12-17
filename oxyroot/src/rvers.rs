@@ -154,9 +154,9 @@ pub const H1D: i16 = 3;
 // Profile                  = 7  // ROOT version for TProfile
 // Profile2D                = 8  // ROOT version for TProfile2D
 pub const DIRECTORY: i16 = 5; // ROOT version for TDirectory
-                              // DirectoryFile            = 5  // ROOT version for TDirectoryFile
-                              // File                     = 8  // ROOT version for TFile
-                              // ROOT version for TKey
+// DirectoryFile            = 5  // ROOT version for TDirectoryFile
+// File                     = 8  // ROOT version for TFile
+// ROOT version for TKey
 pub const KEY: i16 = 4;
 // FeldmanCousins           = 1  // ROOT version for TFeldmanCousins
 // LorentzVector            = 4  // ROOT version for TLorentzVector

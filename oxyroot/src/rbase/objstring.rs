@@ -2,7 +2,7 @@ use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
 use crate::root::traits::Object;
-use crate::{factory_all_for_register_impl, Marshaler};
+use crate::{Marshaler, factory_all_for_register_impl};
 use crate::{rbase, rvers};
 
 #[derive(Default, Debug, Clone)]

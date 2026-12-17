@@ -1,5 +1,5 @@
-use crate::rbytes::{Unmarshaler, UnmarshalerInto};
 use crate::RBuffer;
+use crate::rbytes::{Unmarshaler, UnmarshalerInto};
 use log::trace;
 use std::fmt::Debug;
 

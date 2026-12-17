@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::Local;
 use env_logger::{Builder, Target, WriteStyle};
-use log::{error, trace, LevelFilter};
+use log::{LevelFilter, error, trace};
 use oxyroot::RootFile;
 use std::io::Write;
 

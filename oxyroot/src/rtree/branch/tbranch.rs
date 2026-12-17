@@ -1,15 +1,15 @@
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
-use crate::rbytes::{ensure_maximum_supported_version, RVersioner};
+use crate::rbytes::{RVersioner, ensure_maximum_supported_version};
 use crate::rcont::objarray::{ReaderObjArray, WriterObjArray};
 use crate::riofs::file::{RootFileReader, RootFileStreamerInfoContext};
 use crate::root::traits::Named;
 use crate::root::traits::Object;
 use crate::rtree::basket::{Basket, BasketData};
-use crate::rtree::branch::tbranch_props::TBranchProps;
 use crate::rtree::branch::BranchChunks;
+use crate::rtree::branch::tbranch_props::TBranchProps;
 use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::tio_features::TioFeatures;
-use crate::{factory_fn_register_impl, rbase, rvers, Branch, Marshaler, RBuffer, Unmarshaler};
+use crate::{Branch, Marshaler, RBuffer, Unmarshaler, factory_fn_register_impl, rbase, rvers};
 use itertools::izip;
 use log::trace;
 use regex::Regex;
@@ -510,9 +510,7 @@ impl TBranch {
 
         trace!(
             "get_baskets_buffer: (start = {:?}, len = {:?}, chunk_size = {:?})",
-            self.basket_seek,
-            self.basket_bytes,
-            size_leaves
+            self.basket_seek, self.basket_bytes, size_leaves
         );
 
         if size_leaves.len() != self.basket_seek.len() {
@@ -951,13 +949,11 @@ impl Unmarshaler for TBranch {
 
                 trace!(
                     ";tBranch.unmarshal.{}..vers>6.basket_bytes.max_baskets: {}",
-                    _beg,
-                    self.max_baskets
+                    _beg, self.max_baskets
                 );
                 trace!(
                     ";tBranch.unmarshal.{}..vers>6.basket_bytes.write_basket: {}",
-                    _beg,
-                    self.write_basket
+                    _beg, self.write_basket
                 );
                 trace!(
                     ";tBranch.unmarshal.{}..vers>6.basket_bytes.size: {}",

@@ -1,10 +1,10 @@
 use crate::rbytes::Error::Misc;
-use crate::rbytes::{ensure_maximum_supported_version, RVersioner, WBuffer};
+use crate::rbytes::{RVersioner, WBuffer, ensure_maximum_supported_version};
 use crate::rdict::StreamerElement;
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
 use crate::{
-    factory_all_for_register_impl, rbytes, rmeta, rvers, Marshaler, Named, Object, RBuffer,
-    Unmarshaler,
+    Marshaler, Named, Object, RBuffer, Unmarshaler, factory_all_for_register_impl, rbytes, rmeta,
+    rvers,
 };
 use log::trace;
 use num_traits::ToPrimitive;
@@ -623,8 +623,7 @@ impl Marshaler for StreamerSTLstring {
         trace!(";StreamerSTLstring.marshal.a{}.beg:{}", beg, beg);
         trace!(
             ";StreamerSTLstring.marshal.a{}.vtype:{:?}",
-            beg,
-            self.streamer_stl.vtype
+            beg, self.streamer_stl.vtype
         );
 
         let hdr = w.write_header(self.class(), Self::rversion(self))?;

@@ -3,8 +3,8 @@
 //! Exercises nested subdirectory reading and writing across `TH1D` histograms,
 //! `TTree`s, empty directories, explicit cycles (`;1`), and compression.
 
-use anyhow::{anyhow, Context, Result};
-use oxyroot::{Compression, RootFile, WriterTree, TH1D};
+use anyhow::{Context, Result, anyhow};
+use oxyroot::{Compression, RootFile, TH1D, WriterTree};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

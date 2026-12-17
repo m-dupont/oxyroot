@@ -1,5 +1,5 @@
 use crate::rcompress::Compression;
-use crate::rdict::streamers::db::{try_streamer_info, DBSTREAMER};
+use crate::rdict::streamers::db::{DBSTREAMER, try_streamer_info};
 use crate::riofs::consts;
 use crate::rtree::tree::reader::ReaderTree;
 use crate::utils::is_cxx_builtin;
@@ -24,10 +24,10 @@ use crate::riofs::key::{Key, KeyInfo};
 use crate::riofs::{Error, Result};
 use crate::rmeta::ESTLType;
 use crate::root::traits::Named;
-use crate::rtypes::factory::FactoryItemWrite;
 use crate::rtypes::FactoryItemRead;
+use crate::rtypes::factory::FactoryItemWrite;
 use crate::utils::is_core_type;
-use crate::{rvers, Object};
+use crate::{Object, rvers};
 use log::{debug, trace, warn};
 use regex::Regex;
 use std::sync::OnceLock;
@@ -1093,9 +1093,7 @@ impl RootFile {
         for d in v.iter() {
             trace!(
                 ";Rootfile.find_deep_streamer.v.{}.name:{:?} {}",
-                d.name,
-                d.name,
-                d.vers
+                d.name, d.name, d.vers
             );
             trace!(
                 ";Rootfile.find_deep_streamer.v.{}.is_core_type:{:?}",
@@ -1710,9 +1708,9 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 #[cfg(test)]
 mod tests {
     use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
+    use crate::Compression;
     use crate::rdict::StreamerInfo;
     use crate::riofs::Error;
-    use crate::Compression;
     use std::io::ErrorKind;
 
     /// `RootFile::write_streamer_info` must return a clean `Err` — not

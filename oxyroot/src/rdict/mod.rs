@@ -4,12 +4,12 @@ use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
 use std::cmp::Ordering;
 
-use crate::{factory_fn_register_impl, rbase, Marshaler};
+use crate::{Marshaler, factory_fn_register_impl, rbase};
 use log::trace;
 
 use crate::rbytes;
-use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::Error::Misc;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rcont;
 use crate::rmeta;
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
@@ -66,7 +66,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
                 return Err(Misc(format!(
                     "Unknow type or write code for {}",
                     value.class()
-                )))
+                )));
             }
         };
         Ok(ret)
@@ -743,8 +743,7 @@ impl Marshaler for StreamerElement {
         trace!(";StreamerElement.marshal.a{}.etype:{:?}", beg, self.etype);
         trace!(
             ";StreamerElement.marshal.a{}.etype_i32:{:?}",
-            beg,
-            etype_i32
+            beg, etype_i32
         );
         trace!(";StreamerElement.marshal.a{}.ename:{:?}", beg, self.ename);
         trace!(
@@ -830,7 +829,7 @@ pub(crate) use checksum::set_streamer_info_checksum;
 
 mod error;
 
-use crate::rdict::streamers::db::{streamer_info, ID};
+use crate::rdict::streamers::db::{ID, streamer_info};
 pub use error::Error;
 use streamers::streamer_types;
 use streamers::streamer_types::{

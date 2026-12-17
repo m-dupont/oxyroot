@@ -1,14 +1,14 @@
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{
-    ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, RVersioner,
-    Unmarshaler,
+    Marshaler, RVersioner, Unmarshaler, ensure_maximum_supported_version,
+    ensure_minimum_supported_version,
 };
 use crate::rcont::ArrayD;
 use crate::rhist::axis::TAxis;
 use crate::rhist::h1::H1;
 use crate::root::traits::{Named, Object};
-use crate::{factory_fn_register_impl, rbase, rvers, RootFile};
+use crate::{RootFile, factory_fn_register_impl, rbase, rvers};
 
 /// 1-D histogram with `f64` (`Double_t`) bin contents, equivalent to ROOT's
 /// `TH1D`.
@@ -345,11 +345,7 @@ impl TH1D {
     /// Mean value along X.
     pub fn mean(&self) -> f64 {
         let (sw, swx, _) = self.stats_moments();
-        if sw == 0.0 {
-            0.0
-        } else {
-            swx / sw
-        }
+        if sw == 0.0 { 0.0 } else { swx / sw }
     }
 
     /// Standard deviation (RMS) along X.
@@ -446,16 +442,16 @@ factory_fn_register_impl!(TH1D, "TH1D");
 #[cfg(test)]
 mod tests {
     use super::TH1D;
+    use crate::Error;
+    use crate::RootFile;
     use crate::rbase::{AttFill, AttLine, AttMarker, Named};
     use crate::rbytes::consts::kByteCountMask;
     use crate::rbytes::rbuffer::RBuffer;
     use crate::rbytes::wbuffer::WBuffer;
     use crate::rbytes::{Marshaler, Unmarshaler};
-    use crate::rcont::list::WriterList;
     use crate::rcont::ArrayD;
+    use crate::rcont::list::WriterList;
     use crate::rhist::TAxis;
-    use crate::Error;
-    use crate::RootFile;
 
     #[test]
     fn th1d_fill_and_stats_uniform() {

@@ -1,15 +1,15 @@
+use crate::rbytes::Unmarshaler;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
-use crate::rbytes::Unmarshaler;
-use crate::rbytes::{ensure_maximum_supported_version, RVersioner};
+use crate::rbytes::{RVersioner, ensure_maximum_supported_version};
 use crate::root::traits;
 use crate::root::traits::Object;
 use crate::rvers;
-use crate::{rbase, Marshaler};
+use crate::{Marshaler, rbase};
 use log::trace;
 
-use crate::rtypes::factory::{Factory, FactoryBuilder, FactoryItemWrite};
 use crate::rtypes::FactoryItemRead;
+use crate::rtypes::factory::{Factory, FactoryBuilder, FactoryItemWrite};
 
 #[derive(Default, Debug)]
 pub struct ReaderObjArray {

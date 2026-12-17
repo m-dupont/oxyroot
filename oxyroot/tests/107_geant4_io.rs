@@ -7,7 +7,7 @@
 //! (`carlomt/geant4:11.5.0`) via:
 //! `cargo test -p oxyroot --all-features --test 107_geant4_io -- --ignored`
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use oxyroot::RootFile;
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -3,12 +3,12 @@ use crate::rbytes::{MarshallerKind, RVersioner};
 use crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type;
 use crate::rdict::streamers::make_streamer_for_marshaler_type;
 use crate::rtree::basket::Basket;
-use crate::rtree::branch::tbranch::{clamp_basket_size, DEFAULT_MAX_BASKETS};
+use crate::rtree::branch::tbranch::{DEFAULT_MAX_BASKETS, clamp_basket_size};
 use crate::rtree::branch::{TBranch, TBranchElement};
 use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::WriterTree;
 use crate::rtree::wbasket::{BasketBytesWritten, WBasket};
-use crate::{rvers, Branch, Marshaler, Named, Object, RootFile};
+use crate::{Branch, Marshaler, Named, Object, RootFile, rvers};
 use log::trace;
 use std::fmt::Debug;
 

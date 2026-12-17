@@ -9,7 +9,7 @@ use crate::root::traits::Named;
 use crate::root::traits::Object;
 
 use crate::rbytes::wbuffer::WBuffer;
-use crate::riofs::{utils, Error, Result};
+use crate::riofs::{Error, Result, utils};
 use crate::root::traits;
 use chrono::{DateTime, Utc};
 use log::trace;
@@ -379,7 +379,7 @@ impl TDirectoryFile {
                 return Err(Error::KeyNotInFile {
                     key: name.to_string(),
                     file: file.to_string(),
-                })
+                });
             }
             1 => keys.remove(0),
             _ => {
@@ -549,8 +549,8 @@ impl Marshaler for TDirectoryFile {
 #[cfg(test)]
 mod tests {
     use super::TDirectoryFile;
-    use crate::rbytes::rbuffer::RBuffer;
     use crate::rbytes::Unmarshaler;
+    use crate::rbytes::rbuffer::RBuffer;
     use uuid::Uuid;
 
     #[test]

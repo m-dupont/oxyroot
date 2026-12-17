@@ -1,10 +1,10 @@
+use crate::Marshaler;
 use crate::rbytes::consts::{
-    kByteCountMask, kClassMask, kMapOffset, kNewClassTag, K_MAX_MAP_COUNT,
+    K_MAX_MAP_COUNT, kByteCountMask, kClassMask, kMapOffset, kNewClassTag,
 };
 use crate::rbytes::error::Error;
 use crate::rbytes::{Header, Result};
 use crate::rtypes::factory::FactoryItemWrite;
-use crate::Marshaler;
 use log::trace;
 use std::collections::HashMap;
 
@@ -736,11 +736,11 @@ impl WBuffer {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_byte_count, RefKey, WBuffer};
-    use crate::rbytes::consts::{kByteCountMask, K_MAX_MAP_COUNT};
+    use super::{RefKey, WBuffer, encode_byte_count};
+    use crate::Marshaler;
+    use crate::rbytes::consts::{K_MAX_MAP_COUNT, kByteCountMask};
     use crate::rbytes::{Error, RVersioner, Result};
     use crate::root::traits::{Named, Object};
-    use crate::Marshaler;
 
     struct EmptyObj;
 
@@ -997,7 +997,9 @@ mod tests {
         w.write_stl_vec_bool(&[true, true]).expect("write");
         assert_eq!(
             w.buffer().as_slice(),
-            &[0x40, 0x00, 0x00, 0x08, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x02, 0x01, 0x01]
+            &[
+                0x40, 0x00, 0x00, 0x08, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x02, 0x01, 0x01
+            ]
         );
 
         // vector<string> ["hi", ""]: bare WriteStdString blocks, no per-

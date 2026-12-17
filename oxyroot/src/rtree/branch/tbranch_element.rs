@@ -1,5 +1,5 @@
 use crate::rbytes::wbuffer::WBuffer;
-use crate::rbytes::{ensure_maximum_supported_version, RVersioner};
+use crate::rbytes::{RVersioner, ensure_maximum_supported_version};
 use crate::rdict::Streamer;
 use crate::rmeta::EReadWrite;
 use crate::root::traits::Named;
@@ -10,7 +10,7 @@ use crate::rtree::branch::{BranchChunks, TBranch};
 use crate::rtree::leaf::Leaf;
 use crate::rtree::streamer_type;
 use crate::rtree::streamer_type::{_from_leaftype_to_str, clean_type_name};
-use crate::{factory_fn_register_impl, Marshaler, RBuffer, Unmarshaler};
+use crate::{Marshaler, RBuffer, Unmarshaler, factory_fn_register_impl};
 use itertools::izip;
 use log::trace;
 use regex::Regex;
@@ -503,7 +503,10 @@ impl TBranchElement {
                             self.class_name(),
                         );
 
-                        trace!(";TBranchElement.get_baskets_buffer.UnTrustNEntries.header_bytes:{}", header_bytes);
+                        trace!(
+                            ";TBranchElement.get_baskets_buffer.UnTrustNEntries.header_bytes:{}",
+                            header_bytes
+                        );
                         // trace!("buf = {:?}", buf);
 
                         let byte_offsets = byte_offsets.iter().zip(byte_offsets.iter().skip(1));
@@ -521,12 +524,11 @@ impl TBranchElement {
                         trace!(
                             ";TBranchElement.get_baskets_buffer.UnTrustNEntries.data.value:{:?}",
                             data
-                        );                        trace!(
+                        );
+                        trace!(
                             ";TBranchElement.get_baskets_buffer.UnTrustNEntries.data.len:{:?}",
                             data.len()
                         );
-
-
 
                         // trace!("data = {:?}", data);
 
@@ -757,23 +759,23 @@ mod tests {
         payload.extend_from_slice(&object_bytes());
         payload.push(0u8); // name string len = 0
         payload.push(0u8); // title string len = 0
-                           // AttFill: header (bcnt=0 + vers=1) + color(i16) + style(i16)
+        // AttFill: header (bcnt=0 + vers=1) + color(i16) + style(i16)
         payload.extend_from_slice(&0u32.to_be_bytes());
         payload.extend_from_slice(&1u16.to_be_bytes());
         payload.extend_from_slice(&0i16.to_be_bytes()); // color
         payload.extend_from_slice(&1i16.to_be_bytes()); // style
-                                                        // scalars
+        // scalars
         payload.extend_from_slice(&0i32.to_be_bytes()); // compress
         payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
         payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
         payload.extend_from_slice(&0i32.to_be_bytes()); // write_basket = 0
         payload.extend_from_slice(&0i64.to_be_bytes()); // entry_number (i64, vers >= 10)
-                                                        // vers == 10 < 13: iobits skipped
+        // vers == 10 < 13: iobits skipped
         payload.extend_from_slice(&0i32.to_be_bytes()); // offset
         payload.extend_from_slice(&0i32.to_be_bytes()); // max_baskets = 0
         payload.extend_from_slice(&0i32.to_be_bytes()); // split_level
         payload.extend_from_slice(&0i64.to_be_bytes()); // entries
-                                                        // vers == 10 < 11: first_entry skipped
+        // vers == 10 < 11: first_entry skipped
         payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
         payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
 
@@ -832,11 +834,11 @@ mod tests {
         payload.extend_from_slice(&object_bytes());
         payload.push(0u8); // name string len = 0
         payload.push(0u8); // title string len = 0
-                           // AttFill: vers-0 header + color(i16) + style(i16)
+        // AttFill: vers-0 header + color(i16) + style(i16)
         payload.extend_from_slice(&vers0_header(1));
         payload.extend_from_slice(&0i16.to_be_bytes()); // color
         payload.extend_from_slice(&1i16.to_be_bytes()); // style
-                                                        // scalars
+        // scalars
         payload.extend_from_slice(&0i32.to_be_bytes()); // compress
         payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
         payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
@@ -848,8 +850,8 @@ mod tests {
         payload.extend_from_slice(&0i64.to_be_bytes()); // entries
         payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
         payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
-                                                        // 3 empty TObjArrays: branches, leaves, baskets
-                                                        // (vers 0: no Object field, no name field)
+        // 3 empty TObjArrays: branches, leaves, baskets
+        // (vers 0: no Object field, no name field)
         for _ in 0..3 {
             payload.extend_from_slice(&vers0_header(0));
             payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
@@ -863,12 +865,12 @@ mod tests {
         payload.extend_from_slice(&0i64.to_be_bytes()); // 1 x i64
         payload.push(1u8); // basket_seek i8
         payload.extend_from_slice(&0i64.to_be_bytes()); // 1 x i64
-                                                        // fname (string)
+        // fname (string)
         payload.push(0u8);
 
         // TBranchElement payload: TBranch + class_name(string)
         payload.push(0u8); // empty class_name
-                           // hdr.vers > 1 path: parent, clones, chksum, clsver(vers>=10)
+        // hdr.vers > 1 path: parent, clones, chksum, clsver(vers>=10)
         payload.push(0u8); // parent string len = 0
         payload.push(0u8); // clones string len = 0
         payload.extend_from_slice(&0i32.to_be_bytes()); // chksum
@@ -889,7 +891,7 @@ mod tests {
         payload.extend_from_slice(&vers0_header(0));
         payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
         payload.extend_from_slice(&0i32.to_be_bytes()); // low = 0
-                                                        // fBranchCount2: null tag (kNullTag) is fine
+        // fBranchCount2: null tag (kNullTag) is fine
         payload.extend_from_slice(&0u32.to_be_bytes());
 
         let mut r = RBuffer::new(&payload, 0);
@@ -1124,11 +1126,11 @@ mod tests {
             payload.extend_from_slice(&object_bytes());
             payload.push(0u8); // name = ""
             payload.push(0u8); // title = ""
-                               // AttFill: header + color + style
+            // AttFill: header + color + style
             payload.extend_from_slice(&1u16.to_be_bytes()); // vers-0 header
             payload.extend_from_slice(&0i16.to_be_bytes()); // color
             payload.extend_from_slice(&1i16.to_be_bytes()); // style
-                                                            // scalars
+            // scalars
             payload.extend_from_slice(&0i32.to_be_bytes()); // compress
             payload.extend_from_slice(&1000i32.to_be_bytes()); // basket_size
             payload.extend_from_slice(&1i32.to_be_bytes()); // entry_offset_len
@@ -1140,7 +1142,7 @@ mod tests {
             payload.extend_from_slice(&0i64.to_be_bytes()); // entries
             payload.extend_from_slice(&0i64.to_be_bytes()); // tot_bytes
             payload.extend_from_slice(&0i64.to_be_bytes()); // zip_bytes
-                                                            // 3 empty TObjArrays (branches, leaves, baskets)
+            // 3 empty TObjArrays (branches, leaves, baskets)
             for _ in 0..3 {
                 payload.extend_from_slice(&0u16.to_be_bytes()); // vers-0 header
                 payload.extend_from_slice(&0i32.to_be_bytes()); // nobjs = 0
@@ -1164,7 +1166,7 @@ mod tests {
             payload.extend_from_slice(&0i32.to_be_bytes()); // id
             payload.extend_from_slice(&btype.to_be_bytes()); // btype
             payload.extend_from_slice(&0i32.to_be_bytes()); // stype
-                                                            // (max / fBranchCount deliberately absent -> truncated tail)
+            // (max / fBranchCount deliberately absent -> truncated tail)
             payload
         }
 

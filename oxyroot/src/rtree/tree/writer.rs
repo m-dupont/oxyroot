@@ -3,13 +3,13 @@ use crate::rbytes::{RVersioner, WBuffer};
 use crate::rcont::objarray::WriterObjArray;
 use crate::rdict::StreamerInfo;
 use crate::riofs::file::RootFileStreamerInfoContext;
-use crate::rtree::branch::wbranch::WBranch;
 #[cfg(test)]
 use crate::rtree::branch::MIN_BASKET_SIZE;
-use crate::rtree::branch::{clamp_basket_size, DEFAULT_BASKET_SIZE};
+use crate::rtree::branch::wbranch::WBranch;
+use crate::rtree::branch::{DEFAULT_BASKET_SIZE, clamp_basket_size};
 use crate::rtree::tree::base::Tree;
 use crate::rtree::tree::tio_features::TioFeatures;
-use crate::{rbase, rvers, Marshaler, Named, Object, RootFile};
+use crate::{Marshaler, Named, Object, RootFile, rbase, rvers};
 use log::trace;
 
 /*

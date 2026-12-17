@@ -474,11 +474,11 @@ fn read_multibasket_2000_entries() -> Result<()> {
     drop(case);
     Ok(())
 } // ---------------------------------------------------------------------------
-  // Step 2.3: TBranchElement topologies
-  //
-  // One test per topology so a known oxyroot gap can be isolated cleanly. Every
-  // test keeps full strict value assertions; only the annotation differs.
-  // ---------------------------------------------------------------------------
+// Step 2.3: TBranchElement topologies
+//
+// One test per topology so a known oxyroot gap can be isolated cleanly. Every
+// test keeps full strict value assertions; only the annotation differs.
+// ---------------------------------------------------------------------------
 
 /// Split struct (`splitlevel = 99`) with mixed primitives. Interpreted cling is
 /// enough: no user-defined collection is involved.

@@ -235,8 +235,8 @@ mod utils;
 pub use rcompress::Compression;
 pub use rcompress::Error as CompressionError;
 pub use rhist::{TAxis, TH1D};
-pub use riofs::file::RootFile;
 pub use riofs::KeyInfo;
+pub use riofs::file::RootFile;
 pub use riofs::{Directory, ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
 pub use rtree::tree::reader::ReaderTree;
@@ -248,9 +248,9 @@ pub use rtree::tree::traits::WriteToTree;
 pub use rtree::tree::WriterTree;
 // pub use rtree::tree::Tree;
 
-pub use rbytes::rbuffer::RBuffer;
 pub use rbytes::Unmarshaler;
 pub use rbytes::UnmarshalerInto;
+pub use rbytes::rbuffer::RBuffer;
 
 pub use rbytes::Error as MarshallerError;
 pub use rbytes::Marshaler;
@@ -282,8 +282,8 @@ pub use error::Result;
 #[cfg_attr(doc_cfg, doc(cfg(feature = "derive")))]
 pub use oxyroot_derive::{Marshaler, ReadFromTree, WriteToTree};
 
-pub use rtree::tree::branch_name::BranchName;
 pub use rtree::tree::StateCallBack;
+pub use rtree::tree::branch_name::BranchName;
 
 #[cfg(doctest)]
 mod doc_tests {

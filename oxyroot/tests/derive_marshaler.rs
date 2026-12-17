@@ -845,12 +845,12 @@ fn derived_marshal_nested_field_uses_class_buffer_framing() {
     assert_eq!(n as usize, bytes.len());
 
     let mut expected: Vec<u8> = vec![0x00, 0x00, 0x00, 0x07]; // id = 7
-                                                              // nested Leaf block: count 14 = version (2) + tag (4) + d (8)
+    // nested Leaf block: count 14 = version (2) + tag (4) + d (8)
     expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0E]);
     expected.extend_from_slice(&[0x00, 0x01]); // class version 1 (i16 BE)
     expected.extend_from_slice(&(-1i32).to_be_bytes()); // tag
     expected.extend_from_slice(&1.0f64.to_be_bytes()); // d
-                                                       // lbl "x": count 4 = 00 0A + length + 'x'
+    // lbl "x": count 4 = 00 0A + length + 'x'
     expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x04, 0x00, 0x0A, 0x01, b'x']);
     // vals []: the 10-byte empty-vector header
     expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x06, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00]);
@@ -1046,7 +1046,7 @@ fn derived_marshal_nested_collections_uses_class_buffer_framing() {
     assert_eq!(n as usize, bytes.len());
 
     let mut expected: Vec<u8> = vec![0x00, 0x00, 0x00, 0x07]; // id = 7
-                                                              // fixed[0]: count = 2 + 4 + 8 = 14, version 1, code, pt
+    // fixed[0]: count = 2 + 4 + 8 = 14, version 1, code, pt
     expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x0E, 0x00, 0x01]);
     expected.extend_from_slice(&1i32.to_be_bytes());
     expected.extend_from_slice(&0.5f64.to_be_bytes());

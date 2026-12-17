@@ -2,11 +2,11 @@ use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{
-    ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, RVersioner,
-    Unmarshaler,
+    Marshaler, RVersioner, Unmarshaler, ensure_maximum_supported_version,
+    ensure_minimum_supported_version,
 };
-use crate::rcont::list::{ReaderList, WriterList};
 use crate::rcont::ArrayD;
+use crate::rcont::list::{ReaderList, WriterList};
 use crate::rhist::axis::TAxis;
 use crate::root::traits::Object;
 use crate::rvers;

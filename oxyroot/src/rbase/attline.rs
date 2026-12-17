@@ -3,7 +3,7 @@ use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
 use crate::root::traits::Object;
-use crate::{rvers, Marshaler};
+use crate::{Marshaler, rvers};
 
 use crate::rcolors::{Color, ColorNamed};
 

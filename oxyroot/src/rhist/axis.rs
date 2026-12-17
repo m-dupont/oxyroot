@@ -4,11 +4,11 @@ use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{
-    ensure_maximum_supported_version, ensure_minimum_supported_version, Marshaler, RVersioner,
-    Unmarshaler,
+    Marshaler, RVersioner, Unmarshaler, ensure_maximum_supported_version,
+    ensure_minimum_supported_version,
 };
-use crate::rcont::list::{ReaderHashList, ReaderList, WriterHashList};
 use crate::rcont::ArrayD;
+use crate::rcont::list::{ReaderHashList, ReaderList, WriterHashList};
 use crate::rdict::streamers::db::ID;
 use crate::root::traits::{Named, Object};
 use crate::{factory_fn_register_impl, rvers};
@@ -527,7 +527,7 @@ mod tests {
             w.write_i8(0).unwrap();
             w.write_string("").unwrap();
             w.write_u32(0).unwrap(); // fLabels
-                                     // v6 and v9 have no fModLabs
+            // v6 and v9 have no fModLabs
             let bcnt = (w.pos() - beg - 4) | kByteCountMask;
             w.write_in_place(&(bcnt as u32).to_be_bytes(), beg as usize)
                 .unwrap();
@@ -567,7 +567,7 @@ mod tests {
         w.write_i32(0).unwrap();
         w.write_i8(0).unwrap(); // TimeDisplay
         w.write_string("").unwrap(); // TimeFormat
-                                     // Record ends immediately (Geant4 tools::wroot::axis_stream omits fLabels)
+        // Record ends immediately (Geant4 tools::wroot::axis_stream omits fLabels)
         let bcnt = (w.pos() - beg - 4) | kByteCountMask;
         w.write_in_place(&(bcnt as u32).to_be_bytes(), beg as usize)
             .unwrap();

@@ -10,7 +10,7 @@
 //!   and every branch value, and exits non-zero on any mismatch, and that
 //!   the `root` process exits with status 0.
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

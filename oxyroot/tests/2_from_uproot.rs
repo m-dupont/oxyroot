@@ -216,21 +216,24 @@ fn open_tree_with_vector_parse() -> Result<()> {
         "vector<int32_t>"
     );
 
-    assert!(tree
-        .branch("int32_array")
-        .unwrap()
-        .as_iter::<Vec<i32>>()
-        .is_ok());
-    assert!(tree
-        .branch("int32_array")
-        .unwrap()
-        .as_iter::<i32>()
-        .is_err());
-    assert!(tree
-        .branch("int32_array")
-        .unwrap()
-        .as_iter::<Vec<i16>>()
-        .is_err());
+    assert!(
+        tree.branch("int32_array")
+            .unwrap()
+            .as_iter::<Vec<i32>>()
+            .is_ok()
+    );
+    assert!(
+        tree.branch("int32_array")
+            .unwrap()
+            .as_iter::<i32>()
+            .is_err()
+    );
+    assert!(
+        tree.branch("int32_array")
+            .unwrap()
+            .as_iter::<Vec<i16>>()
+            .is_err()
+    );
 
     tree.branch("int32_array")
         .unwrap()
@@ -299,17 +302,19 @@ fn open_tree_with_slice_i16() -> Result<()> {
         "int16_t[]"
     );
 
-    assert!(tree
-        .branch("SliceI16")
-        .unwrap()
-        .as_iter::<Slice<i16>>()
-        .is_ok());
+    assert!(
+        tree.branch("SliceI16")
+            .unwrap()
+            .as_iter::<Slice<i16>>()
+            .is_ok()
+    );
 
-    assert!(tree
-        .branch("SliceI16")
-        .unwrap()
-        .as_iter::<Slice<i32>>()
-        .is_err());
+    assert!(
+        tree.branch("SliceI16")
+            .unwrap()
+            .as_iter::<Slice<i32>>()
+            .is_err()
+    );
 
     assert_eq!(
         tree.branch("SliceI32").unwrap().item_type_name(),
@@ -536,11 +541,12 @@ fn open_tree_with_vector_of_string() -> Result<()> {
         "Vec<String>"
     );
 
-    assert!(tree
-        .branch("StlVecStr")
-        .unwrap()
-        .as_iter::<Vec<String>>()
-        .is_ok());
+    assert!(
+        tree.branch("StlVecStr")
+            .unwrap()
+            .as_iter::<Vec<String>>()
+            .is_ok()
+    );
 
     tree.branch("StlVecStr")
         .unwrap()
@@ -579,21 +585,24 @@ fn tree_with_array() -> Result<()> {
         "[i16;10]"
     );
 
-    assert!(tree
-        .branch("ArrayI16[10]")
-        .unwrap()
-        .as_iter::<Slice<i16>>()
-        .is_err());
-    assert!(tree
-        .branch("ArrayI16[10]")
-        .unwrap()
-        .as_iter::<i16>()
-        .is_err());
-    assert!(tree
-        .branch("ArrayI16[10]")
-        .unwrap()
-        .as_iter::<[i16; 10]>()
-        .is_ok());
+    assert!(
+        tree.branch("ArrayI16[10]")
+            .unwrap()
+            .as_iter::<Slice<i16>>()
+            .is_err()
+    );
+    assert!(
+        tree.branch("ArrayI16[10]")
+            .unwrap()
+            .as_iter::<i16>()
+            .is_err()
+    );
+    assert!(
+        tree.branch("ArrayI16[10]")
+            .unwrap()
+            .as_iter::<[i16; 10]>()
+            .is_ok()
+    );
 
     tree.branch("ArrayI16[10]")
         .unwrap()
@@ -802,16 +811,18 @@ where
     let tree = f.get_tree("sample")?;
     assert_eq!(tree.entries(), 30);
     let branch_name = "ab";
-    assert!(tree
-        .branch(branch_name)
-        .unwrap()
-        .as_iter::<[bool; 3]>()
-        .is_ok());
-    assert!(tree
-        .branch(branch_name)
-        .unwrap()
-        .as_iter::<[bool; 4]>()
-        .is_err());
+    assert!(
+        tree.branch(branch_name)
+            .unwrap()
+            .as_iter::<[bool; 3]>()
+            .is_ok()
+    );
+    assert!(
+        tree.branch(branch_name)
+            .unwrap()
+            .as_iter::<[bool; 4]>()
+            .is_err()
+    );
 
     let b = tree.branch(branch_name).unwrap().as_iter::<[bool; 3]>()?;
     assert_eq!(b.count(), tree.entries() as usize);

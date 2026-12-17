@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use num::Integer;
 use std::any::type_name;
 use std::fmt::Debug;

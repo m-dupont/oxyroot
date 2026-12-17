@@ -4,7 +4,7 @@
 //! `/tmp/rust/th1d_root_io/<pid>-<test_name>` and removes it before returning.
 
 use anyhow::{Context, Result};
-use oxyroot::{RootFile, WriterTree, TH1D};
+use oxyroot::{RootFile, TH1D, WriterTree};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

@@ -1,9 +1,9 @@
 use crate::factory_all_for_register_impl;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
-use crate::rbytes::{ensure_minimum_supported_version, RVersioner, Unmarshaler};
+use crate::rbytes::{RVersioner, Unmarshaler, ensure_minimum_supported_version};
 use crate::root::traits::Object;
-use crate::{rvers, Marshaler};
+use crate::{Marshaler, rvers};
 
 /// Axis attributes (`TAttAxis`, version 4).
 #[derive(Debug, Clone)]

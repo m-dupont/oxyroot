@@ -3,7 +3,7 @@ use crate::root;
 pub use error::Error;
 pub use error::Result;
 use rbuffer::RBuffer;
-use std::any::{type_name, TypeId};
+use std::any::{TypeId, type_name};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;

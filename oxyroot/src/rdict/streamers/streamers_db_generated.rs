@@ -581,7 +581,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         title: "",
         fName: "TAttMarker",
         fCheckSum: 689802220,
-        fClassVersion: 2,
+        fClassVersion: 3,
     };
 
     let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
@@ -3837,7 +3837,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         title: "",
         fName: "TStreamerInfo",
         fCheckSum: 2421581955,
-        fClassVersion: 9,
+        fClassVersion: 10,
     };
 
     let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
@@ -5070,8 +5070,8 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         class: "TStreamerInfo",
         title: "",
         fName: "TGraph",
-        fCheckSum: 100136037,
-        fClassVersion: 4,
+        fCheckSum: 3107100751,
+        fClassVersion: 5,
     };
 
     let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
@@ -5191,7 +5191,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fSTLtype: None,
     };
 
-    element_str.fBaseVersion = Some(2);
+    element_str.fBaseVersion = Some(3);
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
         element_str.etype(),
@@ -5258,7 +5258,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
 
     element_str.fCountName = Some("fNpoints");
     element_str.fCountClass = Some("TGraph");
-    element_str.fCountVersion = Some(4);
+    element_str.fCountVersion = Some(5);
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
         element_str.etype(),
@@ -5293,7 +5293,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
 
     element_str.fCountName = Some("fNpoints");
     element_str.fCountClass = Some("TGraph");
-    element_str.fCountVersion = Some(4);
+    element_str.fCountVersion = Some(5);
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
         element_str.etype(),
@@ -5415,6 +5415,38 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fSize: 8,
         fType: 8,
         fTypeName: "double",
+        fBaseVersion: None,
+        fCountName: None,
+        fCountClass: None,
+        fCountVersion: None,
+        fSTLtype: None,
+    };
+
+    let mut streamer_element = StreamerElement::new(
+        element_str.name(),
+        element_str.etype(),
+        element_str.esize(),
+        id_elements,
+    );
+
+    streamer_element.named = streamer_element.named.with_title("".to_string());
+    id_elements += 1;
+    streamer_element.ename = element_str.fTypeName.to_string();
+
+    matches!(streamer_element.etype, Enum::Named(_));
+
+    let streamer = element_str.build_streamer(streamer_element);
+    streamer_info.elems.push(streamer);
+
+    //\t element fOption
+    #[allow(unused_mut)]
+    let mut element_str = ElementStrings {
+        class: "TStreamerString",
+        f_name: "fOption",
+        fTitle: "Options used for drawing the graph",
+        fSize: 24,
+        fType: 65,
+        fTypeName: "TString",
         fBaseVersion: None,
         fCountName: None,
         fCountClass: None,
@@ -5600,7 +5632,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBase",
         f_name: "TDirectory",
-        fTitle: "",
+        fTitle: "Describe directory structure in memory",
         fSize: 0,
         fType: 0,
         fTypeName: "BASE",
@@ -6031,7 +6063,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBase",
         f_name: "TDirectoryFile",
-        fTitle: "",
+        fTitle: "Describe directory structure in a ROOT file",
         fSize: 0,
         fType: 0,
         fTypeName: "BASE",
@@ -6815,7 +6847,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBasicType",
         f_name: "fNbytes",
-        fTitle: "Number of bytes for the object on file",
+        fTitle: "Number of bytes for the whole key on file (key header and data)",
         fSize: 4,
         fType: 3,
         fTypeName: "int",
@@ -8056,8 +8088,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBasicType",
         f_name: "fNevBufSize",
-        fTitle:
-            "Length in Int_t of fEntryOffset OR fixed length of each entry if fEntryOffset is null!",
+        fTitle: "Length in Int_t of fEntryOffset OR fixed length of each entry if fEntryOffset is null!",
         fSize: 4,
         fType: 3,
         fTypeName: "int",
@@ -8185,8 +8216,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBasicPointer",
         f_name: "fEntryOffset",
-        fTitle:
-            "[fNevBuf] Offset of entries in fBuffer(TKey); generated at runtime.  Special value",
+        fTitle: "[fNevBuf] Offset of entries in fBuffer(TKey); generated at runtime.  Special value",
         fSize: 4,
         fType: 43,
         fTypeName: "int*",
@@ -9093,7 +9123,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerString",
         f_name: "fClonesName",
-        fTitle: "Name of class in TClonesArray (if any)",
+        fTitle: "Name of class in TClonesArray or (STL) collection (if any)",
         fSize: 24,
         fType: 65,
         fTypeName: "TString",
@@ -9889,19 +9919,19 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
 
     //\t element fIsRange
     #[allow(unused_mut)]
-                    let mut element_str = ElementStrings {
-                        class: "TStreamerBasicType",
-                        f_name: "fIsRange",
-                        fTitle: "(=kTRUE if leaf has a range, kFALSE otherwise).  This is equivalent to being a 'leafcount'.  For a TLeafElement the range information is actually store in the TBranchElement.",
-                        fSize: 1,
-                        fType: 18,
-                        fTypeName: "bool",
-                        fBaseVersion: None,
-                        fCountName: None,
-                        fCountClass: None,
-                        fCountVersion: None,
-                        fSTLtype: None,
-                    };
+    let mut element_str = ElementStrings {
+        class: "TStreamerBasicType",
+        f_name: "fIsRange",
+        fTitle: "(=true if leaf has a range, false otherwise).  This is equivalent to being a 'leafcount'.  For a TLeafElement the range information is actually store in the TBranchElement.",
+        fSize: 1,
+        fType: 18,
+        fTypeName: "bool",
+        fBaseVersion: None,
+        fCountName: None,
+        fCountClass: None,
+        fCountVersion: None,
+        fSTLtype: None,
+    };
 
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
@@ -9924,7 +9954,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBasicType",
         f_name: "fIsUnsigned",
-        fTitle: "(=kTRUE if unsigned, kFALSE otherwise)",
+        fTitle: "(=true if unsigned, false otherwise)",
         fSize: 1,
         fType: 18,
         fTypeName: "bool",
@@ -11070,7 +11100,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         title: "",
         fName: "TLeafF16",
         fCheckSum: 3946182787,
-        fClassVersion: 1,
+        fClassVersion: 2,
     };
 
     let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
@@ -11181,7 +11211,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         title: "",
         fName: "TLeafD32",
         fCheckSum: 3789317121,
-        fClassVersion: 1,
+        fClassVersion: 2,
     };
 
     let mut streamer_info = StreamerInfo::new(class.name(), class.fCheckSum, class.rvers());
@@ -11681,7 +11711,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
         fSTLtype: None,
     };
 
-    element_str.fBaseVersion = Some(2);
+    element_str.fBaseVersion = Some(3);
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
         element_str.etype(),
@@ -12151,8 +12181,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBasicType",
         f_name: "fAutoSave",
-        fTitle:
-            "Autosave tree when fAutoSave entries written or -fAutoSave (compressed) bytes produced",
+        fTitle: "Autosave tree when fAutoSave entries written or -fAutoSave (compressed) bytes produced",
         fSize: 8,
         fType: 16,
         fTypeName: "Long64_t",
@@ -12181,19 +12210,19 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
 
     //\t element fAutoFlush
     #[allow(unused_mut)]
-                    let mut element_str = ElementStrings {
-                        class: "TStreamerBasicType",
-                        f_name: "fAutoFlush",
-                        fTitle: "Auto-flush tree when fAutoFlush entries written or -fAutoFlush (compressed) bytes produced",
-                        fSize: 8,
-                        fType: 16,
-                        fTypeName: "Long64_t",
-                        fBaseVersion: None,
-                        fCountName: None,
-                        fCountClass: None,
-                        fCountVersion: None,
-                        fSTLtype: None,
-                    };
+    let mut element_str = ElementStrings {
+        class: "TStreamerBasicType",
+        f_name: "fAutoFlush",
+        fTitle: "Auto-flush tree when fAutoFlush entries written or -fAutoFlush (compressed) bytes produced",
+        fSize: 8,
+        fType: 16,
+        fTypeName: "Long64_t",
+        fBaseVersion: None,
+        fCountName: None,
+        fCountClass: None,
+        fCountVersion: None,
+        fSTLtype: None,
+    };
 
     let mut streamer_element = StreamerElement::new(
         element_str.name(),
@@ -12858,7 +12887,7 @@ pub fn populate_db(db: &mut DbStreamer) -> crate::rdict::error::Result<()> {
     let mut element_str = ElementStrings {
         class: "TStreamerBase",
         f_name: "TPad",
-        fTitle: "",
+        fTitle: "A Graphics pad",
         fSize: 0,
         fType: 0,
         fTypeName: "BASE",

@@ -1,11 +1,11 @@
+use crate::Marshaler;
 use crate::rbytes::{MarshallerKind, MarshallerKindStd, StructField, StructVecElement};
+use crate::rdict::StreamerElement;
 use crate::rdict::streamers::streamer_types::{
     StreamerBasicType, StreamerObjectAny, StreamerSTL, StreamerSTLstring,
 };
-use crate::rdict::StreamerElement;
 use crate::rdict::{Streamer, StreamerInfo};
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
-use crate::Marshaler;
 use log::trace;
 
 pub(crate) mod db;
