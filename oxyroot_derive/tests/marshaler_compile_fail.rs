@@ -6,9 +6,9 @@
 //! deliberately not added as a dependency).
 //!
 //! The runner compiles each fixture as a standalone crate against the
-//! already-built `oxyroot` (rlib) and `oxyroot_derive` (proc-macro `.so`)
-//! artifacts of the current workspace build and requires a non-zero exit
-//! status with the expected diagnostic text in the output.
+//! already-built `oxyroot` (`.rmeta` / `.rlib`) and `oxyroot_derive` (proc-macro
+//! shared library) artifacts of the current workspace build and requires a
+//! non-zero exit status with the expected diagnostic text in the output.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -52,10 +52,10 @@ const CASES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Recursively find the most recently modified file under `dir` whose name
-/// matches `pred`.
-fn newest_matching(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
-    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+/// Collect all files under `dir` whose name matches `pred`, sorted from
+/// newest modification time to oldest.
+fn all_matching_newest_first(dir: &Path, pred: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut matches: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&d) else {
@@ -76,57 +76,150 @@ fn newest_matching(dir: &Path, pred: impl Fn(&str) -> bool) -> Option<PathBuf> {
                 let Ok(mt) = entry.metadata().and_then(|m| m.modified()) else {
                     continue;
                 };
-                if best.as_ref().is_none_or(|(t, _)| mt > *t) {
-                    best = Some((mt, path));
+                matches.push((mt, path));
+            }
+        }
+    }
+    matches.sort_by(|(t_a, _), (t_b, _)| t_b.cmp(t_a));
+    matches.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Locate the active Cargo build profile directory (e.g. `target/debug`).
+///
+/// Inspects `current_exe()` first so custom `CARGO_TARGET_DIR` layouts,
+/// Cargo's `deps/` layout, this workspace's `build/<pkg>/<hash>/out/` layout,
+/// and non-debug profiles resolve automatically, falling back to
+/// `CARGO_TARGET_DIR` or `../target/debug`.
+fn profile_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if parent.file_name().is_some_and(|name| name == "deps") {
+                if let Some(profile) = parent.parent() {
+                    return profile.to_path_buf();
+                }
+            }
+        }
+        for ancestor in exe.ancestors() {
+            if ancestor.file_name().is_some_and(|name| name == "build") {
+                if let Some(profile) = ancestor.parent() {
+                    return profile.to_path_buf();
                 }
             }
         }
     }
-    best.map(|(_, p)| p)
+
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../target"));
+    target.join("debug")
 }
 
-/// Locate the freshly built oxyroot rlib / oxyroot_derive proc-macro `.so`.
+/// Return the `rustc` binary matching the current Cargo/toolchain invocation.
+fn rustc_bin() -> PathBuf {
+    std::env::var_os("RUSTC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("rustc"))
+}
+
+/// Verify that `artifact` can be loaded by the active `rustc` as `--extern <crate_name>=...`.
 ///
-/// Workspace artifacts live under `target/debug/build/<pkg>/<hash>/out/` in
-/// this project (custom target layout), so the artifacts are found by a
-/// recursive search for the newest matching file.
-fn locate_artifacts() -> (PathBuf, PathBuf) {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let target = manifest.join("../target");
-    let deps = target.join("debug").join("deps");
+/// Guards against toolchain mismatches in shared `target/` directories (e.g.
+/// switching between stable and nightly) as well as incomplete artifacts.
+fn is_compatible_extern(search_paths: &[PathBuf], crate_name: &str, artifact: &Path) -> bool {
+    let out_dir = std::env::temp_dir().join(format!(
+        "oxyroot_derive_probe_{}_{}",
+        std::process::id(),
+        crate_name
+    ));
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::create_dir_all(&out_dir).unwrap();
 
-    // oxyroot: a rlib named liboxyroot-*.rlib (never the oxyroot_derive one).
-    let oxyroot_rlib = newest_matching(&target, |n| {
-        n.starts_with("liboxyroot-") && n.ends_with(".rlib")
-    })
-    .or_else(|| {
-        newest_matching(&deps, |n| {
-            n.starts_with("liboxyroot-") && n.ends_with(".rlib")
-        })
-    })
-    .expect("oxyroot rlib not found under target/");
+    let probe_rs = out_dir.join("probe.rs");
+    std::fs::write(&probe_rs, format!("extern crate {crate_name};\n")).unwrap();
 
-    // oxyroot_derive: the proc-macro shared object liboxyroot_derive-*.so
-    // (proc-macro crates link as .so on Linux, not as .rlib).
-    let derive_so = newest_matching(&target, |n| {
-        n.starts_with("liboxyroot_derive-") && n.ends_with(".so")
-    })
-    .or_else(|| {
-        newest_matching(&deps, |n| {
-            n.starts_with("liboxyroot_derive-") && n.ends_with(".so")
-        })
-    })
-    .expect("oxyroot_derive proc-macro .so not found under target/");
+    let mut cmd = Command::new(rustc_bin());
+    cmd.args([
+        "--edition",
+        "2021",
+        "--crate-type",
+        "lib",
+        "--emit",
+        "metadata",
+    ]);
+    for dir in search_paths {
+        cmd.arg("-L").arg(dir);
+    }
+    let ok = cmd
+        .args([
+            "--extern",
+            &format!("{crate_name}={}", artifact.display()),
+            "-o",
+            out_dir.join("probe.rmeta").to_str().unwrap(),
+            probe_rs.to_str().unwrap(),
+        ])
+        .output()
+        .is_ok_and(|out| out.status.success());
 
-    (oxyroot_rlib, derive_so)
+    let _ = std::fs::remove_dir_all(&out_dir);
+    ok
 }
 
-/// Collect every artifact directory under `target/debug/build` so a
-/// standalone `rustc` invocation can resolve oxyroot's transitive
-/// dependencies (`log`, `riofs`, ...) through `-L` search paths.
-fn artifact_search_paths(target: &Path) -> Vec<PathBuf> {
-    let build = target.join("debug").join("build");
+/// Locate the freshly built `oxyroot` metadata (`.rmeta` paired with a
+/// `.rlib`, or `.rlib` fallback) and `oxyroot_derive` proc-macro shared library.
+///
+/// Starting from `liboxyroot-*.rlib` skips `cargo clippy` / `cargo check`
+/// metadata-only (and 0-byte) `.rmeta` files. On nightly Rust, full metadata
+/// lives in the sibling `.rmeta` rather than the `.rlib` stub, so a non-empty
+/// sibling `.rmeta` is preferred when present, and each candidate is probed with
+/// `rustc` to ensure toolchain compatibility.
+fn locate_artifacts(profile_dir: &Path, search_paths: &[PathBuf]) -> (PathBuf, PathBuf) {
+    let oxyroot_rlibs = all_matching_newest_first(profile_dir, |n| {
+        n.starts_with("liboxyroot-") && n.ends_with(".rlib")
+    });
+
+    let oxyroot_meta = oxyroot_rlibs
+        .into_iter()
+        .map(|rlib| {
+            let sibling_rmeta = rlib.with_extension("rmeta");
+            if sibling_rmeta
+                .metadata()
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+            {
+                sibling_rmeta
+            } else {
+                rlib
+            }
+        })
+        .find(|candidate| is_compatible_extern(search_paths, "oxyroot", candidate))
+        .expect("compatible oxyroot .rmeta or .rlib not found under target profile directory");
+
+    // oxyroot_derive: the proc-macro shared library ({prefix}oxyroot_derive-*{suffix}).
+    let derive_prefix = format!("{}oxyroot_derive-", std::env::consts::DLL_PREFIX);
+    let derive_suffix = std::env::consts::DLL_SUFFIX;
+    let derive_libs = all_matching_newest_first(profile_dir, |n| {
+        n.starts_with(&derive_prefix) && n.ends_with(derive_suffix)
+    });
+
+    let derive_lib = derive_libs
+        .into_iter()
+        .find(|candidate| is_compatible_extern(search_paths, "oxyroot_derive", candidate))
+        .expect("compatible oxyroot_derive proc-macro shared library not found under target profile directory");
+
+    (oxyroot_meta, derive_lib)
+}
+
+/// Collect artifact search directories under the profile directory (`deps/`
+/// and `build/<pkg>/<hash>/out`) so a standalone `rustc` invocation can
+/// resolve oxyroot's transitive dependencies (`log`, `riofs`, ...).
+fn artifact_search_paths(profile_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    let deps = profile_dir.join("deps");
+    if deps.is_dir() {
+        dirs.push(deps);
+    }
+
+    let build = profile_dir.join("build");
     let Ok(entries) = std::fs::read_dir(&build) else {
         return dirs;
     };
@@ -147,8 +240,13 @@ fn artifact_search_paths(target: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Compile one fixture and return (success, combined output).
-fn compile_fixture(oxyroot_rlib: &Path, derive_so: &Path, fixture: &str) -> (bool, String) {
+/// Compile one fixture (metadata only) and return (success, combined output).
+fn compile_fixture(
+    search_paths: &[PathBuf],
+    oxyroot_meta: &Path,
+    derive_lib: &Path,
+    fixture: &str,
+) -> (bool, String) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fixture_path = manifest.join("tests/ui").join(format!("{fixture}.rs"));
     assert!(
@@ -168,22 +266,26 @@ fn compile_fixture(oxyroot_rlib: &Path, derive_so: &Path, fixture: &str) -> (boo
     // oxyroot must be passed both as an explicit `--extern` (the crate under
     // test is used directly) and via `-L` search paths for its transitive
     // dependencies (log, riofs, ...).
-    let rustc = std::env::var_os("RUSTC")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("rustc"));
-    let mut cmd = Command::new(rustc);
-    cmd.args(["--edition", "2021", "--crate-type", "lib", "--emit", "link"]);
-    for dir in artifact_search_paths(&manifest.join("../target")) {
+    let mut cmd = Command::new(rustc_bin());
+    cmd.args([
+        "--edition",
+        "2021",
+        "--crate-type",
+        "lib",
+        "--emit",
+        "metadata",
+    ]);
+    for dir in search_paths {
         cmd.arg("-L").arg(dir);
     }
     let out = cmd
         .args([
             "--extern",
-            &format!("oxyroot={}", oxyroot_rlib.display()),
+            &format!("oxyroot={}", oxyroot_meta.display()),
             "--extern",
-            &format!("oxyroot_derive={}", derive_so.display()),
+            &format!("oxyroot_derive={}", derive_lib.display()),
             "-o",
-            out_dir.join("fixture.rlib").to_str().unwrap(),
+            out_dir.join("fixture.rmeta").to_str().unwrap(),
             fixture_path.to_str().unwrap(),
         ])
         .output()
@@ -202,9 +304,11 @@ fn compile_fixture(oxyroot_rlib: &Path, derive_so: &Path, fixture: &str) -> (boo
 
 #[test]
 fn marshaler_derive_rejects_unsupported_shapes() {
-    let (oxyroot_rlib, derive_so) = locate_artifacts();
+    let profile_dir = profile_dir();
+    let search_paths = artifact_search_paths(&profile_dir);
+    let (oxyroot_meta, derive_lib) = locate_artifacts(&profile_dir, &search_paths);
     for (fixture, expected) in CASES {
-        let (success, output) = compile_fixture(&oxyroot_rlib, &derive_so, fixture);
+        let (success, output) = compile_fixture(&search_paths, &oxyroot_meta, &derive_lib, fixture);
         assert!(
             !success,
             "fixture {fixture}.rs must NOT compile, but it did"
