@@ -19,6 +19,43 @@ Geant4's `G4AnalysisManager` (backed by `g4tools` / `tools::wroot`) writes CERN 
 
 By default (`SetNtupleRowWise(false)`), Geant4 writes one branch per column:
 
+**Geant4 (C++)** ([`gen_col_wise.cc`](https://github.com/m-dupont/oxyroot/blob/master/oxyroot/tests/107_geant4_io/gen_col_wise.cc)):
+
+```cpp
+#include "G4AnalysisManager.hh"
+#include <string>
+#include <vector>
+
+auto* man = G4AnalysisManager::Instance();
+man->SetDefaultFileType("root");
+man->SetBasketSize(256);
+
+std::vector<int> vi;
+std::vector<std::string> vs;
+
+const G4int nt = man->CreateNtuple("nt_multi", "Multi-basket col-wise");
+man->CreateNtupleIColumn(nt, "i");
+man->CreateNtupleDColumn(nt, "d");
+man->CreateNtupleSColumn(nt, "s");
+man->CreateNtupleIColumn(nt, "vi", vi);
+man->CreateNtupleSColumn(nt, "vs", vs);
+man->FinishNtuple(nt);
+
+man->OpenFile("col_wise.root");
+for (int k = 0; k < 120; ++k) {
+    man->FillNtupleIColumn(nt, 0, k);
+    man->FillNtupleDColumn(nt, 1, static_cast<double>(k) * 2.25);
+    man->FillNtupleSColumn(nt, 2, "row_" + std::to_string(k));
+    vi = {k * 10, k * 10 + 1};
+    vs = {"e0", "e1"};
+    man->AddNtupleRow(nt);
+}
+man->Write();
+man->CloseFile();
+```
+
+**Reading with `oxyroot` (Rust):**
+
 ```rust,no_run
 use oxyroot::RootFile;
 
@@ -51,6 +88,46 @@ let vec_s: Vec<Vec<String>> = tree
 
 When Geant4 is configured with `man->SetNtupleRowWise(true)`, all columns are packed into a single multi-leaf branch (`row_wise_branch`). `oxyroot` exposes each leaf as a readable child branch via `tree.branch("col")` and `#[derive(ReadFromTree)]`:
 
+**Geant4 (C++)** ([`gen_row_wise.cc`](https://github.com/m-dupont/oxyroot/blob/master/oxyroot/tests/107_geant4_io/gen_row_wise.cc)):
+
+```cpp
+#include "G4AnalysisManager.hh"
+#include <string>
+#include <vector>
+
+auto* man = G4AnalysisManager::Instance();
+man->SetDefaultFileType("root");
+man->SetNtupleRowWise(true);
+man->SetBasketSize(256);
+
+std::vector<int> vi;
+std::vector<double> vd;
+
+const G4int nt = man->CreateNtuple("rw_nt", "Row-wise ntuple");
+man->CreateNtupleIColumn(nt, "i");
+man->CreateNtupleFColumn(nt, "f");
+man->CreateNtupleDColumn(nt, "d");
+man->CreateNtupleSColumn(nt, "s");
+man->CreateNtupleIColumn(nt, "vi", vi);
+man->CreateNtupleDColumn(nt, "vd", vd);
+man->FinishNtuple(nt);
+
+man->OpenFile("row_wise.root");
+for (int row = 0; row < 80; ++row) {
+    man->FillNtupleIColumn(nt, 0, row * 2);
+    man->FillNtupleFColumn(nt, 1, static_cast<float>(row) * 0.25f);
+    man->FillNtupleDColumn(nt, 2, static_cast<double>(row) * 1.5);
+    man->FillNtupleSColumn(nt, 3, "row_" + std::to_string(row));
+    vi = {row * 100, row * 100 + 1};
+    vd = {static_cast<double>(row), static_cast<double>(row) + 0.1};
+    man->AddNtupleRow(nt);
+}
+man->Write();
+man->CloseFile();
+```
+
+**Reading with `oxyroot` (Rust):**
+
 ```rust,no_run
 use oxyroot::{ReadFromTree, RootFile, Slice};
 
@@ -79,6 +156,34 @@ let vi_slices: Vec<Slice<i32>> = tree.branch("vi").unwrap().as_iter()?.collect()
 ### 3. `TH1D` Histograms and Subdirectories
 
 Files created with `SetHistoDirectoryName("histos")` and `SetNtupleDirectoryName("ntuples")` can be read directly by hierarchical path or by navigating directories:
+
+**Geant4 (C++)** ([`gen_subdirs.cc`](https://github.com/m-dupont/oxyroot/blob/master/oxyroot/tests/107_geant4_io/gen_subdirs.cc), see also [`gen_th1d.cc`](https://github.com/m-dupont/oxyroot/blob/master/oxyroot/tests/107_geant4_io/gen_th1d.cc) for uniform and variable-width bins):
+
+```cpp
+#include "G4AnalysisManager.hh"
+
+auto* man = G4AnalysisManager::Instance();
+man->SetDefaultFileType("root");
+man->SetHistoDirectoryName("histos");
+man->SetNtupleDirectoryName("ntuples");
+
+const G4int h_sub = man->CreateH1("h_sub", "Subdir histo", 3, 0.0, 3.0);
+const G4int nt_sub = man->CreateNtuple("nt_sub", "Subdir ntuple");
+man->CreateNtupleIColumn(nt_sub, "i");
+man->FinishNtuple(nt_sub);
+
+man->OpenFile("subdirs.root");
+man->FillH1(h_sub, 0.5);
+man->FillH1(h_sub, 2.5, 2.0);
+for (int k = 0; k < 6; ++k) {
+    man->FillNtupleIColumn(nt_sub, 0, k * 3);
+    man->AddNtupleRow(nt_sub);
+}
+man->Write();
+man->CloseFile();
+```
+
+**Reading with `oxyroot` (Rust):**
 
 ```rust,no_run
 use oxyroot::RootFile;
