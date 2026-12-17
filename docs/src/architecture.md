@@ -24,3 +24,4 @@ Every release and CI pipeline runs:
 - Pure-Rust unit tests (`cargo test -p oxyroot --lib`) and doctests (`cargo test -p oxyroot --doc --all-features`)
 - Format, `clippy -D warnings`, `RUSTFLAGS="-D warnings" cargo check`, and `RUSTDOCFLAGS="-D warnings" cargo doc`
 - Differential read/write integration tests against real C++ ROOT builds (ROOT 6.26, 6.28, 6.30, 6.32, and 6.40), verifying byte-level and semantic round-trips in both directions (`ROOT -> oxyroot` and `oxyroot -> ROOT`) across all compression codecs.
+- Differential read integration tests against **Geant4 11.5.0** (`carlomt/geant4:11.5.0`, [`oxyroot/tests/107_geant4_io.rs`](https://github.com/m-dupont/oxyroot/blob/master/oxyroot/tests/107_geant4_io.rs) and standalone C++ generators in [`oxyroot/tests/107_geant4_io/`](https://github.com/m-dupont/oxyroot/tree/master/oxyroot/tests/107_geant4_io)), covering column-wise & row-wise ntuples, `TH1D` histograms, and subdirectories.

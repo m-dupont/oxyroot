@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/oxyroot.svg)](https://crates.io/crates/oxyroot)
 [![Documentation](https://docs.rs/oxyroot/badge.svg)](https://docs.rs/oxyroot)
 
-A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files (tested against ROOT 6.26–6.40 and Geant4 `g4tools`).
+A pure-Rust library for reading and writing CERN [`.root`](https://root.cern/) binary files (tested in CI against ROOT 6.26–6.40 and Geant4 11.5.0 `G4AnalysisManager` / `g4tools`).
 
 Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the `.root` binary layer and [uproot](https://github.com/scikit-hep/uproot5) (Python) for the ergonomic branch/iterator and 0-based histogram interface.
 
@@ -122,6 +122,7 @@ cargo run -p oxyroot --all-features --example histograms_th1d
 ```
 
 - **Examples directory**: [`oxyroot/examples/`](oxyroot/examples/)
+- **Geant4 User Guide**: [Reading Geant4 Files](docs/src/geant4.md) (column-wise & row-wise ntuples, `TH1D`, subdirectories)
 - **User Guide (mdBook)**: [m-dupont.github.io/oxyroot](https://m-dupont.github.io/oxyroot/) (source: [`docs/src/SUMMARY.md`](docs/src/SUMMARY.md))
 - **API Reference**: [docs.rs/oxyroot](https://docs.rs/oxyroot)
 
