@@ -182,6 +182,11 @@ impl TDirectoryFile {
     pub fn read_dir_info(file: &mut RootFile) -> Result<TDirectoryFile> {
         let nbytesname = file.n_bytes_name() as i64;
         let nbytes = nbytesname as u64 + TDirectoryFile::record_size(file.version()) as u64;
+        let min_dir_record = if file.version() >= 40000 {
+            42u64
+        } else {
+            30u64
+        };
         let begin = file.begin() as u64;
 
         trace!(
@@ -191,11 +196,12 @@ impl TDirectoryFile {
             begin + nbytes
         );
 
-        if (nbytes + begin) > (file.end() as u64) {
+        if (nbytesname as u64 + min_dir_record + begin) > (file.end() as u64) {
             return Err(crate::riofs::error::Error::FileHasAnIncorrectHeaderLength);
         }
 
-        let data = file.read_at(begin, nbytes)?;
+        let read_len = nbytes.min((file.end() as u64) - begin);
+        let data = file.read_at(begin, read_len)?;
         let nbytesname = nbytesname as usize;
 
         let mut r = RBuffer::new(&data[nbytesname..], 0);
@@ -460,11 +466,15 @@ impl Unmarshaler for TDirectoryFile {
             r.read_i32()? as i64
         };
 
-        let _ = r.read_u16()?;
-        let mut uuid: [u8; 16] = [0; 16];
-        // r.read(&mut uuid)?;
-        r.read_array_u8_into(&mut uuid)?;
-        let uuid = Uuid::from_bytes(uuid);
+        let uuid = if version % 1000 >= 2 {
+            let _ = r.read_u16()?;
+            let mut uuid: [u8; 16] = [0; 16];
+            // r.read(&mut uuid)?;
+            r.read_array_u8_into(&mut uuid)?;
+            Uuid::from_bytes(uuid)
+        } else {
+            Uuid::nil()
+        };
 
         self.ctime = ctime;
         self.mtime = mtime;
@@ -533,5 +543,82 @@ impl Marshaler for TDirectoryFile {
         let end = w.pos();
         trace!(";TDirectoryFile.marshal.end:{:?}", end);
         Ok(end - beg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TDirectoryFile;
+    use crate::rbytes::rbuffer::RBuffer;
+    use crate::rbytes::Unmarshaler;
+    use uuid::Uuid;
+
+    #[test]
+    fn tdirectory_v1_big_file_without_uuid_unmarshal() {
+        // 42-byte TDirectory v1 (1001) record as written by Geant4 tools::wroot::directory
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1001i16.to_be_bytes()); // version = 1 + 1000
+        buf.extend_from_slice(&1_700_000_000u32.to_be_bytes()); // ctime
+        buf.extend_from_slice(&1_700_000_001u32.to_be_bytes()); // mtime
+        buf.extend_from_slice(&120i32.to_be_bytes()); // n_bytes_keys
+        buf.extend_from_slice(&50i32.to_be_bytes()); // n_bytes_name
+        buf.extend_from_slice(&100i64.to_be_bytes()); // seek_dir
+        buf.extend_from_slice(&64i64.to_be_bytes()); // seek_parent
+        buf.extend_from_slice(&200i64.to_be_bytes()); // seek_keys
+        assert_eq!(buf.len(), 42);
+
+        let mut dir = TDirectoryFile::default();
+        let mut r = RBuffer::new(&buf, 0);
+        dir.unmarshal(&mut r).unwrap();
+        assert_eq!(r.len(), 0);
+        assert_eq!(dir.dir().rvers, 1001);
+        assert_eq!(dir.n_bytes_name, 50);
+        assert_eq!(dir.seek_dir, 100);
+        assert_eq!(dir.seek_parent, 64);
+        assert_eq!(dir.seek_keys, 200);
+        assert_eq!(dir.dir()._uuid, Uuid::nil());
+    }
+
+    #[test]
+    fn tdirectory_v1_small_file_without_uuid_unmarshal() {
+        // 30-byte TDirectory v1 (small file, 32-bit seeks, no UUID)
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1i16.to_be_bytes()); // version = 1
+        buf.extend_from_slice(&1_700_000_000u32.to_be_bytes()); // ctime
+        buf.extend_from_slice(&1_700_000_001u32.to_be_bytes()); // mtime
+        buf.extend_from_slice(&88i32.to_be_bytes()); // n_bytes_keys
+        buf.extend_from_slice(&44i32.to_be_bytes()); // n_bytes_name
+        buf.extend_from_slice(&128i32.to_be_bytes()); // seek_dir
+        buf.extend_from_slice(&64i32.to_be_bytes()); // seek_parent
+        buf.extend_from_slice(&256i32.to_be_bytes()); // seek_keys
+        assert_eq!(buf.len(), 30);
+
+        let mut dir = TDirectoryFile::default();
+        let mut r = RBuffer::new(&buf, 0);
+        dir.unmarshal(&mut r).unwrap();
+        assert_eq!(r.len(), 0);
+        assert_eq!(dir.dir().rvers, 1);
+        assert_eq!(dir.seek_dir, 128);
+        assert_eq!(dir.seek_parent, 64);
+        assert_eq!(dir.seek_keys, 256);
+        assert_eq!(dir.dir()._uuid, Uuid::nil());
+    }
+
+    #[test]
+    fn tdirectory_v5_truncated_missing_uuid_returns_error() {
+        // v5 (1005) expects 18 bytes of TUUID after seek_keys and must reject truncated input
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&1005i16.to_be_bytes());
+        buf.extend_from_slice(&0u32.to_be_bytes());
+        buf.extend_from_slice(&0u32.to_be_bytes());
+        buf.extend_from_slice(&0i32.to_be_bytes());
+        buf.extend_from_slice(&0i32.to_be_bytes());
+        buf.extend_from_slice(&100i64.to_be_bytes());
+        buf.extend_from_slice(&64i64.to_be_bytes());
+        buf.extend_from_slice(&200i64.to_be_bytes());
+
+        let mut dir = TDirectoryFile::default();
+        let mut r = RBuffer::new(&buf, 0);
+        assert!(dir.unmarshal(&mut r).is_err());
     }
 }

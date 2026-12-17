@@ -342,3 +342,66 @@ int main() {
 
     Ok(())
 }
+
+#[test]
+#[ignore = "requires Geant4"]
+fn geant4_subdirectories_histos_and_ntuples() -> Result<()> {
+    let guard = TempDirGuard::new("subdirs")?;
+    let cpp = r#"
+#include "G4AnalysisManager.hh"
+
+int main() {
+    auto* man = G4AnalysisManager::Instance();
+    man->SetDefaultFileType("root");
+    man->SetCompressionLevel(1);
+    man->SetHistoDirectoryName("histos");
+    man->SetNtupleDirectoryName("ntuples");
+
+    const G4int h_sub = man->CreateH1("h_sub", "Subdir histo", 3, 0.0, 3.0);
+
+    const G4int nt_sub = man->CreateNtuple("nt_sub", "Subdir ntuple");
+    man->CreateNtupleIColumn(nt_sub, "i");
+    man->CreateNtupleDColumn(nt_sub, "d");
+    man->FinishNtuple(nt_sub);
+
+    if (!man->OpenFile("subdirs.root")) return 1;
+
+    man->FillH1(h_sub, 0.5);
+    man->FillH1(h_sub, 2.5, 2.0);
+
+    for (int k = 0; k < 6; ++k) {
+        man->FillNtupleIColumn(nt_sub, 0, k * 3);
+        man->FillNtupleDColumn(nt_sub, 1, static_cast<double>(k) * 0.5);
+        man->AddNtupleRow(nt_sub);
+    }
+
+    if (!man->Write()) return 2;
+    if (!man->CloseFile()) return 3;
+    return 0;
+}
+"#;
+    run_geant4_program(guard.path(), "gen_subdirs", cpp)?;
+
+    let mut file = RootFile::open(guard.path().join("subdirs.root"))?;
+
+    {
+        let histos_dir = file.dir("histos")?;
+        assert!(histos_dir.keys_name().contains(&"h_sub"));
+        let ntuples_dir = file.dir("ntuples")?;
+        assert!(ntuples_dir.keys_name().contains(&"nt_sub"));
+    }
+
+    let h = file.get_th1d("histos/h_sub")?;
+    assert_eq!(h.nbins(), 3);
+    assert_eq!(h.values(), &[1.0, 0.0, 2.0]);
+    assert_eq!(h.entries(), 2.0);
+
+    let tree = file.get_tree("ntuples/nt_sub")?;
+    assert_eq!(tree.entries(), 6);
+    let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
+    let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
+    assert_eq!(vi, vec![0, 3, 6, 9, 12, 15]);
+    assert_eq!(vd, vec![0.0, 0.5, 1.0, 1.5, 2.0, 2.5]);
+
+    Ok(())
+}
