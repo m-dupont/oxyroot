@@ -73,7 +73,7 @@ jobs:
       - name: Unit tests
         run: cargo test -p oxyroot ${{ matrix.flags }} --lib
       - name: Integration tests (no ROOT)
-        run: cargo test -p oxyroot ${{ matrix.flags }} --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+        run: cargo test -p oxyroot ${{ matrix.flags }} --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge --test 6_from_geant4
 
   nightly:
     name: Build & Test (nightly)
@@ -92,7 +92,7 @@ jobs:
       - name: Unit & non-ROOT integration tests
         run: |
           cargo test --workspace --all-features --lib
-          cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+          cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge --test 6_from_geant4
 
   test_with_root:
     name: Full tests (${{ matrix.name }})
@@ -143,3 +143,34 @@ jobs:
           root --version
           cargo test --workspace -- --nocapture
           cargo test --workspace --all-features -- --nocapture
+
+  test_with_geant4:
+    name: Geant4 tests (11.5.0)
+    runs-on: ubuntu-24.04
+    container: carlomt/geant4:11.5.0
+    env:
+      CARGO_HOME: ${{ github.workspace }}/.cargo
+      RUSTUP_HOME: ${{ github.workspace }}/.rustup
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: geant4-11.5.0
+      - name: Install build & Rust toolchain dependencies
+        shell: bash
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+          fi
+          echo "${CARGO_HOME}/bin" >> "$GITHUB_PATH"
+      - name: Run Geant4 integration tests
+        shell: bash
+        run: |
+          if [ -f /opt/geant4/bin/geant4.sh ]; then source /opt/geant4/bin/geant4.sh; fi
+          g++ --version
+          geant4-config --version
+          rustc --version
+          cargo test -p oxyroot --test 107_geant4_io -- --ignored --nocapture
+          cargo test -p oxyroot --all-features --test 107_geant4_io -- --ignored --nocapture

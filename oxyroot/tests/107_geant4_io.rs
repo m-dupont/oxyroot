@@ -1,0 +1,277 @@
+//! Differential tests against real Geant4 (`G4AnalysisManager` / `g4tools`).
+//!
+//! Marked `#[ignore = "requires Geant4"]` because Geant4 is not installed in
+//! standard Rust/ROOT CI containers. Executed explicitly in the Geant4 CI job
+//! (`carlomt/geant4:11.5.0`) via:
+//! `cargo test -p oxyroot --all-features --test 107_geant4_io -- --ignored`
+
+use anyhow::{anyhow, Context, Result};
+use oxyroot::RootFile;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+struct TempDirGuard {
+    dir: PathBuf,
+}
+
+impl TempDirGuard {
+    fn new(name: &str) -> Result<Self> {
+        let dir = PathBuf::from(format!("/tmp/rust/geant4_{}_{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir)?;
+        Ok(Self { dir })
+    }
+
+    fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn find_geant4_config() -> PathBuf {
+    if let Ok(output) = Command::new("which").arg("geant4-config").output() {
+        if output.status.success() {
+            let p = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !p.is_empty() {
+                return PathBuf::from(p);
+            }
+        }
+    }
+    PathBuf::from("/opt/geant4/bin/geant4-config")
+}
+
+fn query_geant4_config(config_bin: &Path, arg: &str) -> Result<String> {
+    let out = Command::new(config_bin)
+        .arg(arg)
+        .output()
+        .with_context(|| format!("failed to invoke `{}` with {arg}", config_bin.display()))?;
+    if !out.status.success() {
+        return Err(anyhow!(
+            "`{} {arg}` failed (status {:?}): {}",
+            config_bin.display(),
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn run_geant4_program(dir: &Path, name: &str, cpp_source: &str) -> Result<()> {
+    let config_bin = find_geant4_config();
+    let cflags = query_geant4_config(&config_bin, "--cflags")?;
+    let libs = query_geant4_config(&config_bin, "--libs")?;
+    let prefix = query_geant4_config(&config_bin, "--prefix")?;
+
+    let src_path = dir.join(format!("{name}.cc"));
+    let bin_path = dir.join(name);
+    fs::write(&src_path, cpp_source)?;
+
+    let mut compile_cmd = Command::new("g++");
+    compile_cmd.arg("-std=c++17");
+    for flag in cflags.split_whitespace() {
+        compile_cmd.arg(flag);
+    }
+    compile_cmd.arg(&src_path);
+    for flag in libs.split_whitespace() {
+        compile_cmd.arg(flag);
+    }
+    compile_cmd.arg(format!("-Wl,-rpath,{prefix}/lib"));
+    compile_cmd.arg(format!("-Wl,-rpath,{prefix}/lib64"));
+    compile_cmd.arg("-o").arg(&bin_path);
+
+    let compile_out = compile_cmd
+        .output()
+        .with_context(|| format!("failed to invoke g++ for {name}"))?;
+    if !compile_out.status.success() {
+        return Err(anyhow!(
+            "g++ compilation failed for {name} (status {:?})\nstdout:\n{}\nstderr:\n{}",
+            compile_out.status.code(),
+            String::from_utf8_lossy(&compile_out.stdout),
+            String::from_utf8_lossy(&compile_out.stderr)
+        ));
+    }
+
+    let mut ld_paths = format!("{prefix}/lib:{prefix}/lib64");
+    if let Ok(existing) = std::env::var("LD_LIBRARY_PATH") {
+        if !existing.is_empty() {
+            ld_paths.push(':');
+            ld_paths.push_str(&existing);
+        }
+    }
+
+    let run_out = Command::new(&bin_path)
+        .current_dir(dir)
+        .env("LD_LIBRARY_PATH", ld_paths)
+        .output()
+        .with_context(|| format!("failed to execute {}", bin_path.display()))?;
+    if !run_out.status.success() {
+        return Err(anyhow!(
+            "Geant4 binary {name} failed (status {:?})\nstdout:\n{}\nstderr:\n{}",
+            run_out.status.code(),
+            String::from_utf8_lossy(&run_out.stdout),
+            String::from_utf8_lossy(&run_out.stderr)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Geant4"]
+fn geant4_column_wise_ntuple_single_and_multi_basket() -> Result<()> {
+    let guard = TempDirGuard::new("col_wise")?;
+    let cpp = r#"
+#include "G4AnalysisManager.hh"
+#include <string>
+#include <vector>
+
+int main() {
+    auto* man = G4AnalysisManager::Instance();
+    man->SetDefaultFileType("root");
+    man->SetCompressionLevel(1);
+    man->SetBasketSize(256);
+
+    std::vector<int> vi_small;
+    std::vector<double> vd_small;
+    std::vector<std::string> vs_small;
+
+    const G4int nt_small = man->CreateNtuple("nt_small", "Small col-wise");
+    man->CreateNtupleIColumn(nt_small, "i");
+    man->CreateNtupleFColumn(nt_small, "f");
+    man->CreateNtupleDColumn(nt_small, "d");
+    man->CreateNtupleSColumn(nt_small, "s");
+    man->CreateNtupleIColumn(nt_small, "vi", vi_small);
+    man->CreateNtupleDColumn(nt_small, "vd", vd_small);
+    man->CreateNtupleSColumn(nt_small, "vs", vs_small);
+    man->FinishNtuple(nt_small);
+
+    std::vector<int> vi_multi;
+    std::vector<double> vd_multi;
+    std::vector<std::string> vs_multi;
+
+    const G4int nt_multi = man->CreateNtuple("nt_multi", "Multi-basket col-wise");
+    man->CreateNtupleIColumn(nt_multi, "i");
+    man->CreateNtupleFColumn(nt_multi, "f");
+    man->CreateNtupleDColumn(nt_multi, "d");
+    man->CreateNtupleSColumn(nt_multi, "s");
+    man->CreateNtupleIColumn(nt_multi, "vi", vi_multi);
+    man->CreateNtupleDColumn(nt_multi, "vd", vd_multi);
+    man->CreateNtupleSColumn(nt_multi, "vs", vs_multi);
+    man->FinishNtuple(nt_multi);
+
+    if (!man->OpenFile("col_wise.root")) return 1;
+
+    for (int k = 0; k < 5; ++k) {
+        man->FillNtupleIColumn(nt_small, 0, k * 10);
+        man->FillNtupleFColumn(nt_small, 1, static_cast<float>(k) + 0.25f);
+        man->FillNtupleDColumn(nt_small, 2, static_cast<double>(k) * 1.5);
+        man->FillNtupleSColumn(nt_small, 3, "small_" + std::to_string(k));
+        vi_small = {k, k + 1};
+        vd_small = {static_cast<double>(k), static_cast<double>(k) + 0.5};
+        vs_small = {"a" + std::to_string(k), "b" + std::to_string(k)};
+        man->AddNtupleRow(nt_small);
+    }
+
+    for (int k = 0; k < 120; ++k) {
+        man->FillNtupleIColumn(nt_multi, 0, k);
+        man->FillNtupleFColumn(nt_multi, 1, static_cast<float>(k) * 0.5f);
+        man->FillNtupleDColumn(nt_multi, 2, static_cast<double>(k) * 2.25);
+        man->FillNtupleSColumn(nt_multi, 3, "row_" + std::to_string(k));
+        vi_multi.clear();
+        vd_multi.clear();
+        vs_multi.clear();
+        for (int j = 0; j < (k % 4); ++j) {
+            vi_multi.push_back(k * 10 + j);
+            vd_multi.push_back(static_cast<double>(k) + 0.1 * j);
+            vs_multi.push_back("e" + std::to_string(j));
+        }
+        man->AddNtupleRow(nt_multi);
+    }
+
+    if (!man->Write()) return 2;
+    if (!man->CloseFile()) return 3;
+    return 0;
+}
+"#;
+    run_geant4_program(guard.path(), "gen_col_wise", cpp)?;
+
+    let mut file = RootFile::open(guard.path().join("col_wise.root"))?;
+
+    // Single embedded basket ntuple
+    {
+        let tree = file.get_tree("nt_small")?;
+        assert_eq!(tree.entries(), 5);
+        let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
+        let vf: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
+        let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
+        let vs: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
+        let vvi: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
+        let vvd: Vec<Vec<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
+        let vvs: Vec<String> = tree.branch("vs").unwrap().as_iter()?.collect();
+
+        assert_eq!(vi, vec![0, 10, 20, 30, 40]);
+        assert_eq!(vf, vec![0.25, 1.25, 2.25, 3.25, 4.25]);
+        assert_eq!(vd, vec![0.0, 1.5, 3.0, 4.5, 6.0]);
+        assert_eq!(
+            vs,
+            vec!["small_0", "small_1", "small_2", "small_3", "small_4"]
+        );
+        assert_eq!(
+            vvi,
+            vec![vec![0, 1], vec![1, 2], vec![2, 3], vec![3, 4], vec![4, 5]]
+        );
+        assert_eq!(
+            vvd,
+            vec![
+                vec![0.0, 0.5],
+                vec![1.0, 1.5],
+                vec![2.0, 2.5],
+                vec![3.0, 3.5],
+                vec![4.0, 4.5]
+            ]
+        );
+        assert_eq!(vvs, vec!["a0\nb0", "a1\nb1", "a2\nb2", "a3\nb3", "a4\nb4"]);
+    }
+
+    // Multi-basket column-wise ntuple: verify exact ordering across all columns
+    {
+        let tree = file.get_tree("nt_multi")?;
+        assert_eq!(tree.entries(), 120);
+        let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
+        let vf: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
+        let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
+        let vs: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
+        let vvi: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
+        let vvd: Vec<Vec<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
+        let vvs: Vec<String> = tree.branch("vs").unwrap().as_iter()?.collect();
+
+        assert_eq!(vi.len(), 120);
+        for k in 0..120 {
+            let expected_len = k % 4;
+            assert_eq!(vi[k], k as i32, "i mismatch at row {k}");
+            assert_eq!(vf[k], (k as f32) * 0.5, "f mismatch at row {k}");
+            assert_eq!(vd[k], (k as f64) * 2.25, "d mismatch at row {k}");
+            assert_eq!(vs[k], format!("row_{k}"), "s mismatch at row {k}");
+
+            let exp_vi: Vec<i32> = (0..expected_len).map(|j| (k * 10 + j) as i32).collect();
+            let exp_vd: Vec<f64> = (0..expected_len)
+                .map(|j| (k as f64) + 0.1 * (j as f64))
+                .collect();
+            let exp_vs: String = (0..expected_len)
+                .map(|j| format!("e{j}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+
+            assert_eq!(vvi[k], exp_vi, "vi mismatch at row {k}");
+            assert_eq!(vvd[k], exp_vd, "vd mismatch at row {k}");
+            assert_eq!(vvs[k], exp_vs, "vs mismatch at row {k}");
+        }
+    }
+
+    Ok(())
+}

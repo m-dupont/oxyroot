@@ -87,7 +87,7 @@ test_rust-latest:
   script:
     - *install_cmake
     - cargo test -p oxyroot $FEATURE_FLAGS --lib
-    - cargo test -p oxyroot $FEATURE_FLAGS --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+    - cargo test -p oxyroot $FEATURE_FLAGS --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge --test 6_from_geant4
 
 test_rust-nightly:
   stage: test
@@ -98,7 +98,7 @@ test_rust-nightly:
   script:
     - *install_cmake
     - cargo test --workspace --all-features --lib
-    - cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge
+    - cargo test --all-features --verbose --test 3_stl_containers --test 2_from_uproot --test 4_huge --test 6_from_geant4
   allow_failure: true
 
 .test_full_debian13_template: &test_full_debian13_template
@@ -163,6 +163,29 @@ test_full_nightly:
     RUSTUP_TOOLCHAIN: nightly
     ROOT_VERSION: "https://root.cern/download/root_v6.40.06.Linux-debian13-x86_64-gcc14.2.tar.gz"
   allow_failure: true
+
+test_geant4:
+  stage: test_full
+  image:
+    name: carlomt/geant4:11.5.0
+    entrypoint: [""]
+  variables:
+    RUSTUP_HOME: $CI_PROJECT_DIR/.rustup
+  <<: *cargo_cache
+  script:
+    - cat /etc/os-release
+    - if [ -f /opt/geant4/bin/geant4.sh ]; then source /opt/geant4/bin/geant4.sh; fi
+    - apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl ca-certificates
+    - g++ --version
+    - geant4-config --version
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - |
+      if ! command -v cargo >/dev/null 2>&1; then
+        curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.100.0
+      fi
+    - rustc --version
+    - cargo test -p oxyroot --test 107_geant4_io -- --ignored --nocapture
+    - cargo test -p oxyroot --all-features --test 107_geant4_io -- --ignored --nocapture
 
 pages:
   stage: pages

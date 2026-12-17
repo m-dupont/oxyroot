@@ -288,7 +288,7 @@ impl TBranch {
             });
         match embedded_basket {
             None => Box::new(ret),
-            Some(before) => Box::new(before.chain(ret)),
+            Some(after) => Box::new(ret.chain(after)),
         }
     }
 
