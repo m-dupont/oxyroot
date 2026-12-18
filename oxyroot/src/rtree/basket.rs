@@ -41,12 +41,14 @@ impl Named for Basket {
     }
 }
 
-impl From<Box<dyn FactoryItemRead>> for Basket {
-    fn from(f: Box<dyn FactoryItemRead>) -> Self {
-        if let Ok(b) = f.downcast::<Basket>() {
-            return *b;
-        }
-        panic!("expecting Basket")
+impl TryFrom<Box<dyn FactoryItemRead>> for Basket {
+    type Error = crate::rbytes::Error;
+
+    fn try_from(obj: Box<dyn FactoryItemRead>) -> crate::rbytes::Result<Self> {
+        let cls = obj.class().to_string();
+        obj.downcast::<Basket>()
+            .map(|b| *b)
+            .map_err(|_| crate::rbytes::Error::Misc(format!("expected TBasket, got `{cls}`")))
     }
 }
 
@@ -447,6 +449,29 @@ mod tests {
         assert!(
             matches!(err, Error::Misc(_)),
             "expected Error::Misc, got {err:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod try_from_tests {
+    use super::Basket;
+    use crate::rtypes::FactoryItemRead;
+
+    /// A `TNamed` factory object is not a `TBasket`: `Basket::try_from`
+    /// must return `Err(Error::Misc(_))` mentioning the actual class, never
+    /// `panic!("expecting Basket")`.
+    #[test]
+    fn basket_try_from_wrong_class_returns_error() {
+        let obj: Box<dyn FactoryItemRead> = Box::new(crate::rbase::Named::default());
+        let err = Basket::try_from(obj).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("TNamed"),
+            "unexpected error message: {err}"
         );
     }
 }

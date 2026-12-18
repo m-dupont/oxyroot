@@ -291,20 +291,61 @@ impl From<Leaf> for TLeaf {
     }
 }
 
-impl From<Box<dyn FactoryItemRead>> for Leaf {
-    fn from(obj: Box<dyn FactoryItemRead>) -> Self {
-        match obj.class() {
-            "TLeaf" => Leaf::Base(*obj.downcast::<TLeaf>().unwrap()),
-            "TLeafI" => Leaf::I(*obj.downcast::<LeafI>().unwrap()),
-            "TLeafS" => Leaf::S(*obj.downcast::<LeafS>().unwrap()),
-            "TLeafF" => Leaf::F(*obj.downcast::<LeafF>().unwrap()),
-            "TLeafD" => Leaf::D(*obj.downcast::<LeafD>().unwrap()),
-            "TLeafB" => Leaf::B(*obj.downcast::<LeafB>().unwrap()),
-            "TLeafL" => Leaf::L(*obj.downcast::<LeafL>().unwrap()),
-            "TLeafO" => Leaf::O(*obj.downcast::<LeafO>().unwrap()),
-            "TLeafC" => Leaf::C(*obj.downcast::<LeafC>().unwrap()),
-            "TLeafElement" => Leaf::Element(*obj.downcast::<LeafElement>().unwrap()),
-            &_ => todo!("Implement {}", obj.class()),
+/// Error returned when a factory object reports a `TLeaf*` class name but
+/// cannot be downcast to the matching oxyroot leaf variant.
+fn leaf_downcast_err(class: &str) -> String {
+    format!("failed to downcast `{class}` factory object to its TLeaf variant")
+}
+
+impl TryFrom<Box<dyn FactoryItemRead>> for Leaf {
+    type Error = crate::rbytes::Error;
+
+    fn try_from(obj: Box<dyn FactoryItemRead>) -> crate::rbytes::Result<Self> {
+        let cls = obj.class().to_string();
+        match cls.as_str() {
+            "TLeaf" => obj
+                .downcast::<TLeaf>()
+                .map(|o| Leaf::Base(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafI" => obj
+                .downcast::<LeafI>()
+                .map(|o| Leaf::I(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafS" => obj
+                .downcast::<LeafS>()
+                .map(|o| Leaf::S(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafF" => obj
+                .downcast::<LeafF>()
+                .map(|o| Leaf::F(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafD" => obj
+                .downcast::<LeafD>()
+                .map(|o| Leaf::D(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafB" => obj
+                .downcast::<LeafB>()
+                .map(|o| Leaf::B(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafL" => obj
+                .downcast::<LeafL>()
+                .map(|o| Leaf::L(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafO" => obj
+                .downcast::<LeafO>()
+                .map(|o| Leaf::O(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafC" => obj
+                .downcast::<LeafC>()
+                .map(|o| Leaf::C(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            "TLeafElement" => obj
+                .downcast::<LeafElement>()
+                .map(|o| Leaf::Element(*o))
+                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+            other => Err(crate::rbytes::Error::Misc(format!(
+                "unsupported leaf class `{other}` (expected a TLeaf* class)"
+            ))),
         }
     }
 }
@@ -884,6 +925,29 @@ mod tests {
         assert!(
             matches!(err, crate::rbytes::Error::Misc(_)),
             "expected Error::Misc, got {err:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod try_from_tests {
+    use super::Leaf;
+    use crate::rtypes::FactoryItemRead;
+
+    /// A `TNamed` factory object is not a `TLeaf*`: `Leaf::try_from` must
+    /// return `Err(Error::Misc(_))` mentioning the actual class, never
+    /// `todo!()`.
+    #[test]
+    fn leaf_try_from_wrong_class_returns_error() {
+        let obj: Box<dyn FactoryItemRead> = Box::new(crate::rbase::Named::default());
+        let err = Leaf::try_from(obj).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("TNamed"),
+            "unexpected error message: {err}"
         );
     }
 }

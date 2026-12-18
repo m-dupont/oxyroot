@@ -785,8 +785,8 @@ impl Unmarshaler for TBranch {
                     self.leaves = leaves
                         .take_objs()
                         .into_iter()
-                        .map(|obj| obj.into())
-                        .collect();
+                        .map(Leaf::try_from)
+                        .collect::<Result<Vec<_>, _>>()?;
                 }
 
                 for leaf in self.leaves.iter() {
@@ -801,8 +801,8 @@ impl Unmarshaler for TBranch {
                         baskets
                             .take_objs()
                             .into_iter()
-                            .map(|obj| obj.into())
-                            .collect(),
+                            .map(Basket::try_from)
+                            .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
             }
@@ -904,8 +904,8 @@ impl Unmarshaler for TBranch {
                     self.leaves = leaves
                         .take_objs()
                         .into_iter()
-                        .map(|obj| obj.into())
-                        .collect();
+                        .map(Leaf::try_from)
+                        .collect::<Result<Vec<_>, _>>()?;
                 }
             }
 
@@ -922,8 +922,8 @@ impl Unmarshaler for TBranch {
                         baskets
                             .take_objs()
                             .into_iter()
-                            .map(|obj| obj.into())
-                            .collect(),
+                            .map(Basket::try_from)
+                            .collect::<Result<Vec<_>, _>>()?,
                     );
                 }
             }
