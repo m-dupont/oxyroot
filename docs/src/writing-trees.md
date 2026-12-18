@@ -100,9 +100,40 @@ Supported field types inside `#[derive(Marshaler)]`:
 - `Vec<T>` (including `Vec<String>` and `Vec<bool>`)
 - Nested structs that also derive/implement `Marshaler`, as well as `[Inner; N]` and `Vec<Inner>`
 
+## Writing Custom Structs as Split (Columnar) Branches (`new_branch_with_split`)
+
+`WriterTree::new_branch_with_split(name, events, split_level)` writes a flat custom struct as ROOT's split columnar layout: a parent `TBranchElement` plus one child `TBranchElement` and `TLeafElement` (with independent baskets) per struct field. The output matches ROOT's own split writing (verified against ROOT 6.32/6.40): readable both by whole-struct `SetBranchAddress`-style access (child branches reference the class `TStreamerInfo`) and by direct columnar access (`tree.branch("id")`, `tree.branch("pos[3]")`).
+
+```rust,no_run
+use oxyroot::{Marshaler, RootFile, WriterTree};
+
+#[derive(Marshaler)]
+struct Hit {
+    id: i32,
+    energy: f32,
+    pos: [f32; 3],
+}
+
+let mut file = RootFile::create("/tmp/split.root")?;
+let mut tree = WriterTree::new("T");
+let hits: Vec<Hit> = vec![Hit { id: 1, energy: 2.5, pos: [1.0, 2.0, 3.0] }];
+// `split_level >= 1` enables split writing; `<= 0` delegates to the
+// unsplit `new_branch` behaviour.
+tree.new_branch_with_split("hits", hits, 1)?;
+tree.write(&mut file)?;
+file.close()?;
+# Ok::<(), oxyroot::Error>(())
+```
+
+Constraints:
+
+- Only **flat** structs are supported: every field must be a primitive scalar or a 1D fixed-size array `[T; N]` of primitives. `String`, `Vec<T>`, and nested-struct fields return `Err` (no panic, no silent downgrade), as does a non-struct type.
+- Child branch names follow ROOT's `Unroll` convention: a parent named `"hits"` produces bare children (`"id"`, `"pos[3]"`); a parent named `"hits."` (trailing dot) produces dotted children (`"hits.id"`, `"hits.pos[3]"`).
+- Child branches can have more than one basket; the tree's basket size applies per child.
+
 ## Basket Size & Progress Callbacks
 
 - `tree.set_basket_size(64 * 1024)` or `WriterTree::new("T").with_basket_size(...)` configures the basket size for subsequent branches (clamped to ROOT's 100-byte minimum; default `32 * 1024`).
 - `tree.add_callback(Box::new(|state| { ... }))` notifies you before/after each entry and branch via `StateCallBack`.
 
-See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), and [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs).
+See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs), and [`oxyroot/examples/split_struct_marshaler.rs`](../oxyroot/examples/split_struct_marshaler.rs).

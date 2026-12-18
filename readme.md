@@ -33,6 +33,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `T*` (variable-length C array) | `Slice<T>` | — |
 | `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
 | Custom struct (`splitlevel = 0`) | `Branch::get_basket(closure)` | `#[derive(Marshaler)]` (incl. nested structs, `[Inner; N]`, `Vec<Inner>`) |
+| Custom struct, split (columnar, `splitlevel >= 1`) | `tree.branch("child")` (per-field leaf branches) | `WriterTree::new_branch_with_split` (flat structs: primitives + `[T; N]`) |
 
 ### Compression (`Compression` / `RootFile::set_compression`)
 
@@ -88,6 +89,7 @@ println!("entries={}, mean={}, std_dev={}", h.entries(), h.mean(), h.std_dev());
 
 - `#[derive(ReadFromTree)]` / `#[derive(WriteToTree)]`: map multiple branches to/from a Rust struct.
 - `#[derive(Marshaler)]`: serialize a Rust struct (including `String`, `[T; N]`, `Vec<T>`, nested structs) into a single unsplit `TBranchElement` branch with `TStreamerInfo`.
+- `WriterTree::new_branch_with_split`: write a flat custom struct (primitives + `[T; N]` arrays) as a split (columnar) `TBranchElement` hierarchy — a parent branch plus one child branch and independent baskets per field — matching ROOT's own split output (verified against ROOT 6.32/6.40).
 
 See [`oxyroot/examples/derive_tree.rs`](oxyroot/examples/derive_tree.rs) and [`oxyroot/examples/custom_struct_marshaler.rs`](oxyroot/examples/custom_struct_marshaler.rs).
 
@@ -121,7 +123,7 @@ cargo run -p oxyroot --all-features --example custom_struct_marshaler
 cargo run -p oxyroot --all-features --example histograms_th1d
 ```
 
-- **Examples directory**: [`oxyroot/examples/`](oxyroot/examples/)
+- **Examples directory**: [`oxyroot/examples/`](oxyroot/examples/) (incl. [`split_struct_marshaler.rs`](oxyroot/examples/split_struct_marshaler.rs): split columnar writing of a flat custom struct)
 - **Geant4 User Guide**: [Reading Geant4 Files](docs/src/geant4.md) (column-wise & row-wise ntuples, `TH1D`, subdirectories)
 - **User Guide (mdBook)**: [m-dupont.github.io/oxyroot](https://m-dupont.github.io/oxyroot/) (source: [`docs/src/SUMMARY.md`](docs/src/SUMMARY.md))
 - **API Reference**: [docs.rs/oxyroot](https://docs.rs/oxyroot)
