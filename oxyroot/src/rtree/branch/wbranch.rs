@@ -166,11 +166,22 @@ impl<'a> WBranch<'a> {
 
         tbanch.named.title = format!("{}/{}", name, U::root_code());
 
-        let leaf = Leaf::new::<U>(&tbanch);
+        // Lot H5: leaf construction is fallible (`Leaf::try_new`); on failure
+        // the error is deferred through `init_error` (first error wins: an
+        // error already set by the streamer builders below is never
+        // overwritten) and `tbanch.leaves` keeps a `TLeaf::default()`
+        // placeholder so its state stays coherent — `write`/`flush` surface
+        // `init_error` immediately, so the placeholder is never marshalled.
+        let mut init_error: Option<crate::rdict::Error> = None;
+        let leaf = match Leaf::try_new::<U>(&tbanch) {
+            Ok(leaf) => leaf,
+            Err(e) => {
+                init_error.get_or_insert(e);
+                Leaf::Base(TLeaf::default())
+            }
+        };
         trace!("WBranch.new.leaf:{:?}", leaf);
         trace!(";WBranch.new.title:{:?}", tbanch.named.title);
-
-        let mut init_error: Option<crate::rdict::Error> = None;
 
         let branch = match U::kind() {
             MarshallerKind::Primitive => Branch::Base(tbanch),
@@ -188,7 +199,9 @@ impl<'a> WBranch<'a> {
                     Err(e) => {
                         // Defer the error to write/flush: keep an infallible
                         // `new_branch` signature with a placeholder branch.
-                        init_error = Some(e);
+                        // First error wins (never overwrite a leaf-construction
+                        // error already recorded).
+                        init_error.get_or_insert(e);
                         Branch::Base(tbanch)
                     }
                 }
@@ -229,7 +242,9 @@ impl<'a> WBranch<'a> {
                     }
                     Err(e) => {
                         // Defer the error to write/flush (see the Slice arm).
-                        init_error = Some(e);
+                        // First error wins (never overwrite a
+                        // leaf-construction error already recorded).
+                        init_error.get_or_insert(e);
                         Branch::Base(tbanch)
                     }
                 }
@@ -1252,7 +1267,7 @@ mod tests {
     fn make_string_leaf() -> Leaf {
         let mut b = TBranch::new("s".to_string());
         b.named.name = "s".to_string();
-        Leaf::new::<String>(&b)
+        Leaf::try_new::<String>(&b).expect("String leaf must build")
     }
 
     /// `TypedMarshalerIter` must pull items from the underlying iterator, marshal
@@ -1343,7 +1358,8 @@ mod tests {
         let mut iter = TypedMarshalerIter {
             iter: [1i32].iter().copied(),
         };
-        let mut leaf = Leaf::new::<i32>(&TBranch::new("i".to_string()));
+        let mut leaf =
+            Leaf::try_new::<i32>(&TBranch::new("i".to_string())).expect("i32 leaf must build");
         let mut w = WBuffer::new(0);
 
         assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_some());

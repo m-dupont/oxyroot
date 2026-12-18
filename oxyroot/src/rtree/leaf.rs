@@ -70,12 +70,28 @@ impl Named for Leaf {}
 
 impl RVersioner for Leaf {
     fn rversion(&self) -> i16 {
-        todo!()
+        // Lot H5: delegate to each variant's own `RVersioner` implementation
+        // (every TLeaf* subclass carries its own `rvers` constant) instead of
+        // panicking with `todo!()`.
+        match self {
+            Leaf::Base(l) => l.rversion(),
+            Leaf::Element(l) => l.rversion(),
+            Leaf::I(l) => l.rversion(),
+            Leaf::S(l) => l.rversion(),
+            Leaf::D(l) => l.rversion(),
+            Leaf::F(l) => l.rversion(),
+            Leaf::B(l) => l.rversion(),
+            Leaf::L(l) => l.rversion(),
+            Leaf::O(l) => l.rversion(),
+            Leaf::C(l) => l.rversion(),
+        }
     }
 }
 
 impl Leaf {
-    pub(crate) fn new<T: Marshaler>(b: &TBranch) -> Self {
+    pub(crate) fn try_new<T: Marshaler>(
+        b: &TBranch,
+    ) -> core::result::Result<Self, crate::rdict::Error> {
         let tys = type_name::<T>();
 
         trace!(";Leaf.new.typename:{:?}", tys);
@@ -86,8 +102,8 @@ impl Leaf {
             .with_title(b.named.name.clone())
             .with_len(1);
 
-        fn make_leaf(tleaf: TLeaf, tys: &str) -> Leaf {
-            match tys {
+        fn make_leaf(tleaf: TLeaf, tys: &str) -> core::result::Result<Leaf, crate::rdict::Error> {
+            let leaf = match tys {
                 "i32" => Leaf::I(LeafI::new(tleaf)),
                 "u32" => Leaf::I(LeafI::new(tleaf.with_unsigned(true))),
                 "i16" => Leaf::S(LeafS::new(tleaf)),
@@ -100,30 +116,41 @@ impl Leaf {
                 "f64" => Leaf::D(LeafD::new(tleaf)),
                 "bool" => Leaf::O(LeafO::new(tleaf)),
                 "String" => Leaf::C(LeafC::new(tleaf)),
-                _ => unimplemented!("ty = {}", tys),
-            }
+                _ => {
+                    return Err(crate::rdict::Error::Unsupported(format!(
+                        "unsupported leaf Rust type `{tys}`"
+                    )));
+                }
+            };
+            Ok(leaf)
         }
 
         let leaf = match T::kind() {
-            MarshallerKind::Primitive => make_leaf(tleaf, tys),
+            MarshallerKind::Primitive => make_leaf(tleaf, tys)?,
             MarshallerKind::Array { shape, tys: t } => {
-                let mut nelems = 1;
+                let mut nelems: usize = 1;
                 for s in &shape {
-                    nelems *= s;
+                    nelems = nelems.saturating_mul(*s as usize);
                 }
-                let etype = std::mem::size_of::<T>() as i32 / nelems;
+                // Guard against a zero/empty shape (would divide by zero).
+                if nelems == 0 {
+                    return Err(crate::rdict::Error::Unsupported(format!(
+                        "unsupported leaf Rust type `{tys}`: zero-element array shape"
+                    )));
+                }
+                let etype = std::mem::size_of::<T>() as i32 / nelems as i32;
                 trace!(";Leaf.new.nelems:{:?}", nelems);
                 let tleaf = tleaf
-                    .with_len(nelems)
+                    .with_len(nelems as i32)
                     .with_etype(etype)
                     .with_title(format!("{}[{}]", b.named.name, nelems));
-                make_leaf(tleaf, &t)
+                make_leaf(tleaf, &t)?
             }
             MarshallerKind::Slice { .. } => {
                 let tleaf = tleaf.with_etype(0);
                 Leaf::Element(LeafElement::new(tleaf))
             }
-            MarshallerKind::String => make_leaf(tleaf, "String"),
+            MarshallerKind::String => make_leaf(tleaf, "String")?,
             // A flat custom struct is written as ONE unsplit TBranchElement
             // entry whose payload is the bare raw member sequence, exactly as
             // ROOT's `TBranchElement::FillLeavesMember` writes it for a
@@ -146,7 +173,7 @@ impl Leaf {
 
         trace!(";Leaf.new.leaf:{:?}", leaf);
 
-        leaf
+        Ok(leaf)
     }
 
     pub(crate) fn tleaf(&self) -> &TLeaf {
@@ -183,25 +210,29 @@ impl Leaf {
     }
 
     pub fn type_name(&self) -> Option<&str> {
+        // Lot H5: read the `unsigned` flag directly from the inner `TLeaf`
+        // (these arms never match `Leaf::Base` / `Leaf::Element`, for which
+        // `unsigned()` returns `None`), instead of `.unwrap()`-ing the
+        // `Option`.
         match self {
             Leaf::Base(_) => None,
             Leaf::Element(_) => None,
 
-            Leaf::I(_) => Some(match self.unsigned().unwrap() {
+            Leaf::I(_) => Some(match self.tleaf().unsigned {
                 true => "uint32_t",
                 false => "int32_t",
             }),
-            Leaf::S(_) => Some(match self.unsigned().unwrap() {
+            Leaf::S(_) => Some(match self.tleaf().unsigned {
                 true => "uint16_t",
                 false => "int16_t",
             }),
             Leaf::D(_) => Some("double"),
             Leaf::F(_) => Some("float"),
-            Leaf::B(_) => Some(match self.unsigned().unwrap() {
+            Leaf::B(_) => Some(match self.tleaf().unsigned {
                 true => "uint8_t",
                 false => "int8_t",
             }),
-            Leaf::L(_) => Some(match self.unsigned().unwrap() {
+            Leaf::L(_) => Some(match self.tleaf().unsigned {
                 true => "uint64_t",
                 false => "int64_t",
             }),
@@ -618,8 +649,6 @@ impl Unmarshaler for LeafC {
         r.check_header(&hdr)?;
 
         Ok(())
-
-        // todo!()
     }
 }
 
@@ -710,8 +739,6 @@ macro_rules! make_tleaf_variant {
                 r.check_header(&hdr)?;
 
                 Ok(())
-
-                // todo!()
             }
         }
 
@@ -830,8 +857,6 @@ impl Unmarshaler for LeafElement {
         r.check_header(&hdr)?;
 
         Ok(())
-
-        // todo!()
     }
 }
 
@@ -858,6 +883,149 @@ factory_all_for_register_impl!(LeafElement, "TLeafElement");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lot H5: `Leaf::rversion` used to hit `todo!()`: it must delegate to
+    /// each variant's `RVersioner` implementation without panicking.
+    #[test]
+    fn leaf_rversion_delegates_to_variants() {
+        use crate::rbytes::RVersioner;
+
+        assert_eq!(Leaf::Base(TLeaf::default()).rversion(), crate::rvers::Leaf);
+        assert_eq!(
+            Leaf::Element(LeafElement::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafElement
+        );
+        assert_eq!(
+            Leaf::I(LeafI::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafI
+        );
+        assert_eq!(
+            Leaf::S(LeafS::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafS
+        );
+        assert_eq!(
+            Leaf::L(LeafL::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafL
+        );
+        assert_eq!(
+            Leaf::B(LeafB::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafB
+        );
+        assert_eq!(
+            Leaf::D(LeafD::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafD
+        );
+        assert_eq!(
+            Leaf::F(LeafF::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafF
+        );
+        assert_eq!(
+            Leaf::O(LeafO::new(TLeaf::default())).rversion(),
+            crate::rvers::LeafO
+        );
+        assert_eq!(
+            Leaf::C(LeafC::new(TLeaf::default())).rversion(),
+            crate::rvers::LEAF_C
+        );
+    }
+
+    /// Lot H5: `Leaf::type_name` used to `.unwrap()` the `Option<bool>` from
+    /// `unsigned()`: it must work for signed and unsigned variants without
+    /// panicking.
+    #[test]
+    fn leaf_type_name_signed_and_unsigned() {
+        assert_eq!(
+            Leaf::I(LeafI::new(TLeaf::default())).type_name(),
+            Some("int32_t")
+        );
+        assert_eq!(
+            Leaf::I(LeafI::new(TLeaf::default().with_unsigned(true))).type_name(),
+            Some("uint32_t")
+        );
+        assert_eq!(
+            Leaf::S(LeafS::new(TLeaf::default())).type_name(),
+            Some("int16_t")
+        );
+        assert_eq!(
+            Leaf::S(LeafS::new(TLeaf::default().with_unsigned(true))).type_name(),
+            Some("uint16_t")
+        );
+        assert_eq!(
+            Leaf::B(LeafB::new(TLeaf::default())).type_name(),
+            Some("int8_t")
+        );
+        assert_eq!(
+            Leaf::B(LeafB::new(TLeaf::default().with_unsigned(true))).type_name(),
+            Some("uint8_t")
+        );
+        assert_eq!(
+            Leaf::L(LeafL::new(TLeaf::default())).type_name(),
+            Some("int64_t")
+        );
+        assert_eq!(
+            Leaf::L(LeafL::new(TLeaf::default().with_unsigned(true))).type_name(),
+            Some("uint64_t")
+        );
+        assert_eq!(
+            Leaf::D(LeafD::new(TLeaf::default())).type_name(),
+            Some("double")
+        );
+        assert_eq!(
+            Leaf::F(LeafF::new(TLeaf::default())).type_name(),
+            Some("float")
+        );
+        assert_eq!(
+            Leaf::O(LeafO::new(TLeaf::default())).type_name(),
+            Some("bool")
+        );
+        assert_eq!(
+            Leaf::C(LeafC::new(TLeaf::default())).type_name(),
+            Some("char*")
+        );
+        // Base / Element arms keep returning None (no panic).
+        assert_eq!(Leaf::Base(TLeaf::default()).type_name(), None);
+        assert_eq!(
+            Leaf::Element(LeafElement::new(TLeaf::default())).type_name(),
+            None
+        );
+    }
+
+    /// Lot H5: `Leaf::try_new` used to hit `unimplemented!("ty = {}", tys)`
+    /// via `make_leaf`: it must now return `Err(Error::Unsupported)` for an
+    /// unsupported Rust type without panicking.
+    #[test]
+    fn leaf_try_new_supported_and_unsupported_types() {
+        let b = TBranch::new("i".to_string());
+
+        // Supported primitive: Ok with the expected leaf variant.
+        let leaf = Leaf::try_new::<i32>(&b).expect("i32 leaf must build");
+        assert!(matches!(leaf, Leaf::I(_)));
+        let leaf = Leaf::try_new::<String>(&b).expect("String leaf must build");
+        assert!(matches!(leaf, Leaf::C(_)));
+
+        // Unsupported type name: Err(Unsupported), never a panic. (A manual
+        // `Marshaler` whose `type_name` is not a known leaf Rust type
+        // exercises the `make_leaf` fallback.)
+        struct Weird;
+        impl Marshaler for Weird {
+            fn marshal(&self, _w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+                Ok(0)
+            }
+            fn kind() -> MarshallerKind
+            where
+                Self: Sized,
+            {
+                // Route through the `Primitive` arm so the test reaches the
+                // `make_leaf` fallback for the unknown Rust type name.
+                MarshallerKind::Primitive
+            }
+        }
+        let err = Leaf::try_new::<Weird>(&b).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "expected Error::Unsupported, got {err:?}"
+        );
+    }
 
     /// Truncated or malformed input to `TLeaf::unmarshal` must return `Err`,
     /// never panic.

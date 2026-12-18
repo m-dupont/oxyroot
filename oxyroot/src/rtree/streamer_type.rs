@@ -9,14 +9,21 @@ static RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn parse_typename(typename: &str) -> i32 {
-    let tokens = RE.captures(typename).unwrap();
+    // Lot H5: a typename with no matchable token (e.g. `""` or `"!!!"`) used
+    // to panic on `.unwrap()`; it now degrades to the unknown-type code `0`.
+    let Some(tokens) = RE.captures(typename) else {
+        return 0;
+    };
 
     trace!("tokens = {:?}", tokens);
 
     // Normalize the leading container token by stripping a possible
     // `std::` prefix, so that `std::vector<...>` behaves like `vector<...>`.
     let first = {
-        let token = tokens.get(0).unwrap().as_str();
+        let Some(token) = tokens.get(0) else {
+            return 0;
+        };
+        let token = token.as_str();
         token.strip_prefix("std::").unwrap_or(token).to_string()
     };
 
@@ -109,9 +116,7 @@ pub(crate) fn header_bytes_from_type(
                     EnumNamed::CacheDelete => {}
                     EnumNamed::NeedObjectForVirtualBaseClass => {}
                     EnumNamed::Missing => {}
-                    EnumNamed::OffsetP16 => {
-                        todo!()
-                    }
+                    EnumNamed::OffsetP16 => {}
                 },
                 Enum::Int(_a) => {}
             },
@@ -143,7 +148,10 @@ pub(crate) fn header_bytes_from_type(
         return 6;
     }
 
-    todo!();
+    // Lot H5: unknown `ty` values used to hit `todo!()`; return the generic
+    // "unknown type" header width `0` instead (matching the unknown/non-STL
+    // behavior above) rather than panicking.
+    0
 }
 
 pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
@@ -222,10 +230,7 @@ pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
 
             EReadWrite::TString => Some("TString"),
 
-            _ => {
-                // todo!()
-                None
-            }
+            _ => None,
         },
         _ => None,
     }
@@ -343,17 +348,23 @@ pub(crate) fn type_name_cpp_to_rust(ty: &str) -> String {
             let start = start + rust.len() + 1;
             // trace!("\tstart = {}", start);
 
-            let right = ret.get(start..).unwrap();
-            // trace!("\tright = {}", right);
-            if !right.starts_with(']') {
-                let end = right.find(end).unwrap();
-                // trace!("\t\tend = {}", end);
-                let inner = ret.get(start..(end + start)).unwrap();
-                // trace!("\t\tinner = {}", inner);
-                let rust_s = format!("{}[{}]", rust, inner);
-                let rust_o = format!("[{};{}]", rust, inner);
-                // trace!("\t\trust_s = {}", rust_s);
-                ret = ret.replace(rust_s.as_str(), rust_o.as_str());
+            // Lot H5: unclosed brackets (e.g. `"int["`) used to panic on
+            // `.unwrap()`; chained `if let` guards leave the string untouched
+            // when the array extent cannot be located.
+            if let Some(right) = ret.get(start..)
+                && !right.starts_with(']')
+            {
+                // trace!("\tright = {}", right);
+                if let Some(end) = right.find(end) {
+                    // trace!("\t\tend = {}", end);
+                    if let Some(inner) = ret.get(start..(end + start)) {
+                        // trace!("\t\tinner = {}", inner);
+                        let rust_s = format!("{}[{}]", rust, inner);
+                        let rust_o = format!("[{};{}]", rust, inner);
+                        // trace!("\t\trust_s = {}", rust_s);
+                        ret = ret.replace(rust_s.as_str(), rust_o.as_str());
+                    }
+                }
             }
         }
     }
@@ -364,6 +375,30 @@ pub(crate) fn type_name_cpp_to_rust(ty: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Lot H5: malformed / unknown inputs must degrade safely without
+    /// panicking: `parse_typename` returns the unknown-type code `0` for
+    /// strings the token regex cannot match, `type_name_cpp_to_rust` leaves
+    /// unclosed brackets untouched, and `header_bytes_from_type` returns `0`
+    /// on the unknown-`ty` fallback instead of hitting `todo!()`.
+    #[test]
+    fn malformed_inputs_do_not_panic() {
+        // No token matchable by the regex: no panic, code 0.
+        assert_eq!(parse_typename(""), 0);
+        assert_eq!(parse_typename("!!!"), 0);
+
+        // Unclosed bracket: no panic; the array extent is simply not
+        // converted (the well-formed `"int[10]"` path keeps working).
+        let _ = type_name_cpp_to_rust("int[");
+        assert_eq!(type_name_cpp_to_rust("int[10]"), "[i32;10]");
+
+        // Unknown `ty` (>= EReadWrite::Object, not TString/Stl): the trailing
+        // `todo!()` used to panic; it now returns the generic width `0`.
+        let unknown_ty = EReadWrite::Object.to_i32() + 100;
+        assert_eq!(header_bytes_from_type(unknown_ty, None, "MyClass"), 0);
+        // ty == -1 falls through to parse_typename on the class name.
+        assert_eq!(header_bytes_from_type(-1, None, "vector<int>"), 6);
+    }
 
     #[test]
     fn test_from_leaftype_to_str_new_arms() -> anyhow::Result<()> {
