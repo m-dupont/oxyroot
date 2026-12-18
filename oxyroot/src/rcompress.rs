@@ -11,7 +11,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
-    /// The requested compression algorithm is not supported on write.
+    /// The requested compression algorithm is not supported.
     UnsupportedCompressionAlgorithm(i32),
     /// Compression level must be in `1..=9`.
     InvalidCompressionLevel(u8),
@@ -24,7 +24,7 @@ impl std::fmt::Display for Error {
             Error::UnsupportedCompressionAlgorithm(alg) => {
                 write!(
                     f,
-                    "rcompress: compression algorithm {} is not supported on write",
+                    "rcompress: compression algorithm {} is not supported",
                     alg
                 )
             }
@@ -257,11 +257,14 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
         let block_dst = &mut dst[dst_pos..dst_pos + tgtsz];
 
         match kind_of(hdr.as_ref()) {
-            Kind::Inherit => {
-                unimplemented!()
-            }
-            Kind::UseGlobal => {
-                unimplemented!()
+            // Inherit / UseGlobal / OldCompression / UndefinedCompression
+            // cannot be decoded: report the algorithm code instead of
+            // panicking.
+            kind @ (Kind::Inherit
+            | Kind::UseGlobal
+            | Kind::OldCompression
+            | Kind::UndefinedCompression) => {
+                return Err(Error::UnsupportedCompressionAlgorithm(kind as i32));
             }
 
             Kind::Zlib => {
@@ -272,13 +275,18 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
                 let mut d = XzDecoder::new(payload);
                 d.read_exact(block_dst)?;
             }
-            Kind::OldCompression => {
-                unimplemented!()
-            }
             Kind::LZ4 => {
                 // LZ4 blocks carry an 8-byte XXH64 checksum right after the
                 // 9-byte header (ZipLZ4.cxx kChecksumOffset = 9): the payload
-                // to decompress starts 8 bytes into the block payload.
+                // to decompress starts 8 bytes into the block payload. A
+                // truncated payload (shorter than the checksum) must not be
+                // sliced.
+                if payload.len() < 8 {
+                    return Err(Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "ROOT LZ4 compressed block payload is shorter than the 8-byte checksum",
+                    )));
+                }
                 LZ4_decompress_to_buffer(&payload[8..], Some(tgtsz as i32), block_dst)?;
             }
             Kind::Zstd => {
@@ -287,9 +295,6 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
                 // &src[kHeaderSize]), no checksum.
                 let mut d = Decompressor::new()?;
                 d.decompress_to_buffer(payload, block_dst)?;
-            }
-            Kind::UndefinedCompression => {
-                unimplemented!()
             }
         }
 
@@ -603,6 +608,43 @@ mod tests {
         assert!(matches!(err, super::Error::Io(_)));
     }
 
+    #[test]
+    fn decompress_unsupported_algorithm_returns_error() {
+        // 'C','S' -> OldCompression (3) and any unknown magic ->
+        // UndefinedCompression (6): both must return an error, not panic.
+        // 9-byte header, 4 bytes of payload (srcsz = 13), 1 byte of output.
+        let old_compression = vec![b'C', b'S', 0, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        let mut dst = vec![0_u8; 1];
+        let err = decompress(&mut dst, &old_compression).unwrap_err();
+        assert!(
+            matches!(err, super::Error::UnsupportedCompressionAlgorithm(3)),
+            "'CS' (OldCompression) must map to UnsupportedCompressionAlgorithm(3), got {err:?}"
+        );
+
+        let undefined = vec![b'X', b'X', 0, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        let mut dst = vec![0_u8; 1];
+        let err = decompress(&mut dst, &undefined).unwrap_err();
+        assert!(
+            matches!(err, super::Error::UnsupportedCompressionAlgorithm(6)),
+            "'XX' (UndefinedCompression) must map to UnsupportedCompressionAlgorithm(6), got {err:?}"
+        );
+    }
+
+    #[test]
+    fn decompress_truncated_lz4_checksum_returns_error() {
+        // an 'L','4' LZ4 block declaring a 4-byte payload (shorter than the
+        // 8-byte XXH64 checksum) must return an IO error, not panic on
+        // payload[8..].
+        // header: 'L', '4', 1, srcsz-9 = 4 (24-bit LE), tgtsz = 1
+        let src = vec![b'L', b'4', 1, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        let mut dst = vec![0_u8; 1];
+        let err = decompress(&mut dst, &src).unwrap_err();
+        assert!(
+            matches!(err, super::Error::Io(_)),
+            "truncated LZ4 block must yield Error::Io, got {err:?}"
+        );
+    }
+
     /// Highly compressible test data.
     fn compressible_payload(len: usize) -> Vec<u8> {
         (0..len).map(|i| (i % 7) as u8).collect()
@@ -682,7 +724,7 @@ mod tests {
     #[test]
     fn compress_unsupported_algorithm_returns_error() {
         let src = compressible_payload(4096);
-        // alg 3 = OldCompression, 6+ = unknown: not supported on write.
+        // alg 3 = OldCompression, 6+ = unknown: not supported.
         // LZMA (2), LZ4 (4) and ZSTD (5) are supported.
         for compression in [305, 601, 701] {
             let err = compress(src.clone(), compression).unwrap_err();
