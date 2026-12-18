@@ -193,9 +193,10 @@ pub(crate) fn make_struct_streamer_info(
             }
 
             // `std::string` member: a dedicated `TStreamerSTLstring` element
-            // (verified against a ROOT 6.40.06-written `SData` struct:
-            // `fType = 500 (kStreamer)`, `fTypeName = "string"`, `fSize = 32`
-            // = `sizeof(std::string)`, inner `fSTLtype = fCtype = 365`). The
+            // (verified against a ROOT 6.40.06-written `SData` struct and the
+            // split `SplitStlEvt` probe: `fType = 300 (kSTL)`,
+            // `fTypeName = "string"`, `fSize = 32` = `sizeof(std::string)`,
+            // inner `fSTLtype = fCtype = 365`). The
             // `std::string` spelling is accepted too: the checksum folds the
             // normalized `string` name either way, and ROOT writes the short
             // spelling on file for a foreign struct.
@@ -412,14 +413,17 @@ fn struct_member_size(fields: &[StructField], context: &str) -> crate::rdict::er
 }
 
 /// Build the `TStreamerSTLstring` streamer element of a `std::string` data
-/// member of a flat custom struct, exactly as ROOT 6.40.06 writes it (decoded
-/// from the on-file streamer info of a ROOT-written `SData` struct, whose
-/// `label` member is a `std::string`):
+/// member of a flat custom struct, exactly as ROOT 6.40.06 writes it:
 ///
-/// * element `fType` = 500 (`kStreamer`, the `TStreamerSTLstring` streamer
-///   class itself), `fSize` = 32 (`sizeof(std::string)`), `fArrayDim = 0`,
-///   `fArrayLength = 0`, `fMaxIndex = [0; 5]`, `fTypeName` = `"string"`,
-///   title `""`;
+/// * element `fType` = 300 (`kSTL`, the `TStreamerSTL` base element type;
+///   `TStreamerSTLstring` inherits it unchanged — verified both from the
+///   `TStreamerSTLstring` constructor, `core/meta/src/TStreamerElement.cxx`
+///   (`fType = TVirtualStreamerInfo::kSTL` when the element is not a pointer)
+///   and empirically from a split `SplitStlEvt` struct probe: the `label`
+///   element reads back as `fType = 300`, `fNewType = 300`, class
+///   `TStreamerSTLstring`), `fSize` = 32 (`sizeof(std::string)`),
+///   `fArrayDim = 0`, `fArrayLength = 0`, `fMaxIndex = [0; 5]`,
+///   `fTypeName` = `"string"`, title `""`;
 /// * the wrapped `TStreamerSTL` carries `fSTLtype = fCtype = 365`
 ///   (`kSTLstring` / `ESTLType::STLstdstring`).
 ///
@@ -427,9 +431,12 @@ fn struct_member_size(fields: &[StructField], context: &str) -> crate::rdict::er
 /// `TStreamerInfo` checksum (empirically verified: the fold of
 /// `"SDataidintlabelstringweightdouble"` equals the on-file `fCheckSum`
 /// 3422124623), and `normalize_type_name` maps `std::string` -> `string` as
-/// well, so both spellings fold identically.
+/// well, so both spellings fold identically. The checksum is independent of
+/// `fType` (`rdict::checksum::compute_streamer_info_checksum` folds element
+/// names, type names and array dimensions only), so the 500 -> 300 correction
+/// is checksum-neutral.
 fn string_streamer_info(name: &str) -> Streamer {
-    let mut element = StreamerElement::new(name, EnumNamed::Streamer.into(), 32, 0);
+    let mut element = StreamerElement::new(name, EnumNamed::Stl.into(), 32, 0);
     element.ename = "string".to_string();
     element.arr_dim = 0;
     element.arr_len = 0;
@@ -1034,7 +1041,7 @@ mod tests {
     /// A `String` field must produce one `TStreamerSTLstring` element with
     /// exactly the metadata ROOT 6.40.06 writes for a `std::string` data
     /// member (decoded from the on-file streamer info of a ROOT-written
-    /// `SData` struct: element `fType = 500` (`kStreamer`), `fTypeName =
+    /// `SplitStlEvt` struct: element `fType = 300` (`kSTL`), `fTypeName =
     /// "string"`, `fSize = 32` (`sizeof(std::string)`), `fArrayDim = 0`,
     /// `fArrayLength = 0`, `fMaxIndex = [0; 5]`, title `""`; wrapped
     /// `TStreamerSTL` `fSTLtype = fCtype = 365` (`kSTLstring`)).
@@ -1050,8 +1057,8 @@ mod tests {
                 assert_eq!(el.name(), "label");
                 assert_eq!(
                     el.etype().to_i32(),
-                    500,
-                    "element fType must be kStreamer (500)"
+                    300,
+                    "element fType must be kSTL (300), as ROOT writes it"
                 );
                 assert_eq!(el.esize, 32, "fSize must be sizeof(std::string) = 32");
                 assert_eq!(el.ename, "string", "fTypeName must be 'string'");
