@@ -2291,9 +2291,11 @@ mod derive_write {
         // mismatch in `BuildCheck` is reported as a warning). The handler is
         // declared at top level (cling does not allow function definitions
         // inside the macro body) and the whole verification runs inside a
-        // named `verify()` function called explicitly at the end (cling
-        // segfaults on a top-level error handler combined with a bare
-        // `{ ... }` macro block).
+        // named `verify()` function, which `root -l -b -q verify.C` invokes
+        // automatically by filename — a bare top-level `verify();` call must
+        // NOT be emitted (cling segfaults on a top-level error handler
+        // combined with a bare `{ ... }` macro block, and a bare top-level
+        // call is invalid C++ rejected by ROOT 6.28/6.30).
         let mut m = String::new();
         m.push_str(
             r#"#include "TError.h"
@@ -2545,7 +2547,6 @@ void verify() {
         }
         m.push_str(verify_footer());
         m.push_str("}\n");
-        m.push_str("verify();\n");
         fs::write(case.join("verify.C"), m)?;
         run_verify_macro(&case, "verify.C")?;
 
@@ -3441,8 +3442,9 @@ struct Outer {
         // allow function definitions inside the macro body), and cling
         // segfaults when a top-level error handler is combined with a bare
         // `{ ... }` macro block, so all the verification logic lives in a
-        // named `verify()` wrapper function called explicitly at the end
-        // (the pattern already used by the `write_vec_stl_*` tests).
+        // named `verify()` wrapper function that `root -l -b -q verify.C`
+        // invokes automatically by filename — no explicit top-level call is
+        // emitted (the pattern already used by the `write_vec_stl_*` tests).
         //
         // The struct definitions MUST be at the macro's top level, BEFORE
         // `void verify()`: a struct defined inside a function body is
