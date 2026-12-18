@@ -37,12 +37,31 @@ pub enum Branch {
     Element(TBranchElement),
 }
 
-impl From<Box<dyn FactoryItemRead>> for Branch {
-    fn from(obj: Box<dyn FactoryItemRead>) -> Self {
-        match obj.class() {
-            "TBranch" => Branch::Base(*obj.downcast::<TBranch>().unwrap()),
-            "TBranchElement" => Branch::Element(*obj.downcast::<TBranchElement>().unwrap()),
-            &_ => todo!(),
+impl TryFrom<Box<dyn FactoryItemRead>> for Branch {
+    type Error = crate::rbytes::Error;
+
+    fn try_from(obj: Box<dyn FactoryItemRead>) -> crate::rbytes::Result<Self> {
+        let class = obj.class().to_string();
+        match class.as_str() {
+            "TBranch" => obj
+                .downcast::<TBranch>()
+                .map(|b| Branch::Base(*b))
+                .map_err(|_| {
+                    crate::rbytes::Error::Misc(
+                        "failed to downcast TBranch factory object".to_string(),
+                    )
+                }),
+            "TBranchElement" => obj
+                .downcast::<TBranchElement>()
+                .map(|b| Branch::Element(*b))
+                .map_err(|_| {
+                    crate::rbytes::Error::Misc(
+                        "failed to downcast TBranchElement factory object".to_string(),
+                    )
+                }),
+            other => Err(crate::rbytes::Error::Misc(format!(
+                "unsupported branch class `{other}` (expected `TBranch` or `TBranchElement`)"
+            ))),
         }
     }
 }
@@ -145,8 +164,8 @@ impl Branch {
 
     pub(crate) fn set_reader(&mut self, reader: Option<RootFileReader>) {
         match self {
-            Branch::Base(bb) => bb.set_reader(Some(reader.unwrap())),
-            Branch::Element(be) => be.branch.set_reader(Some(reader.unwrap())),
+            Branch::Base(bb) => bb.set_reader(reader),
+            Branch::Element(be) => be.branch.set_reader(reader),
         }
     }
 
@@ -252,8 +271,11 @@ impl Branch {
         };
 
         if !ok_typename {
+            // `T::classe_name()` returned Some here (ok_typename is false
+            // only when it did); unwrap_or_default keeps this unwrap-free.
+            let given = T::classe_name().unwrap_or_default();
             Err(crate::error::Error::TypeMismatch {
-                given: format!("one of {:?}", T::classe_name().unwrap()),
+                given: format!("one of {:?}", given),
                 expected: self.item_type_name(),
             })
         } else {
@@ -402,57 +424,84 @@ impl<'a, T> Iterator for ZiperBranches<'a, T> {
             }
         }
 
-        let size = self.output_buffers.iter().fold(0_usize, |acc, par| {
-            let s = match par.as_ref().unwrap() {
-                BranchChunks::RegularSized((_, s, _)) => s,
+        let mut size = 0_usize;
+        for par in &self.output_buffers {
+            let Some(par) = par else {
+                return None;
+            };
+            let s = match par {
+                BranchChunks::RegularSized((_, s, _)) => *s,
                 BranchChunks::IrregularSized(_) => {
                     todo!()
                 }
             };
-            acc + *s as usize
-        });
+            size += s as usize;
+        }
         // let mut outbuf = vec![0 as u8; size];
 
         let mut outbuf: Vec<u8> = Vec::with_capacity(size);
 
         // for (ib, bbuffer) in enumerate(&self.output_buffers) {
         for ib in 0..self.current_size.len() {
-            match &self.output_buffers[ib] {
-                None => {
-                    panic!("faut remplit");
+            let Some(chunk) = &self.output_buffers[ib] else {
+                return None;
+            };
+            let (chunk_size, buf) = match chunk {
+                BranchChunks::RegularSized((_, c, b)) => (c, b),
+                BranchChunks::IrregularSized(_) => {
+                    todo!()
                 }
-                Some(chunk) => {
-                    let (chunk_size, buf) = match chunk {
-                        BranchChunks::RegularSized((_, c, b)) => (c, b),
-                        BranchChunks::IrregularSized(_) => {
-                            todo!()
-                        }
-                    };
+            };
 
-                    let csize = *chunk_size as usize;
-                    let begin = self.current_size[ib] * csize;
-                    let end = (self.current_size[ib] + 1) * csize;
+            let csize = *chunk_size as usize;
+            let begin = self.current_size[ib] * csize;
+            let end = (self.current_size[ib] + 1) * csize;
 
-                    let mut ibuffer = buf[begin..end].to_vec();
-                    outbuf.append(&mut ibuffer);
+            let mut ibuffer = buf[begin..end].to_vec();
+            outbuf.append(&mut ibuffer);
 
-                    self.current_size[ib] += 1;
+            self.current_size[ib] += 1;
 
-                    // trace!(
-                    //     "self.current_size = {:?}, self.nb_entries = {:?}",
-                    //     self.current_size,
-                    //     self.nb_entries
-                    // );
+            // trace!(
+            //     "self.current_size = {:?}, self.nb_entries = {:?}",
+            //     self.current_size,
+            //     self.nb_entries
+            // );
 
-                    if self.current_size[ib] == self.nb_entries[ib] as usize {
-                        self.output_buffers[ib] = None;
+            if self.current_size[ib] == self.nb_entries[ib] as usize {
+                self.output_buffers[ib] = None;
 
-                        self.fill_output_one_branch(ib);
-                    }
-                }
+                self.fill_output_one_branch(ib);
             }
         }
 
         Some((0, size as i32, outbuf))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Branch, FactoryItemRead};
+
+    #[test]
+    fn try_from_non_branch_factory_object_returns_error() {
+        // a factory object that is neither TBranch nor TBranchElement (here
+        // a TNamed) must convert to Err(rbytes::Error::Misc(_)) naming the
+        // unexpected class instead of panicking.
+        let named: Box<dyn FactoryItemRead> = Box::new(crate::rbase::Named::default());
+        let err = Branch::try_from(named).unwrap_err();
+        match err {
+            crate::rbytes::Error::Misc(msg) => {
+                assert!(
+                    msg.contains("TNamed"),
+                    "error must mention the unexpected class `TNamed`, got: {msg}"
+                );
+                assert!(
+                    msg.contains("unsupported branch class"),
+                    "error must describe the unsupported class, got: {msg}"
+                );
+            }
+            other => panic!("expected rbytes::Error::Misc, got: {other:?}"),
+        }
     }
 }

@@ -233,8 +233,8 @@ impl Unmarshaler for ReaderTree {
             self.tree.branches = branches
                 .take_objs()
                 .into_iter()
-                .map(|obj| obj.into())
-                .collect();
+                .map(Branch::try_from)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
 
             self.tree.branches.iter_mut().for_each(|b| {
                 b.set_top_level(Some(true));

@@ -770,8 +770,8 @@ impl Unmarshaler for TBranch {
                 self.branches = branches
                     .take_objs()
                     .into_iter()
-                    .map(|obj| obj.into())
-                    .collect();
+                    .map(Branch::try_from)
+                    .collect::<Result<Vec<_>, _>>()?;
             }
 
             {
@@ -883,8 +883,8 @@ impl Unmarshaler for TBranch {
                 self.branches = branches
                     .take_objs()
                     .into_iter()
-                    .map(|obj| obj.into())
-                    .collect();
+                    .map(Branch::try_from)
+                    .collect::<Result<Vec<_>, _>>()?;
             }
 
             trace!(
