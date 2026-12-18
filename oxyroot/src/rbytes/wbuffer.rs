@@ -696,6 +696,23 @@ impl WBuffer {
         self.w.p.clear();
         self.w.c = 0;
     }
+
+    /// Truncate the buffer to `new_len` bytes (Lot 7b split writing): drop
+    /// every byte beyond `new_len`, keeping the prefix.
+    ///
+    /// `pos()` is derived from the byte counter (`Wbuff.c`), so the counter
+    /// must be moved to `new_len` as well; panicking on `new_len > len()`
+    /// keeps a programming error loud instead of silently extending the
+    /// buffer with uninitialized bytes.
+    pub(crate) fn truncate(&mut self, new_len: usize) {
+        assert!(
+            new_len <= self.w.p.len(),
+            "WBuffer::truncate: new_len {new_len} > len {}",
+            self.w.p.len()
+        );
+        self.w.p.truncate(new_len);
+        self.w.c = new_len;
+    }
 }
 
 impl WBuffer {

@@ -33,18 +33,24 @@ impl WBasket {
         let b = &mut self.basket;
         if !b.offsets().is_empty() {
             if b.nev_buf + 1 >= b.nev_size {
-                let mut nev_size = 10;
-                if nev_size < 2 * b.nev_size {
-                    nev_size = 2 * b.nev_size;
-                }
-                b.nev_size = nev_size;
-                let mut delta = b.offsets().len() as i32 - nev_size;
-                if delta < 0 {
-                    delta = -delta;
-                }
-                for _ in 0..delta {
-                    b.offsets.push(0);
-                }
+                // Grow the offset table the way ROOT's `TBasket::Update`
+                // does (`tree/tree/src/TBasket.cxx`): the new size is
+                // `max(10, 2 * fNevBufSize)` and the offset array is
+                // re-allocated to that size. The previous code doubled
+                // `nev_size` (the basket header `fNevBufSize` field)
+                // instead of the offset table and only ever PUSHED zeros
+                // to match the doubled size, leaving `offsets` shorter
+                // than `nev_size`: baskets with more than the initial
+                // `entry_offset_len` entries would then index `offsets`
+                // out of bounds, and the serialized header would
+                // advertise a `fNevBufSize` larger than the table.
+                let new_size = if 2 * b.nev_size > 10 {
+                    2 * b.nev_size
+                } else {
+                    10
+                };
+                b.nev_size = new_size;
+                b.offsets.resize(new_size as usize, 0);
             }
             b.offsets[b.nev_buf as usize] = offset as i32;
         }

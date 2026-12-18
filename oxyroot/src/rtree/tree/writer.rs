@@ -117,22 +117,28 @@ impl<'a> WriterTree<'a> {
     /// columnar `TBranchElement` hierarchy (Lot 7a split writing).
     ///
     /// `T` must be a flat `#[derive(Marshaler)]` custom struct: every field is
-    /// a primitive scalar (`i8..u64`, `f32`, `f64`, `bool`) or a 1D fixed-size
-    /// array `[T; N]` of primitives. Any other field kind (`String`, `Vec<T>`,
-    /// nested structs) — or a non-struct type — returns
-    /// `Err(crate::Error::Format(_))` instead of panicking or silently
-    /// downgrading.
+    /// a primitive scalar (`i8..u64`, `f32`, `f64`, `bool`), a 1D fixed-size
+    /// array `[T; N]` of primitives, a `std::string` ([`String`]) or a 1D
+    /// `std::vector` ([`Vec<T>`]) of primitives or `std::string` (Lot 7b).
+    /// Any other field kind (nested structs, `Vec<Inner>`, `[Inner; N]`) — or
+    /// a non-struct type — returns `Err(crate::Error::Format(_))` instead of
+    /// panicking or silently downgrading.
     ///
     /// The emitted file matches ROOT's own split writing exactly (verified
-    /// against the ROOT 6.40.06 probe of a split `FlatEvt` struct): a parent
+    /// against the ROOT 6.40.06 probe of a split struct): a parent
     /// `TBranchElement` (`fID = -2`, `fType = 0`, `fStreamerType = -1`,
     /// `fSplitLevel = splitlevel`, `fEntryOffsetLen = 1000`, `fWriteBasket =
     /// 0`, one placeholder parent leaf) holding one child `TBranchElement` +
     /// `TLeafElement` per field (`fID = field index`, `fStreamerType` =
-    /// `TStreamerElement::GetType()`, independent baskets). The child branch
-    /// names follow ROOT's `Unroll` convention: bare field names (`"evt"` ->
-    /// `"id"`, `"pos[3]"`) for a parent without a trailing dot, `evt_dot.id`
-    /// for a parent named `"evt_dot."`.
+    /// `TStreamerElement::GetType()`, independent baskets). A `std::string` or
+    /// `std::vector` child carries the `TStreamerSTL` / `TStreamerSTLstring`
+    /// framing (`fStreamerType = 300` (`kSTL`), `fEntryOffsetLen = 1000`,
+    /// child leaf `fLenType = 0` / `fType = 300`) and is read back by ROOT
+    /// through `SetBranchAddress` (whole struct) or the `TTreeReader` /
+    /// `TTreeReaderArray` columnar API. The child branch names follow ROOT's
+    /// `Unroll` convention: bare field names (`"evt"` -> `"id"`, `"pos[3]"`)
+    /// for a parent without a trailing dot, `evt_dot.id` for a parent named
+    /// `"evt_dot."`.
     ///
     /// # Examples
     ///
