@@ -9,42 +9,87 @@ use crate::{
 use log::trace;
 use num_traits::ToPrimitive;
 
+/// Parse a `[xmin,xmax,nbits]` range specifier from a `TStreamerElement`
+/// title, mirroring ROOT's `TStreamerElement::GetRange`
+/// (root-6.40.06 `core/meta/src/TStreamerElement.cxx`).
+///
+/// Returns `(xmin, xmax, factor)` as `(0.0, 0.0, 0.0)` whenever no valid
+/// range specifier is present (empty title, bracketed units such as
+/// `"energy [MeV]"`, malformed or reversed brackets, or a comma outside the
+/// brackets). This function never panics. `pi` literals are not supported
+/// (they parse as `0.0`); oxyroot does not use the `factor` field.
 pub fn get_range(s: &str) -> (f64, f64, f64) {
-    let (xmin, xmax, factor) = (0., 0., 0.);
-
     if s.is_empty() {
-        return (xmin, xmax, factor);
+        return (0., 0., 0.);
     }
 
-    let beg = s.rfind('[');
+    // Locate a `[...]` block containing a comma. ROOT's `GetRange` looks at
+    // the first `[`, then the first `]` after it; if that block holds no
+    // comma it was probably a dimension specifier, so the search restarts at
+    // the next bracket block.
+    let Some(first) = s.find('[') else {
+        return (0., 0., 0.);
+    };
+    let Some(close) = s[first + 1..].find(']').map(|i| first + 1 + i) else {
+        return (0., 0., 0.);
+    };
+    let (beg, end) = match s[first + 1..close].find(',') {
+        Some(_) => (first, close),
+        None => {
+            // First bracket has no comma: retry the next bracket block.
+            let Some(second) = s[close + 1..].find('[').map(|i| close + 1 + i) else {
+                return (0., 0., 0.);
+            };
+            let Some(close2) = s[second + 1..].find(']').map(|i| second + 1 + i) else {
+                return (0., 0., 0.);
+            };
+            if s[second + 1..close2].find(',').is_none() {
+                return (0., 0., 0.);
+            }
+            (second, close2)
+        }
+    };
 
-    if beg.is_none() {
-        return (xmin, xmax, factor);
+    // Guard against reversed brackets (e.g. `"]invalid["`), where the
+    // byte-index arithmetic below would otherwise be unsound.
+    if beg + 1 >= end {
+        return (0., 0., 0.);
     }
 
-    let beg = beg.unwrap();
+    let body = &s[beg + 1..end];
 
-    if beg > 0 {
-        todo!()
+    // ROOT defaults `nbits` to 32 when not specified, and resets it to 32
+    // when outside `[2, 32]` (`GetRange` above, which only logs an error).
+    let Some((xmin_s, rest)) = body.split_once(',') else {
+        return (0., 0., 0.);
+    };
+    let (xmax_s, nbits_s) = match rest.split_once(',') {
+        Some((a, b)) => (a, b),
+        None => (rest, "32"),
+    };
+    let nbits: i64 = match nbits_s.trim().parse::<i64>() {
+        Ok(n) if (2..=32).contains(&n) => n,
+        _ => 32,
+    };
+
+    let xmin = xmin_s.trim().parse::<f64>().unwrap_or(0.);
+    let xmax = xmax_s.trim().parse::<f64>().unwrap_or(0.);
+
+    // Mirrors `GetRange`'s tail: a conversion factor when `xmin < xmax`,
+    // or the bit-truncation encoding (`xmin = nbits + 0.1`) when
+    // `xmin >= xmax` with `nbits < 15`.
+    if xmin < xmax {
+        let bigint = if nbits < 32 {
+            (1u64 << nbits) as f64
+        } else {
+            0xffff_ffff_u32 as f64
+        };
+        return (xmin, xmax, bigint / (xmax - xmin));
     }
-
-    let end = s.rfind(']');
-
-    if end.is_none() {
-        return (xmin, xmax, factor);
+    if nbits < 15 {
+        return (nbits as f64 + 0.1, xmax, 0.);
     }
-
-    let end = end.unwrap();
-
-    let s = &s[beg + 1..end];
-
-    if s.rfind(',').is_none() {
-        return (xmin, xmax, factor);
-    }
-
-    todo!()
-
-    // return (xmin, xmax, factor);
+    (0., 0., 0.)
 }
 
 #[derive(Default, Debug, Clone)]
@@ -666,3 +711,72 @@ factory_all_for_register_impl!(StreamerObjectAnyPointer, "TStreamerObjectAnyPoin
 factory_all_for_register_impl!(StreamerBasicPointer, "TStreamerBasicPointer");
 factory_all_for_register_impl!(StreamerSTL, "TStreamerSTL");
 factory_all_for_register_impl!(StreamerSTLstring, "TStreamerSTLstring");
+
+#[cfg(test)]
+mod tests {
+    use super::get_range;
+
+    /// No valid `[xmin,xmax,nbits]` range specifier: every input below must
+    /// return `(0.0, 0.0, 0.0)` and never panic.
+    #[test]
+    fn get_range_without_valid_range_returns_zeros() {
+        // Empty title.
+        assert_eq!(get_range(""), (0.0, 0.0, 0.0));
+        // No brackets at all.
+        assert_eq!(get_range("energy"), (0.0, 0.0, 0.0));
+        // Bracketed units: a valid-looking bracket block without a comma is
+        // ignored (ROOT GetRange).
+        assert_eq!(get_range("energy [MeV]"), (0.0, 0.0, 0.0));
+        assert_eq!(get_range("pt [GeV/c]"), (0.0, 0.0, 0.0));
+        // Bracket block without comma, then a second comma outside brackets.
+        assert_eq!(get_range("x [cm], calibrated"), (0.0, 0.0, 0.0));
+        // Reversed / malformed brackets (would have broken the slicing).
+        assert_eq!(get_range("]invalid["), (0.0, 0.0, 0.0));
+        assert_eq!(get_range("]["), (0.0, 0.0, 0.0));
+        // Bracket without closing bracket.
+        assert_eq!(get_range("[0,10"), (0.0, 0.0, 0.0));
+        // Unparseable bounds fall back to 0.0 for each field.
+        assert_eq!(get_range("[a,b,c]"), (0.0, 0.0, 0.0));
+    }
+
+    /// Valid `[xmin,xmax(,nbits)]` range specifiers parse per ROOT's
+    /// `GetRange` (root-6.40.06 `core/meta/src/TStreamerElement.cxx`):
+    /// `factor = bigint/(xmax-xmin)` with `bigint = 1 << nbits` (default 32),
+    /// or the `nbits + 0.1` bit-truncation encoding when `xmin >= xmax` and
+    /// `nbits < 15`.
+    #[test]
+    fn get_range_valid_specifiers_parse() {
+        // [0,10] with the default nbits = 32: factor = 0xffffffff / 10.
+        let (xmin, xmax, factor) = get_range("[0,10]");
+        assert_eq!(xmin, 0.0);
+        assert_eq!(xmax, 10.0);
+        assert!((factor - (0xffffffffu64 as f64) / 10.0).abs() < 1e-6);
+
+        // [0,10,8]: factor = 2^8 / 10.
+        let (xmin, xmax, factor) = get_range("[0,10,8]");
+        assert_eq!(xmin, 0.0);
+        assert_eq!(xmax, 10.0);
+        assert!((factor - 256.0 / 10.0).abs() < 1e-9);
+
+        // Units after the closing bracket do not hide the range.
+        let (xmin, xmax, factor) = get_range("energy [0,10] MeV");
+        assert_eq!(xmin, 0.0);
+        assert_eq!(xmax, 10.0);
+        assert!((factor - (0xffffffffu64 as f64) / 10.0).abs() < 1e-6);
+
+        // Dimension-specifier fallback: the first bracket has no comma.
+        let (xmin, xmax, _) = get_range("x[10][0,10]");
+        assert_eq!(xmin, 0.0);
+        assert_eq!(xmax, 10.0);
+
+        // nbits out of [2, 32] is reset to 32 (ROOT GetRange).
+        let (_, _, factor) = get_range("[0,10,64]");
+        assert!((factor - (0xffffffffu64 as f64) / 10.0).abs() < 1e-6);
+
+        // Inverted range with nbits < 15: xmin becomes nbits + 0.1.
+        let (xmin, xmax, factor) = get_range("[10,0,8]");
+        assert_eq!(xmin, 8.1);
+        assert_eq!(xmax, 0.0);
+        assert_eq!(factor, 0.0);
+    }
+}
