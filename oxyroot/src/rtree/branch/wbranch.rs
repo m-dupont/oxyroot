@@ -5,7 +5,7 @@ use crate::rdict::streamers::make_streamer_for_marshaler_type;
 use crate::rtree::basket::Basket;
 use crate::rtree::branch::tbranch::{DEFAULT_MAX_BASKETS, clamp_basket_size};
 use crate::rtree::branch::{TBranch, TBranchElement};
-use crate::rtree::leaf::Leaf;
+use crate::rtree::leaf::{Leaf, LeafElement, TLeaf};
 use crate::rtree::tree::WriterTree;
 use crate::rtree::wbasket::{BasketBytesWritten, WBasket};
 use crate::{Branch, Marshaler, Named, Object, RootFile, rvers};
@@ -56,6 +56,46 @@ where
         };
         let n = leaf.write_to_buffer(w, &item)?;
         Ok(Some(n))
+    }
+}
+
+/// Placeholder item iterator of a split child branch (Lot 7a): a split child
+/// is driven field by field through [`WBranch::write_split_field`], never
+/// through [`marshal_next`](MarshalerIter::marshal_next). Pulling it is a
+/// programming error, so it panics instead of silently writing nothing.
+struct NeverMarshalerIter;
+
+impl MarshalerIter for NeverMarshalerIter {
+    fn marshal_next(
+        &mut self,
+        _w: &mut WBuffer,
+        _leaf: &mut Leaf,
+    ) -> crate::rbytes::Result<Option<i64>> {
+        panic!(
+            "internal error: a split child branch must be driven through \
+             WBranch::write_split_field, not MarshalerIter::marshal_next"
+        )
+    }
+}
+
+/// Placeholder item iterator of a split parent while its type-erased field
+/// iterator is temporarily swapped out of [`WSplitBranch`] (see
+/// [`WSplitBranch::write`]). Pulling it is a programming error, so it panics
+/// instead of silently writing nothing.
+struct NeverSplitFieldIter;
+
+impl SplitFieldIter for NeverSplitFieldIter {
+    fn fill_next(
+        &mut self,
+        _split: &WSplitBranch<'_>,
+        _file: &mut RootFile,
+        _seek_pdir: i64,
+        _children: &mut [WBranch<'_>],
+    ) -> crate::riofs::Result<Option<i32>> {
+        panic!(
+            "internal error: a split parent branch must be driven through \
+             its type-erased field iterator, not the placeholder iterator"
+        )
     }
 }
 
@@ -273,6 +313,121 @@ impl<'a> WBranch<'a> {
         Ok(ret)
     }
 
+    /// Create a child branch writer for a split columnar branch (Lot 7a): the
+    /// `TBranchElement` is already built (with its single leaf) by the caller
+    /// ([`WSplitBranch::new`]); this writer only carries the basket machinery.
+    /// The branch has no type-erased item iterator: entries are pushed field
+    /// by field through [`write_split_field`](#method.write_split_field) by the
+    /// split parent.
+    pub(crate) fn new_split_child(branch: Branch) -> Self {
+        Self {
+            branch,
+            iterator: Box::new(NeverMarshalerIter),
+            basket: None,
+        }
+    }
+
+    /// Write the field `idx` of one struct item into this split child
+    /// branch's current basket (creating it on demand), mirroring
+    /// [`write`](#method.write) bookkeeping (entries, entry_number, basket
+    /// offsets, basket_size overflow flush). The field bytes come from
+    /// [`Marshaler::marshal_field`](crate::Marshaler::marshal_field).
+    ///
+    /// `split` provides the tree name and `seek_pdir` baked into the child
+    /// basket keys; the basket key version is bumped for big files by
+    /// `Key::new_key_for_basket_internal` itself.
+    pub(crate) fn write_split_field<T>(
+        &mut self,
+        idx: usize,
+        item: &T,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32>
+    where
+        T: Marshaler + Sized,
+    {
+        assert_eq!(
+            self.branch.tbranch().leaves.len(),
+            1,
+            "split child branch has one leaf"
+        );
+
+        // Lazily create the current basket with a prebuilt key (child branch
+        // name, tree name, "TBasket" class, cycle). `new_key_for_basket_internal`
+        // already bumps the key version for big files.
+        if self.basket.is_none() {
+            let key = self.split_child_basket_key(split, file, seek_pdir);
+            let offset_len = self.branch.tbranch().entry_offset_len;
+            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
+        }
+
+        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
+        let n = item
+            .marshal_field(idx, &mut self.basket.as_mut().unwrap().wbuf)
+            .map_err(crate::riofs::Error::Rbytes)? as i32;
+
+        let tbranch = self.branch.tbranch_mut();
+        tbranch.entries += 1;
+        tbranch.entry_number += 1;
+
+        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+
+        let nev_size = self.basket.as_ref().unwrap().basket.nev_size;
+        if n > nev_size {
+            self.basket.as_mut().unwrap().basket.nev_size = n;
+        }
+
+        // Basket overflow: flush the current basket and start a fresh one
+        // (same policy as the unsplit [`write`](#method.write) path).
+        let sz_new = self.basket.as_ref().unwrap().wbuf.len();
+        if sz_new >= self.branch.tbranch().basket_size as usize {
+            let key = self.split_child_basket_key(split, file, seek_pdir);
+            let offset_len = self.branch.tbranch().entry_offset_len;
+            self.flush(file)?;
+            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
+        }
+
+        Ok(n)
+    }
+
+    /// Build the basket key of the next split child basket (child branch
+    /// name, tree name, `"TBasket"` class, cycle); the key version is bumped
+    /// for big files by `Key::new_key_for_basket_internal` itself.
+    fn split_child_basket_key(
+        &self,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Key {
+        let cycle = self.branch.tbranch().write_basket as i16 + 1;
+        crate::riofs::Key::new_key_for_basket_internal(
+            self.branch.name().to_string(),
+            split.tree_name.clone(),
+            "TBasket".to_string(),
+            cycle,
+            file,
+            seek_pdir,
+        )
+    }
+
+    /// Flush the current basket of a split child branch at tree close: writes
+    /// the basket to the file only when it holds at least one entry (a child
+    /// branch whose iterator was never pulled keeps its never-flushed basket,
+    /// mirroring the unsplit [`flush`](#method.flush) empty-basket skip).
+    pub(crate) fn flush_split_child(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        if self
+            .basket
+            .as_ref()
+            .map(|b| b.basket.nev_buf == 0)
+            .unwrap_or(true)
+        {
+            trace!(";WBranch.flush_split_child.skip_empty:{:?}", true);
+            return Ok(());
+        }
+        self.flush(file)
+    }
+
     fn create_new_basket(
         &mut self,
         tree: &WriterTree<'_>,
@@ -296,6 +451,31 @@ impl<'a> WBranch<'a> {
             f,
             seek_pdir,
         );
+        self.register_new_basket(&basket);
+        trace!(";WBranch.create_new_basket.basket:{:?}", basket);
+        WBasket::new(basket)
+    }
+
+    /// Create a new basket for this branch with a prebuilt basket key.
+    ///
+    /// The key is built by the caller (the split writer, [`WSplitBranch`])
+    /// because a split child branch shares the tree's `seek_pdir` context
+    /// while the [`create_new_basket`](#method.create_new_basket) path takes
+    /// it from the tree/file pair.
+    pub(crate) fn create_new_basket_with_key(
+        &mut self,
+        key: crate::riofs::Key,
+        offset_len: i32,
+    ) -> WBasket {
+        let basket_size = self.branch.tbranch_mut().basket_size;
+        let basket = Basket::new_from_key(&self.branch, key, basket_size, offset_len);
+        self.register_new_basket(&basket);
+        WBasket::new(basket)
+    }
+
+    /// `max_baskets` bookkeeping of a freshly created basket (shared by the
+    /// tree/file and prebuilt-key creation paths).
+    fn register_new_basket(&mut self, basket: &Basket) {
         trace!(";WBranch.create_new_basket.basket:{:?}", basket);
         let n = self.branch.tbranch_mut().write_basket;
         if n > self.branch.tbranch_mut().max_baskets {
@@ -305,7 +485,6 @@ impl<'a> WBranch<'a> {
             ";WBranch.create_new_basket.b.max_baskets:{:?}",
             self.branch.tbranch_mut().max_baskets
         );
-        WBasket::new(basket)
     }
 
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
@@ -401,6 +580,575 @@ impl Named for WBranch<'_> {
 impl RVersioner for WBranch<'_> {
     fn rversion(&self) -> i16 {
         rvers::BRANCH
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lot 7a: split (columnar) writing of flat custom structs
+// ---------------------------------------------------------------------------
+
+/// A branch entry of [`WriterTree`]: either an unsplit [`WBranch`] or a split
+/// columnar parent with one child branch per struct field (Lot 7a, see
+/// [`WriterTree::new_branch_with_split`]).
+pub(crate) enum WBranchOrSplit<'a> {
+    /// Unsplit branch (the classic [`WBranch`] path, `split_level = 0`).
+    /// Boxed to keep the enum size small (`clippy::large_enum_variant`).
+    Unsplit(Box<WBranch<'a>>),
+    /// Split parent branch (`fSplitLevel >= 1`): one `TBranchElement` parent
+    /// holding one child `TBranchElement` + `TLeafElement` per struct field,
+    /// each child with its own baskets. Boxed to keep the enum size close to
+    /// the unsplit variant (`clippy::large_enum_variant`).
+    Split(Box<WSplitBranch<'a>>),
+}
+
+impl<'a> WBranchOrSplit<'a> {
+    pub(crate) fn branch(&self) -> &Branch {
+        match self {
+            WBranchOrSplit::Unsplit(wb) => wb.branch(),
+            WBranchOrSplit::Split(ws) => ws.branch(),
+        }
+    }
+
+    /// Borrow the writer side of the branch entry (unsplit [`WBranch`] or the
+    /// split parent's children), used by the tree writer loop to pull entries.
+    /// The returned borrow is typed `&mut WBranchOrSplit<'a>` (not an object
+    /// reference) so the object lifetime and the `'a` item lifetime of the
+    /// tree stay distinct.
+    pub(crate) fn writer_mut(&mut self) -> &mut WBranchOrSplit<'a> {
+        self
+    }
+
+    /// Collect the child leaves of a split parent branch with the `RefKey::Ptr`
+    /// addresses used when serializing the child branches (Lot 7a split
+    /// writing): the `TTree::fLeaves` array must carry every child leaf at the
+    /// same address as the child branch's own `fLeaves` entry, so ROOT's
+    /// reference table deduplicates them. Unsplit branches contribute nothing.
+    pub(crate) fn collect_split_child_leaves(&self) -> Vec<(&Leaf, usize)> {
+        match self {
+            WBranchOrSplit::Unsplit(_) => Vec::new(),
+            WBranchOrSplit::Split(ws) => ws.child_leaf_addresses(),
+        }
+    }
+
+    /// Write one entry (pull the next item of every branch iterator into the
+    /// current baskets); returns `Ok(None)` when every iterator is exhausted.
+    pub(crate) fn write(
+        &mut self,
+        tree: &mut WriterTree<'a>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<Option<i32>> {
+        match self {
+            WBranchOrSplit::Unsplit(wb) => wb.write(tree, file, seek_pdir),
+            WBranchOrSplit::Split(ws) => ws.write(tree, file, seek_pdir),
+        }
+    }
+
+    /// Flush the current basket(s) at tree close.
+    pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        match self {
+            WBranchOrSplit::Unsplit(wb) => wb.flush(file),
+            WBranchOrSplit::Split(ws) => ws.flush_children(file),
+        }
+    }
+}
+
+/// Split (columnar) writer of a flat custom struct (Lot 7a): a parent
+/// `TBranchElement` carrying one placeholder leaf plus one child
+/// `TBranchElement` + `TLeafElement` per struct field, each child with its own
+/// baskets.
+///
+/// The emitted hierarchy matches ROOT's own split writing exactly (verified
+/// against the ROOT 6.40.06 probe of a split `FlatEvt` struct):
+///
+/// * parent `TBranchElement`: `fID = -2`, `fType = 0`, `fStreamerType = -1`,
+///   `fSplitLevel = split_level`, `fEntryOffsetLen = 1000`, `fWriteBasket = 0`
+///   (the parent never fills its own basket), `fBranches` = the child branches,
+///   one placeholder parent leaf (`fLen = 1`, `fLenType = 0`, `fID = -2`,
+///   `fLeafType = -1`), and the `TStreamerInfo` checksum/class version of the
+///   struct class;
+/// * each child `TBranchElement`: `fID = field index`, `fType = 0`,
+///   `fStreamerType = TStreamerElement::GetType()` (the streamer element type
+///   code, e.g. 3 `kInt`, 25 `kOffsetL + kFloat` for `float[N]`),
+///   `fParentName = <struct class name>`, `fSplitLevel = 0`, its own baskets
+///   and its own `TLeafElement` (`fID = field index`, `fLen` = field length,
+///   `fLenType` = element type code, `fIsUnsigned` for unsigned types);
+/// * child branch names follow ROOT's `Unroll` convention: bare field names
+///   (`"evt"` -> `"id"`, `"pos[3]"`) when the parent name does not end with a
+///   dot, `<parent>.<field>` when it does (`"evt_dot."` -> `"evt_dot.id"`);
+///   the child leaf name/title likewise (`"pos"` / `"pos[3]"`).
+pub(crate) struct WSplitBranch<'a> {
+    /// Parent split branch (`Branch::Element`): carries the placeholder leaf,
+    /// `fBranches` (the finalized child branches, attached at the first entry)
+    /// and the struct class metadata.
+    branch: Branch,
+    /// The live child branches of the parent, in field order: one basket
+    /// writer per struct field.
+    children: Vec<WBranch<'a>>,
+    /// Type-erased per-entry iterator of the struct items: each entry is
+    /// pulled once and pushed to every child branch in field order.
+    iterator: Box<dyn SplitFieldIter + 'a>,
+    /// ROOT class name of the split struct (child `fParentName`, and the
+    /// `TStreamerInfo` the parent carries its checksum from).
+    class_name: String,
+    /// `fSplitLevel` of the parent branch.
+    split_level: i32,
+    /// Tree name baked into every child basket key.
+    tree_name: String,
+    /// Directory seek position of the tree, baked into every child basket key.
+    seek_pdir: i64,
+}
+
+impl Debug for WSplitBranch<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WSplitBranch")
+            .field("branch", &self.branch)
+            .field("children", &self.children)
+            .field("class_name", &self.class_name)
+            .field("split_level", &self.split_level)
+            .finish()
+    }
+}
+
+impl WSplitBranch<'_> {
+    pub(crate) fn branch(&self) -> &Branch {
+        &self.branch
+    }
+
+    /// The live child branches of the parent, in field order.
+    pub(crate) fn children(&self) -> &[WBranch<'_>] {
+        &self.children
+    }
+
+    /// Tree name baked into every child basket key (Lot 7a split writing).
+    pub(crate) fn tree_name(&self) -> &str {
+        &self.tree_name
+    }
+
+    /// The child leaves of the parent with the `RefKey::Ptr` addresses used
+    /// when serializing the child branches themselves, so the `TTree::fLeaves`
+    /// array and each child `TBranchElement::fLeaves` share the same reference
+    /// keys and ROOT's reference table deduplicates them. The addresses are
+    /// the ones of the leaf objects attached in the parent `fBranches`
+    /// ([`attach_children`](#method.attach_children)), the same objects the
+    /// child branches serialize in their own `fLeaves`.
+    pub(crate) fn child_leaf_addresses(&self) -> Vec<(&Leaf, usize)> {
+        self.branch
+            .branches()
+            .map(|child| {
+                let leaf = &child.tbranch().leaves[0];
+                (leaf, leaf_ptr(leaf))
+            })
+            .collect()
+    }
+}
+
+impl<'a> WSplitBranch<'a> {
+    /// Build a split branch writer for a flat custom struct `U`.
+    ///
+    /// Returns `Err(crate::Error::Format(_))` (never panics, never silently
+    /// downgrades) for a non-struct type or for a struct carrying any field
+    /// kind that is not a primitive scalar or a 1D fixed-size array of
+    /// primitives (`String`, `Vec<T>`, nested structs).
+    pub(crate) fn new<U>(
+        name: &str,
+        it: impl Iterator<Item = U> + 'a,
+        tree: &mut WriterTree<'a>,
+        split_level: i32,
+    ) -> crate::Result<Self>
+    where
+        U: Marshaler + 'a,
+    {
+        let kind = U::kind();
+        let fields = match &kind {
+            MarshallerKind::Struct { fields } => fields,
+            _ => {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: type '{}' is not a flat custom struct; \
+                     split writing requires a struct of primitive scalars and 1D fixed-size \
+                     arrays of primitives",
+                    U::class_name()
+                )));
+            }
+        };
+
+        // Flat-struct validation: every field must be a primitive scalar or a
+        // 1D fixed-size array of primitives. `String`, `Vec<T>` and nested
+        // struct fields are rejected explicitly.
+        for f in fields {
+            if f.vec.is_some() {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a \
+                     std::vector, which split writing does not support yet",
+                    f.name,
+                    U::class_name()
+                )));
+            }
+            if f.nested.is_some() {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a nested \
+                     struct, which split writing does not support yet",
+                    f.name,
+                    U::class_name()
+                )));
+            }
+            if crate::rdict::streamers::basic_type_info(f.root_type).is_none() {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' has \
+                     unsupported type '{}' for split writing (only primitive scalars and 1D \
+                     fixed-size arrays of primitives are supported)",
+                    f.name,
+                    U::class_name(),
+                    f.root_type
+                )));
+            }
+        }
+
+        // `U::class_name()` returns an owned `String` (derive generates
+        // `String::from(...)`); the `TBranchElement` constructors take owned
+        // names, so keep the local owned and clone where a second copy is
+        // needed (child `fParentName`).
+        let class_name = U::class_name();
+
+        // Streamer infos of the struct (a flat struct has no nested levels by
+        // construction of the validation above, so this is the root record
+        // only). The parent branch carries its checksum/class version.
+        let all = make_all_streamer_infos_for_marshaler_type::<U>();
+        let streamer = all[0].clone();
+        for si in &all {
+            tree.add_streamer(si.clone());
+        }
+        let (chksum, clsver) = (streamer.chksum(), streamer.clsver());
+
+        // --- parent split branch -------------------------------------------
+        let mut ptbranch = TBranch::new(name.to_string());
+        ptbranch.iobits = tree.iobits();
+        ptbranch.basket_size = tree.basket_size();
+        ptbranch.max_baskets = DEFAULT_MAX_BASKETS;
+        // ROOT's split parent never fills its own basket: `fWriteBasket`
+        // stays 0 and `fBasketEntry` holds a single entry (0).
+        ptbranch.basket_entry.push(0);
+        ptbranch.split_level = split_level;
+        ptbranch.entry_offset_len = 1000;
+        ptbranch.named.title = name.to_string();
+
+        // Placeholder parent leaf: ROOT writes one leaf named after the
+        // parent branch itself (`fLen = 1`, `fLenType = 0`, `fID = -2`,
+        // `fLeafType = -1`, probe `LEAF name='evt' ... id=-2 leaf_type=-1`).
+        // Build it directly (instead of `Leaf::new::<U>`, which stamps the
+        // whole-struct `sizeof` into `fLenType`) with the probe's exact
+        // placeholder metadata.
+        let mut parent_leaf = Leaf::Element(LeafElement::new(
+            TLeaf::default()
+                .with_name(name.to_string())
+                .with_title(name.to_string())
+                .with_len(1)
+                .with_etype(0),
+        ));
+        match &mut parent_leaf {
+            Leaf::Element(le) => {
+                le.set_id(-2);
+                le.set_ltype(-1);
+            }
+            _ => {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: internal error building the parent \
+                     placeholder leaf of '{}'",
+                    name
+                )));
+            }
+        }
+        ptbranch.leaves.push(parent_leaf);
+
+        let mut branch = TBranchElement::new(class_name.clone(), ptbranch);
+        // Probe: parent `fType = 0`, `fStreamerType = -1`, `fID = -2`.
+        branch.set_branch_element_type(0);
+        branch.set_split_streamer_meta(-2, -1);
+        branch.set_parent_class_name("");
+        branch.set_class_metadata(chksum, clsver as i16);
+        // The split parent is a top-level tree entry.
+        branch.set_is_top_level(Some(true));
+
+        // --- child branches, one per field ---------------------------------
+        // ROOT `Unroll` naming (probe-confirmed): a parent name without a
+        // trailing dot yields bare child names (`"evt"` -> `"id"`, `"pos[3]"`),
+        // a parent name ending with a dot yields `<parent>.<field>`.
+        let mut children: Vec<WBranch<'a>> = Vec::with_capacity(fields.len());
+        for (idx, f) in fields.iter().enumerate() {
+            // ROOT `Unroll` naming (probe-confirmed): a parent name without a
+            // trailing dot yields bare child names (`"evt"` -> `"id"`,
+            // `"pos[3]"`), a parent name ending with a dot yields
+            // `<parent>.<field>`; the array dimension `[N]` of an array field
+            // is appended to the child name.
+            let child_name = if name.ends_with('.') {
+                match f.array_len {
+                    Some(n) => format!("{}{}[{}]", name, f.name, n),
+                    None => format!("{}{}", name, f.name),
+                }
+            } else {
+                match f.array_len {
+                    Some(n) => format!("{}[{}]", f.name, n),
+                    None => f.name.to_string(),
+                }
+            };
+            let mut ctbranch = TBranch::new(child_name.clone());
+            ctbranch.iobits = tree.iobits();
+            ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+            ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
+            ctbranch.basket_entry.push(0);
+            ctbranch.split_level = 0;
+            ctbranch.named.title = child_name.clone();
+
+            // Child leaf: ROOT strips the `[N]` array dimension from the
+            // branch name for the leaf name and keeps the full branch name as
+            // the leaf title (probe: `CLEAF name='pos' title='pos[3]'`,
+            // `CLEAF name='mask' title='mask[2]'`), so the leaf name is the
+            // branch name truncated at the first `[`.
+            let len = match f.array_len {
+                Some(n) => n as i32,
+                None => 1,
+            };
+            let unsigned = is_unsigned_root_type(f.root_type);
+            let leaf_name = match child_name.find('[') {
+                Some(pos) => &child_name[..pos],
+                None => child_name.as_str(),
+            };
+            // ROOT writes the branch `fStreamerType` into the child leaf's
+            // `fType` (`tree/tree/src/TBranchElement.cxx`:
+            // `new TLeafElement(this, name, fID, fStreamerType)`), so the
+            // streamer element type code is resolved once here and used both
+            // for the leaf `fType` and the branch `fStreamerType`.
+            let stype = match field_streamer_type(&streamer, idx) {
+                Some(stype) => stype,
+                None => {
+                    return Err(crate::Error::Format(format!(
+                        "WriterTree::new_branch_with_split: field '{}' of struct '{}' has no \
+                         resolvable streamer element type",
+                        f.name,
+                        U::class_name()
+                    )));
+                }
+            };
+            let tleaf = TLeaf::default()
+                .with_name(leaf_name.to_string())
+                .with_title(child_leaf_title(&child_name, f))
+                .with_len(len)
+                .with_etype(field_element_size(f.root_type))
+                .with_unsigned(unsigned);
+            let mut leaf = Leaf::Element(LeafElement::new(tleaf));
+            match &mut leaf {
+                Leaf::Element(le) => {
+                    le.set_id(idx as i32);
+                    le.set_ltype(stype);
+                }
+                _ => {
+                    return Err(crate::Error::Format(format!(
+                        "WriterTree::new_branch_with_split: internal error building the child \
+                         leaf of '{}'",
+                        child_name
+                    )));
+                }
+            }
+            ctbranch.leaves.push(leaf);
+
+            let mut cbranch = TBranchElement::new(class_name.clone(), ctbranch);
+            // Probe: child `fType = 0`, `fStreamerType` = streamer element
+            // type code, `fID` = field index, `fParentName` = struct class
+            // name, `fSplitLevel = 0`.
+            cbranch.set_branch_element_type(0);
+            cbranch.set_parent_class_name(&class_name);
+            cbranch.set_class_metadata(chksum, clsver as i16);
+            cbranch.set_split_streamer_meta(idx as i32, stype);
+
+            children.push(WBranch::new_split_child(Branch::Element(cbranch)));
+        }
+
+        // Attach the child branches to the parent `fBranches` right away, as
+        // clones: the clones carry the metadata (and the leaves) the parent
+        // serializes, and the tree's `fLeaves` array references THE SAME
+        // clone leaf objects by `RefKey::Ptr` (see `child_leaf_addresses`),
+        // so ROOT's reference table deduplicates them into one leaf per
+        // field.
+        let attached: Vec<Branch> = children
+            .iter()
+            .map(|child| child.branch().clone())
+            .collect();
+        let mut branch = Branch::Element(branch);
+        branch.set_branches(attached);
+
+        let tree_name = tree.name().to_string();
+
+        Ok(Self {
+            branch,
+            children,
+            iterator: Box::new(TypedSplitFieldIter { iter: it }),
+            class_name,
+            split_level,
+            tree_name,
+            seek_pdir: 0,
+        })
+    }
+
+    /// Write one entry: pull the next struct item and push every field to its
+    /// child branch. Returns the number of bytes written to the baskets, or
+    /// `None` when the iterator is exhausted.
+    ///
+    /// The type-erased iterator and the children are `mem::swap`ped out of
+    /// `self` for the duration of the pull (and swapped back afterwards), so
+    /// the iterator's `split` / `children` arguments can borrow both without
+    /// conflicting borrows on `self`.
+    pub(crate) fn write(
+        &mut self,
+        _tree: &mut WriterTree<'a>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<Option<i32>> {
+        self.seek_pdir = seek_pdir;
+
+        // Pull the next struct item through the type-erased field iterator:
+        // the entry bytes are pushed to each child branch's current basket
+        // (creating a new one on demand) and the child branch/leaf
+        // bookkeeping (entries, offsets, basket_size overflow) is updated.
+        let mut iterator = std::mem::replace(&mut self.iterator, Box::new(NeverSplitFieldIter));
+        let mut children = std::mem::take(&mut self.children);
+        let ret = iterator.fill_next(self, file, seek_pdir, &mut children);
+        // ROOT's split parent counts its entries (`TBranchElement::FillImpl`
+        // does `++fEntries` for a split parent with sub-branches), so the
+        // parent branch carries the number of entries written.
+        let entries = children
+            .first()
+            .map(|c| c.branch().tbranch().entries)
+            .unwrap_or(0);
+        self.branch.tbranch_mut().entries = entries;
+        self.iterator = iterator;
+        self.children = children;
+
+        ret
+    }
+
+    /// Flush every child branch's current basket (called at tree close).
+    pub(crate) fn flush_children(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        for child in self.children.iter_mut() {
+            child.flush_split_child(file)?;
+        }
+        Ok(())
+    }
+
+    /// Re-clone the (now final) child branches into the parent `fBranches`
+    /// right before the tree is marshalled (Lot 7a split writing).
+    ///
+    /// The attachment built by [`WSplitBranch::new`] is a snapshot: entries,
+    /// basket bookkeeping and basket byte counts keep accumulating in the
+    /// writer's live child branches afterwards, so the attachment is stale by
+    /// the time the tree is serialized. This method refreshes it (after every
+    /// child basket has been flushed) so the marshalled parent carries the
+    /// final child branch state, and the tree's `fLeaves` array references
+    /// the same clone leaf objects (`child_leaf_addresses`).
+    pub(crate) fn attach_children(&mut self) {
+        let attached: Vec<Branch> = self
+            .children
+            .iter()
+            .map(|child| child.branch().clone())
+            .collect();
+        self.branch.set_branches(attached);
+    }
+}
+
+/// Whether a ROOT C++ type name denotes an unsigned builtin (the leaf carries
+/// the `fIsUnsigned` flag, probe: `mask` ushort -> `unsigned=1`).
+fn is_unsigned_root_type(root_type: &str) -> bool {
+    matches!(
+        root_type,
+        "uint8_t"
+            | "uint16_t"
+            | "unsigned char"
+            | "uint32_t"
+            | "unsigned int"
+            | "uint64_t"
+            | "UChar_t"
+            | "UShort_t"
+            | "UInt_t"
+            | "ULong64_t"
+    )
+}
+
+/// Element size in bytes of a ROOT C++ builtin type, stored in the leaf
+/// `fLenType` field (`TLeaf::fLenType`; the leaf `fType` carries the
+/// `TBranchElement::fStreamerType` streamer element type code instead, see
+/// `WSplitBranch::new`).
+fn field_element_size(root_type: &str) -> i32 {
+    match crate::rdict::streamers::basic_type_info(root_type) {
+        Some((_, size)) => size,
+        None => 0,
+    }
+}
+
+/// `TLeaf` title of a split child leaf: exactly the child branch name (probe:
+/// `CLEAF name='pos' title='pos[3]'`, `CLEAF name='id' title='id'`) — the
+/// `[N]` array dimension is already part of the child branch name.
+fn child_leaf_title(child_name: &str, _f: &crate::rbytes::StructField) -> String {
+    child_name.to_string()
+}
+
+/// Resolve the `TBranchElement::fStreamerType` of a split child branch from
+/// the streamer element at index `idx` of the struct's `TStreamerInfo`:
+/// ROOT writes `TStreamerElement::GetType()` (the element `fType` code, e.g.
+/// 3 `kInt`, 5 `kFloat`, 25 `kOffsetL + kFloat` for `float[N]`).
+fn field_streamer_type(streamer: &crate::rdict::StreamerInfo, idx: usize) -> Option<i32> {
+    let element = streamer.element_by_id(idx)?;
+    Some(element.element().etype().to_i32())
+}
+
+/// Raw memory address key of a leaf object, matching the `RefKey::Ptr` used
+/// by `WriterTree::marshal` and `TBranch::marshal` when serializing it.
+fn leaf_ptr(leaf: &Leaf) -> usize {
+    std::ptr::from_ref(leaf) as usize
+}
+
+/// Type-erased per-entry iterator of a split branch: pulls one struct item
+/// from the underlying typed iterator and pushes every field to its child
+/// branch basket.
+pub(crate) trait SplitFieldIter {
+    fn fill_next(
+        &mut self,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+        children: &mut [WBranch<'_>],
+    ) -> crate::riofs::Result<Option<i32>>;
+}
+
+/// Adapter erasing the item type of a typed iterator of [Marshaler] struct
+/// items for a split branch. Each entry is pushed to every child branch in
+/// field order through `Marshaler::marshal_field`.
+struct TypedSplitFieldIter<I>
+where
+    I: Iterator,
+{
+    iter: I,
+}
+
+impl<I> SplitFieldIter for TypedSplitFieldIter<I>
+where
+    I: Iterator,
+    I::Item: Marshaler,
+{
+    fn fill_next(
+        &mut self,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+        children: &mut [WBranch<'_>],
+    ) -> crate::riofs::Result<Option<i32>> {
+        let Some(item) = self.iter.next() else {
+            return Ok(None);
+        };
+        let mut total = 0i32;
+        for (idx, child) in children.iter_mut().enumerate() {
+            let n = child.write_split_field(idx, &item, split, file, seek_pdir)?;
+            total += n;
+        }
+        Ok(Some(total))
     }
 }
 

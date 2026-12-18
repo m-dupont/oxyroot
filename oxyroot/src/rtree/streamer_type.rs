@@ -155,7 +155,15 @@ pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
         return None;
     }
 
-    let leaftype = if EReadWrite::OffsetL < leaftype && leaftype < EReadWrite::OffsetP {
+    // ROOT's leaf type code normalization (`TLeafElement` constructor,
+    // `tree/tree/src/TLeafElement.cxx`): a code strictly above `kOffsetL`
+    // (20) and at or below `kOffsetP` (40) is `kOffsetL` + the base type, a
+    // code strictly above `kOffsetP` is `kOffsetP` + the base type. The
+    // window bounds are strict (`bareType > kOffsetL`, `bareType > kOffsetP`
+    // in the C++ source), so base codes like `kBool` (18) and `kFloat16`
+    // (19), which sit numerically inside the window, correctly pass through
+    // unchanged.
+    let leaftype = if leaftype > EReadWrite::OffsetL && leaftype < EReadWrite::OffsetP {
         leaftype - EReadWrite::OffsetL.to_i32()
     } else {
         leaftype
@@ -186,8 +194,25 @@ pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
             EReadWrite::Counter => Some("int32_t"),
             EReadWrite::UInt | EReadWrite::Bits => Some("uint32_t"),
 
+            // ROOT's `kLong` (4) / `kULong` (14): the 64-bit codes
+            // (`TLeafElement` size switch, `tree/tree/src/TLeafElement.cxx`:
+            // `kLong_t`/`kULong_t` fall in the `fLenType = 8` group) are
+            // 64-bit legacy aliases, hence `int64_t` / `uint64_t` (ROOT's
+            // `TDataType.h` maps `kLong_t` to `Long64_t`).
             EReadWrite::Long => Some("int64_t"),
             EReadWrite::ULong => Some("uint64_t"),
+
+            // ROOT's 64-bit leaf type codes (`kLong64` = 16 / `kULong64` =
+            // 17): the leaf type code ROOT writes for a `Long64_t` /
+            // `ULong64_t` data member (`TLeafElement` constructor,
+            // `tree/tree/src/TLeafElement.cxx`).
+            EReadWrite::Long64 => Some("int64_t"),
+            EReadWrite::ULong64 => Some("uint64_t"),
+
+            // ROOT's `kBool` (18): the leaf type code ROOT writes for a
+            // `Bool_t` data member (probe: split `flag` child leaf
+            // `fType` = 18).
+            EReadWrite::Bool => Some("bool"),
 
             EReadWrite::Float => Some("float"),
             EReadWrite::Double => Some("double"),

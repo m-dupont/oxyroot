@@ -5,7 +5,7 @@ use crate::rdict::StreamerInfo;
 use crate::riofs::file::RootFileStreamerInfoContext;
 #[cfg(test)]
 use crate::rtree::branch::MIN_BASKET_SIZE;
-use crate::rtree::branch::wbranch::WBranch;
+use crate::rtree::branch::wbranch::{WBranch, WBranchOrSplit, WSplitBranch};
 use crate::rtree::branch::{DEFAULT_BASKET_SIZE, clamp_basket_size};
 use crate::rtree::tree::base::Tree;
 use crate::rtree::tree::tio_features::TioFeatures;
@@ -30,7 +30,7 @@ file.close().expect("Can not close file");
  */
 
 pub struct WriterTree<'a> {
-    tree: Tree<WBranch<'a>>,
+    tree: Tree<WBranchOrSplit<'a>>,
     callbacks: Vec<Box<dyn FnMut(StateCallBack) + 'a>>,
     /// Default basket size (in bytes) assigned to newly created branches.
     basket_size: i32,
@@ -108,7 +108,89 @@ impl<'a> WriterTree<'a> {
         S: AsRef<str>,
     {
         let wbranchwb = WBranch::new::<T>(name.as_ref(), provider.into_iter(), self);
-        self.tree.branches.push(wbranchwb);
+        self.tree
+            .branches
+            .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
+    }
+
+    /// Add a new branch to the tree, writing a flat custom struct as a split
+    /// columnar `TBranchElement` hierarchy (Lot 7a split writing).
+    ///
+    /// `T` must be a flat `#[derive(Marshaler)]` custom struct: every field is
+    /// a primitive scalar (`i8..u64`, `f32`, `f64`, `bool`) or a 1D fixed-size
+    /// array `[T; N]` of primitives. Any other field kind (`String`, `Vec<T>`,
+    /// nested structs) — or a non-struct type — returns
+    /// `Err(crate::Error::Format(_))` instead of panicking or silently
+    /// downgrading.
+    ///
+    /// The emitted file matches ROOT's own split writing exactly (verified
+    /// against the ROOT 6.40.06 probe of a split `FlatEvt` struct): a parent
+    /// `TBranchElement` (`fID = -2`, `fType = 0`, `fStreamerType = -1`,
+    /// `fSplitLevel = splitlevel`, `fEntryOffsetLen = 1000`, `fWriteBasket =
+    /// 0`, one placeholder parent leaf) holding one child `TBranchElement` +
+    /// `TLeafElement` per field (`fID = field index`, `fStreamerType` =
+    /// `TStreamerElement::GetType()`, independent baskets). The child branch
+    /// names follow ROOT's `Unroll` convention: bare field names (`"evt"` ->
+    /// `"id"`, `"pos[3]"`) for a parent without a trailing dot, `evt_dot.id`
+    /// for a parent named `"evt_dot."`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use oxyroot::{Marshaler, RootFile, WriterTree};
+    ///
+    /// #[derive(Marshaler)]
+    /// struct Pt {
+    ///     x: i32,
+    ///     y: f32,
+    /// }
+    ///
+    /// let path = std::env::temp_dir().join("oxyroot_split_example.root");
+    /// {
+    ///     let mut file = RootFile::create(&path).expect("create");
+    ///     let mut tree = WriterTree::new("t");
+    ///     let pts = vec![Pt { x: 1, y: 2.5 }, Pt { x: 3, y: 4.5 }];
+    ///     // any `IntoIterator` works: an owned `Vec`, an iterator
+    ///     // (`pts.iter().map(Clone::clone)`), a range, ...
+    ///     tree.new_branch_with_split("evt", pts, 1)
+    ///         .expect("split branch");
+    ///     tree.write(&mut file).expect("write");
+    ///     file.finish().expect("finish");
+    /// }
+    /// let _ = std::fs::remove_file(&path);
+    /// ```
+    pub fn new_branch_with_split<T, S>(
+        &mut self,
+        name: S,
+        provider: impl IntoIterator<Item = T, IntoIter: 'a>,
+        split_level: i32,
+    ) -> crate::Result<()>
+    where
+        T: Marshaler + 'a,
+        S: AsRef<str>,
+    {
+        if split_level <= 0 {
+            // `split_level <= 0` delegates to the unsplit branch behaviour
+            // (Lot 7a: `new_branch` keeps its exact unsplit `split_level = 0`
+            // behaviour; the default switch to 99 is deferred to Lot 7c).
+            let wbranchwb = WBranch::new::<T>(name.as_ref(), provider.into_iter(), self);
+            self.tree
+                .branches
+                .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
+            return Ok(());
+        }
+        let wsplit =
+            WSplitBranch::new::<T>(name.as_ref(), provider.into_iter(), self, split_level)?;
+        // The split parent is a top-level tree entry; its live child branches
+        // stay inside the `WSplitBranch` writer (their leaves are collected
+        // in the tree's `fLeaves` array through
+        // `WBranchOrSplit::collect_split_child_leaves`, matching the
+        // `RefKey::Ptr` addresses used when marshalling each child
+        // `TBranchElement`).
+        self.tree
+            .branches
+            .push(WBranchOrSplit::Split(Box::new(wsplit)));
+        Ok(())
     }
 
     /// Return the default basket size (in bytes) used for newly created branches.
@@ -162,7 +244,9 @@ impl<'a> WriterTree<'a> {
             self,
             basket_size,
         );
-        self.tree.branches.push(wbranchwb);
+        self.tree
+            .branches
+            .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
     }
 
     /// Effectively write the tree to the file.
@@ -215,10 +299,14 @@ impl<'a> WriterTree<'a> {
                 f(StateCallBack::Before);
             }
             for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
+                // Read the branch name up front: the mutable borrow below
+                // lives for the whole `write` call (the `writer_mut` borrow
+                // of `b` must be released before the next iteration).
+                let name = b.branch().name().to_string();
                 for f in self.callbacks.iter_mut() {
-                    f(StateCallBack::Branch(b.name().to_string()));
+                    f(StateCallBack::Branch(name.clone()));
                 }
-                match b.write(self, file, seek_pdir)? {
+                match b.writer_mut().write(self, file, seek_pdir)? {
                     None => *d = true,
                     Some(nbytes) => {
                         tot += nbytes;
@@ -241,10 +329,19 @@ impl<'a> WriterTree<'a> {
         Ok(())
     }
 
-    fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+    pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         trace!(";WriterTree.flush:{:?}", true);
         for b in self.tree.branches.iter_mut() {
             b.flush(file)?;
+        }
+        // Lot 7a split writing: refresh the parent `fBranches` attachment with
+        // the final child branch state (entries, basket bookkeeping and
+        // basket byte counts were accumulated in the live children after the
+        // construction-time attachment in `WSplitBranch::new`).
+        for b in self.tree.branches.iter_mut() {
+            if let WBranchOrSplit::Split(ws) = b {
+                ws.attach_children();
+            }
         }
         Ok(())
     }
@@ -336,10 +433,23 @@ impl Marshaler for WriterTree<'_> {
         trace!(";WriterTree.marshal.buf.value:{:?}", w.p());
 
         {
+            // The `fBranches` array is a `TObjArray` of the branch objects
+            // themselves (`TBranch` / `TBranchElement`), each keyed by its
+            // memory address so the `refs_p` reference table deduplicates
+            // them (ROOT writes `TBranch` / `TBranchElement`, not the writer
+            // wrapper enum).
             let mut branches = WriterObjArray::new();
             // let tbranches = std::mem::take()
             for b in self.tree.branches.iter() {
-                branches.push(b, RefKey::Ptr(std::ptr::addr_of!(*b) as usize));
+                let branch = b.branch();
+                match branch {
+                    crate::Branch::Base(tb) => {
+                        branches.push(tb, RefKey::Ptr(std::ptr::from_ref(tb) as usize));
+                    }
+                    crate::Branch::Element(te) => {
+                        branches.push(te, RefKey::Ptr(std::ptr::from_ref(te) as usize));
+                    }
+                }
             }
             w.write_object(&branches)?;
         }
@@ -349,7 +459,17 @@ impl Marshaler for WriterTree<'_> {
             let mut leaves = WriterObjArray::new();
             for b in self.tree.branches.iter() {
                 for leaf in b.branch().tbranch().leaves.iter() {
-                    leaves.push(leaf, RefKey::Ptr(std::ptr::addr_of!(*leaf) as usize));
+                    leaves.push(leaf, RefKey::Ptr(std::ptr::from_ref(leaf) as usize));
+                }
+                // Lot 7a split writing: a split parent branch carries its data
+                // in its child sub-branches, whose `TLeafElement`s are also
+                // part of the tree's `fLeaves` array (ROOT `TTree::GetListOfLeaves`
+                // collects every leaf of the hierarchy). Collect them by the
+                // SAME address as the child branches use when marshalling
+                // their own `fLeaves` (the live child leaves), so ROOT's
+                // reference table deduplicates them.
+                for (leaf, addr) in b.collect_split_child_leaves() {
+                    leaves.push(leaf, RefKey::Ptr(addr));
                 }
             }
 
@@ -536,6 +656,233 @@ mod tests {
             assert_eq!(got_a, vec![10.0, 20.0, 30.0]);
         }
 
+        let _ = std::fs::remove_file(&path);
+    }
+
+    // -----------------------------------------------------------------------
+    // Lot 7a: split (columnar) writing of flat custom structs
+    // -----------------------------------------------------------------------
+
+    use crate::rtree::leaf::Leaf;
+    use crate::{Marshaler, RootFile, WriterTree};
+
+    // The derive-generated `Marshaler` impl references `oxyroot::…` paths;
+    // alias the crate to itself so the derive output resolves inside the
+    // oxyroot crate itself.
+    #[cfg(feature = "derive")]
+    use crate as oxyroot;
+
+    /// Flat custom struct mirroring the ROOT 6.40.06 probe `FlatEvt`: one
+    /// scalar of every primitive width plus two fixed arrays (a `float[3]`
+    /// and an unsigned `ushort[2]`), the shape the split writer must support.
+    #[cfg(feature = "derive")]
+    #[derive(Marshaler)]
+    #[oxyroot(class_name = "FlatEvt")]
+    struct FlatEvt {
+        id: i32,
+        energy: f32,
+        weight: f64,
+        flag: bool,
+        pos: [f32; 3],
+        mask: [u16; 2],
+    }
+
+    #[cfg(feature = "derive")]
+    fn flatevt_value(i: i32) -> FlatEvt {
+        FlatEvt {
+            id: i * 13 - 42,
+            energy: i as f32 * 0.5,
+            weight: i as f64 * 0.25,
+            flag: i % 2 == 0,
+            pos: [i as f32 + 0.5, 1.5, 2.5],
+            mask: [i as u16, 7],
+        }
+    }
+
+    /// Build a split branch of `FlatEvt` named `name` with `split_level` and
+    /// write the tree (3 entries) to `path`; returns the tree for inspection.
+    #[cfg(feature = "derive")]
+    fn write_split_tree(path: &std::path::Path, name: &str, split_level: i32) {
+        let mut file = RootFile::create(path).expect("create");
+        file.set_compression(crate::Compression::None)
+            .expect("compression");
+        let mut tree = WriterTree::new("t");
+        tree.new_branch_with_split(name, (0..3i32).map(flatevt_value), split_level)
+            .expect("split branch");
+        tree.write(&mut file).expect("write");
+        file.finish().expect("finish");
+    }
+
+    /// The parent `TBranchElement` must carry the probe metadata: `fID = -2`,
+    /// `fType = 0`, `fStreamerType = -1`, `fSplitLevel = split_level`,
+    /// `fEntryOffsetLen = 1000`, `fWriteBasket = 0`, one placeholder parent
+    /// leaf (`fLen = 1`, `fLenType = 0`, `fID = -2`, `fLeafType = -1`) and the
+    /// struct `TStreamerInfo` checksum / class version.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_parent_branch_carries_probe_metadata() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_split_parent_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        write_split_tree(&path, "evt", 1);
+
+        let mut f = RootFile::open(&path).expect("open");
+        let tree = f.get_tree("t").expect("get tree");
+        let b = tree.branch("evt").expect("branch evt");
+        let te = match b {
+            crate::Branch::Element(te) => te,
+            other => panic!("evt must be a TBranchElement, got {:?}", other.class()),
+        };
+        assert_eq!(te.element_id(), -2, "parent fID");
+        assert_eq!(
+            te.branch_element_type(),
+            crate::rtree::branch::tbranch_element::BranchElementType::Leaf,
+            "parent fType = 0 (kLeafNode)"
+        );
+        assert_eq!(te.streamer_type(), -1, "parent fStreamerType");
+        let tb = &te.branch;
+        assert_eq!(tb.split_level, 1, "parent fSplitLevel");
+        assert_eq!(tb.entry_offset_len, 1000, "parent fEntryOffsetLen");
+        assert_eq!(tb.write_basket, 0, "parent fWriteBasket");
+        assert_eq!(tb.basket_entry, vec![0], "parent fBasketEntry");
+        assert_eq!(tb.branches.len(), 6, "parent fBranches = 6 children");
+        assert_eq!(tb.leaves.len(), 1, "parent has one placeholder leaf");
+        let leaf = &tb.leaves[0];
+        assert_eq!(leaf.name(), "evt", "placeholder leaf name");
+        assert_eq!(leaf.etype(), 0, "placeholder leaf etype (TLeaf lenType)");
+        assert_eq!(leaf.len(), 1, "placeholder leaf fLen = 1 (TLeaf len field)");
+        // Probe: the placeholder parent leaf carries `fLenType = 0`,
+        // `fID = -2`, `fLeafType = -1`.
+        if let Leaf::Element(le) = leaf {
+            assert_eq!(le.ltype, -1, "placeholder leaf fLeafType = -1");
+            assert_eq!(le.id(), -2, "placeholder leaf fID = -2");
+        } else {
+            panic!("placeholder leaf must be a TLeafElement");
+        }
+        // The streamer info checksum of `FlatEvt` must be carried by the
+        // parent (computed, never hardcoded).
+        let all = crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>();
+        let si = &all[0];
+        assert_eq!(si.name(), "FlatEvt");
+        let expected_chksum = si.chksum();
+        assert_eq!(te.chksum(), expected_chksum as i32, "parent chksum");
+        assert_eq!(te.clsver(), si.clsver() as i16, "parent clsver");
+
+        drop(tree);
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Every child branch must carry the probe metadata (bare-name
+    /// convention): name, title, `fID = field index`, `fType = 0`,
+    /// `fStreamerType = TStreamerElement::GetType()`, `fParentName =
+    /// "FlatEvt"`, `fSplitLevel = 0`, one `TLeafElement` with the right
+    /// name/title/len/lentype/id/unsigned flag, and the struct checksum.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_child_branches_carry_probe_metadata() {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_split_children_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+
+        write_split_tree(&path, "evt", 1);
+
+        let mut f = RootFile::open(&path).expect("open");
+        let tree = f.get_tree("t").expect("get tree");
+        let parent = tree.branch("evt").expect("branch evt");
+        let children = parent.branches().collect::<Vec<_>>();
+        assert_eq!(children.len(), 6, "six field children");
+
+        // (name, streamer type code, leaf len, leaf fLenType element size,
+        // unsigned) from the ROOT 6.40.06 probe (`/tmp/lot7a_probe/probe_out.txt`).
+        // ROOT writes the branch `fStreamerType` into the child leaf's `fType`
+        // (`tree/tree/src/TBranchElement.cxx`:
+        // `new TLeafElement(this, name, fID, fStreamerType)`), so the leaf
+        // `fType` equals the streamer type code column below.
+        let expected: [(&str, i32, i32, i32, bool); 6] = [
+            ("id", 3, 1, 4, false),
+            ("energy", 5, 1, 4, false),
+            ("weight", 8, 1, 8, false),
+            ("flag", 18, 1, 1, false),
+            ("pos[3]", 25, 3, 4, false),
+            ("mask[2]", 32, 2, 2, true),
+        ];
+        for (child, (name, stype, len, lentype, unsigned)) in children.iter().zip(expected.iter()) {
+            let te = match child {
+                crate::Branch::Element(te) => te,
+                other => panic!("child {} must be a TBranchElement", other.name()),
+            };
+            assert_eq!(te.name(), *name, "child name");
+            assert_eq!(te.branch.named.title(), *name, "child title");
+            assert_eq!(
+                te.element_id(),
+                expected.iter().position(|e| e.0 == *name).unwrap() as i32,
+                "child fID"
+            );
+            assert_eq!(
+                te.branch_element_type(),
+                crate::rtree::branch::tbranch_element::BranchElementType::Leaf,
+                "child {} fType = 0",
+                name
+            );
+            assert_eq!(te.streamer_type(), *stype, "child {} fStreamerType", name);
+            assert_eq!(te.parent_name(), "FlatEvt", "child {} fParentName", name);
+            assert_eq!(te.branch.split_level, 0, "child {} fSplitLevel", name);
+            // ROOT carries the struct's TStreamerInfo checksum / class version
+            // on every branch of the split hierarchy (probe); compute it from
+            // the same streamer the writer registered (never hardcoded).
+            let si =
+                crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>();
+            assert_eq!(
+                te.chksum(),
+                si[0].chksum() as i32,
+                "child {} chksum (probe)",
+                name
+            );
+            assert_eq!(
+                te.clsver(),
+                si[0].clsver() as i16,
+                "child {} clsver (probe)",
+                name
+            );
+            assert_eq!(te.branch.leaves.len(), 1, "child {} has one leaf", name);
+            let leaf = &te.branch.leaves[0];
+            let expected_leaf_name = match name.rfind('[') {
+                Some(pos) => &name[..pos],
+                None => *name,
+            };
+            assert_eq!(leaf.name(), expected_leaf_name, "child {} leaf name", name);
+            assert_eq!(leaf.title(), *name, "child {} leaf title", name);
+            assert_eq!(leaf.len(), *len, "child {} leaf len", name);
+            assert_eq!(
+                leaf.etype(),
+                *lentype,
+                "child {} leaf fLenType (element size)",
+                name
+            );
+            // `Leaf::unsigned` returns `None` for `TLeafElement` leaves; the
+            // probe's unsigned flag lives in the on-file `TLeaf::fIsUnsigned`.
+            assert_eq!(
+                leaf.tleaf().is_unsigned(),
+                *unsigned,
+                "child {} leaf unsigned",
+                name
+            );
+            if let Leaf::Element(le) = leaf {
+                let idx = expected.iter().position(|e| e.0 == *name).unwrap() as i32;
+                assert_eq!(le.id(), idx, "child {} leaf fID", name);
+                // ROOT writes the branch `fStreamerType` as the leaf `fType`.
+                assert_eq!(le.ltype(), *stype, "child {} leaf fType", name);
+            }
+        }
+
+        drop(tree);
+        drop(f);
         let _ = std::fs::remove_file(&path);
     }
 }

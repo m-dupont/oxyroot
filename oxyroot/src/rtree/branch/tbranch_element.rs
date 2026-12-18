@@ -83,7 +83,7 @@ impl std::fmt::Display for BranchElementType {
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct TBranchElement {
     pub(crate) branch: TBranch,
 
@@ -145,6 +145,71 @@ impl TBranchElement {
     pub(crate) fn set_class_metadata(&mut self, chksum: u32, clsver: i16) {
         self.chksum = chksum as i32;
         self.clsver = clsver;
+    }
+
+    /// Configure the `TBranchElement::fStreamerType` (`fID`) metadata of a
+    /// split sub-branch (Lot 7a split writing).
+    ///
+    /// ROOT's `TBranchElement` sub-branch constructor (`tree/tree/src/
+    /// TBranchElement.cxx`, the `TBranchElement(TClass*, TBranch*, Int_t
+    /// fid)` overload) takes the streamer element index as `fid`: a
+    /// non-negative `fid` sets `fStreamerType = sinfo->GetElement(fid)->
+    /// GetType()` and `fID = fid`, while a negative `fid` (the top-level
+    /// object sentinel, ROOT `TTree::Bronch` writes `-2` for the split
+    /// parent branch) leaves `fStreamerType = -1` and sets `fID = -1`. The
+    /// on-file `fID` / `fStreamerType` fields are distinct from the in-memory
+    /// `self.id` / `self.stype` pair, so this setter carries both.
+    pub(crate) fn set_split_streamer_meta(&mut self, fid: i32, streamer_type: i32) {
+        self.id = fid;
+        self.stype = streamer_type;
+    }
+
+    /// ROOT 6.32.24 / 6.40.06 `TBranchElement::fParentName`: the ROOT class
+    /// name of the object this branch belongs to. ROOT writes the struct
+    /// class name for split sub-branches (verified empirically: children of
+    /// the `"evt"` / `"evt_dot."` split parents carry `GetParentName() ==
+    /// "FlatEvt"`) and an empty string for the top-level split parent
+    /// branch itself.
+    pub(crate) fn set_parent_class_name(&mut self, parent: &str) {
+        self.parent = parent.to_string();
+    }
+
+    /// Set the ROOT `TBranchElement::fType` (`btype`) classification of this
+    /// branch (Lot 7a split writing). ROOT writes `0` (`kLeafNode`) for both
+    /// the split parent branch and its plain member sub-branches (verified
+    /// empirically against the ROOT 6.40.06 probe: every `TBranchElement` of
+    /// the `FlatEvt` split hierarchy has `fType = 0`).
+    pub(crate) fn set_branch_element_type(&mut self, btype: i32) {
+        self.btype = btype;
+    }
+
+    /// ROOT `TBranchElement::fID` (`id` field): the streamer element index of
+    /// this branch. ROOT writes `-2` for a top-level split parent branch
+    /// (`TTree::Bronch` sentinel) and the field index for split sub-branches.
+    pub(crate) fn element_id(&self) -> i32 {
+        self.id
+    }
+
+    /// ROOT `TBranchElement::fID` setter (Lot 7a split writing).
+    pub(crate) fn set_element_id(&mut self, id: i32) {
+        self.id = id;
+    }
+
+    /// ROOT `TBranchElement::fCheckSum` (Lot 7a split writing): the checksum
+    /// of the class the branch belongs to, carried on the branch itself.
+    pub(crate) fn chksum(&self) -> i32 {
+        self.chksum
+    }
+
+    /// ROOT `TBranchElement::fClassVersion` (Lot 7a split writing).
+    pub(crate) fn clsver(&self) -> i16 {
+        self.clsver
+    }
+
+    /// ROOT `TBranchElement::fParentName` (Lot 7a split writing): the ROOT
+    /// class name of the object this branch belongs to.
+    pub(crate) fn parent_name(&self) -> &str {
+        &self.parent
     }
 
     /// ROOT 6.32.24 `TBranchElement::GetType()` (`TBranchElement.h`): the

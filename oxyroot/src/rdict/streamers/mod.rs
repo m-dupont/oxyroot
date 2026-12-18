@@ -51,7 +51,7 @@ fn value_class_name(class_name: &str) -> &str {
 /// builtin members (verified empirically with a `bool`/`int`/`float`/`double`/
 /// `float arr[4]` struct dumped from a ROOT-written file: `TStreamerBasicType`
 /// `fType` = 18 (`kBool`), 3 (`kInt`), 5 (`kFloat`), 8 (`kDouble`)).
-fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
+pub(crate) fn basic_type_info(root_type: &str) -> Option<(EnumNamed, i32)> {
     match root_type {
         "bool" => Some((EnumNamed::Bool, 1)),
         "int8_t" | "Char_t" => Some((EnumNamed::Char, 1)),

@@ -149,7 +149,7 @@ impl Leaf {
         leaf
     }
 
-    fn tleaf(&self) -> &TLeaf {
+    pub(crate) fn tleaf(&self) -> &TLeaf {
         let l: &TLeaf = self.into();
         l
     }
@@ -336,6 +336,15 @@ impl TLeaf {
     pub(crate) fn with_name(mut self, name: String) -> Self {
         self.named.name = name;
         self
+    }
+
+    /// ROOT `TLeaf::fIsUnsigned` (Lot 7a split writing): whether the leaf
+    /// holds unsigned data. The [`Leaf::unsigned`](crate::rtree::leaf::Leaf::unsigned)
+    /// accessor returns `None` for `Leaf::Element` leaves (the on-file
+    /// `TLeafElement` path), so the split writer's unit tests read the flag
+    /// through this direct accessor.
+    pub(crate) fn is_unsigned(&self) -> bool {
+        self.unsigned
     }
 
     pub(crate) fn with_title(mut self, title: String) -> Self {
@@ -710,6 +719,41 @@ impl LeafElement {
             id: -1,
             ltype: -1,
         }
+    }
+
+    /// Set the ROOT `TLeafElement::fID` (`id` field, Lot 7a split writing).
+    ///
+    /// ROOT writes the field index for the leaf of a split sub-branch and
+    /// `-2` for the leaf of a top-level split parent branch (verified
+    /// empirically against the ROOT 6.40.06 probe).
+    pub(crate) fn set_id(&mut self, id: i32) {
+        self.id = id;
+    }
+
+    /// ROOT `TLeafElement::fID` (Lot 7a split writing).
+    pub(crate) fn id(&self) -> i32 {
+        self.id
+    }
+
+    /// ROOT `TLeafElement::fType` (`ltype` field, Lot 7a split writing): the
+    /// leaf type code. For a split child leaf it is the branch's
+    /// `fStreamerType` streamer element type code (`tree/tree/src/
+    /// TBranchElement.cxx`: `new TLeafElement(this, name, fID,
+    /// fStreamerType)`); `-1` for a split parent placeholder leaf.
+    pub(crate) fn ltype(&self) -> i32 {
+        self.ltype
+    }
+
+    /// Set the ROOT `TLeafElement::fLeafType` (`ltype` field, Lot 7a split
+    /// writing).
+    ///
+    /// ROOT writes the leaf element-type code for the leaf of a split
+    /// sub-branch and `-1` for the leaf of a top-level split parent branch
+    /// (verified empirically against the ROOT 6.40.06 probe: `lentype = 0`
+    /// for the parent leaf is the `TLeaf` element size, while `ltype = -1`
+    /// for every leaf of the hierarchy).
+    pub(crate) fn set_ltype(&mut self, ltype: i32) {
+        self.ltype = ltype;
     }
 
     pub(crate) fn write_to_buffer(

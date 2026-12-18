@@ -11,6 +11,7 @@ The `TTree` API is iterator-based:
   - [`WriterTree::new_branch`](WriterTree::new_branch) registers an iterator or collection (`IntoIterator`) whose items implement [`Marshaler`], and [`WriterTree::write`](WriterTree::write) writes the tree to a [`RootFile`].
 - By struct across multiple branches, using [`ReadFromTree`] and [`WriteToTree`] (which can be derived with `features = ["derive"]`).
 - By unsplit `TBranchElement` struct, using [`Marshaler`] (also derivable with `features = ["derive"]`).
+- For writing, [`WriterTree::new_branch_with_split`](WriterTree::new_branch_with_split) writes a flat custom struct as a split (columnar) `TBranchElement` hierarchy (parent + one child branch per field), matching ROOT's own split output.
 
 # Reading and Writing `TH1D` Histograms
 
@@ -88,6 +89,30 @@ let it = 0..15;
 tree.new_branch("it", it);
 tree.write(&mut file).expect("Can not write tree");
 file.close().expect("Can not close file");
+# std::fs::remove_file(s).ok();
+```
+
+# Example: Write a flat custom struct as a split (columnar) branch
+
+```rust
+use oxyroot::{Marshaler, RootFile, WriterTree};
+
+#[derive(Marshaler)]
+struct Pt {
+    x: i32,
+    y: f32,
+}
+
+let s = "/tmp/oxyroot_doctest_split.root";
+{
+    let mut file = RootFile::create(s).expect("Can not create file");
+    let mut tree = WriterTree::new("mytree");
+    let pts = vec![Pt { x: 1, y: 2.5 }, Pt { x: 3, y: 4.5 }];
+    tree.new_branch_with_split("evt", pts, 1)
+        .expect("Can not create split branch");
+    tree.write(&mut file).expect("Can not write tree");
+    file.close().expect("Can not close file");
+}
 # std::fs::remove_file(s).ok();
 ```
 

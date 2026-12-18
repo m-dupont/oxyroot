@@ -590,6 +590,11 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
 
     let mut field_descs = Vec::new();
     let mut marshal_stmts = Vec::new();
+    // One `match` arm per field for the generated `marshal_field` (Lot 7a
+    // split writing): each arm reuses the EXACT per-field `marshal_stmts`
+    // generated for `marshal`, so concatenating `marshal_field(0..N)` is
+    // byte-identical to `marshal`.
+    let mut marshal_field_arms = Vec::new();
 
     for (field, fo) in syn_fields.iter().zip(field_opts.iter()) {
         let ident = field.ident.as_ref().expect("named field").clone();
@@ -791,7 +796,23 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 });
             }
         }
+
+        // `marshal_field` arm (Lot 7a): the SAME per-field statements as the
+        // `marshal` body, wrapped in a byte-count bracket. Taken from the
+        // field's own statement (the last element pushed above), NOT from the
+        // accumulated `marshal_stmts` (which include every earlier field).
+        let idx = marshal_field_arms.len();
+        let field_stmt = marshal_stmts.last().expect("field stmt pushed").clone();
+        marshal_field_arms.push(quote! {
+            #idx => {
+                let beg = w.pos();
+                #field_stmt
+                Ok(w.pos() - beg)
+            }
+        });
     }
+
+    let n_fields = marshal_field_arms.len();
 
     let expanded = quote! {
         impl oxyroot::Marshaler for #name {
@@ -799,6 +820,22 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 let beg = w.pos();
                 #(#marshal_stmts)*
                 Ok(w.pos() - beg)
+            }
+
+            fn marshal_field(
+                &self,
+                index: usize,
+                w: &mut oxyroot::WBuffer,
+            ) -> oxyroot::MarshallerResult<i64> {
+                match index {
+                    #(#marshal_field_arms,)*
+                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                        "{} has no field #{} (only {} fields)",
+                        #class_name,
+                        index,
+                        #n_fields
+                    ))),
+                }
             }
 
             fn kind() -> oxyroot::MarshallerKind {

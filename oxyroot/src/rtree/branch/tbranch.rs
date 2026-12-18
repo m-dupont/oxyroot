@@ -222,7 +222,7 @@ fn embedded_basket_raw_and_offsets(b: &Basket) -> Option<EmbeddedBasketRaw<'_>> 
     })
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct TBranch {
     pub(crate) named: rbase::Named,
     pub(crate) attfill: rbase::AttFill,
@@ -254,7 +254,7 @@ pub struct TBranch {
     /// total number of bytes in all leaves after compression
     pub(crate) zip_bytes: i64,
 
-    branches: Vec<Branch>,
+    pub(crate) branches: Vec<Branch>,
     pub(crate) leaves: Vec<Leaf>,
     pub(crate) baskets: Rc<Vec<Basket>>,
 
@@ -340,7 +340,12 @@ impl TBranch {
     }
 
     pub(crate) fn synthesize_multi_leaf_subbranches(&mut self) {
-        if !self.branches.is_empty() || self.leaves.len() <= 1 {
+        // Lot 7a split writing: a split parent branch (`fSplitLevel >= 1` with
+        // one placeholder parent leaf and non-empty `fBranches`) carries its
+        // data in its sub-branches, not in a multi-leaf basket: the
+        // multi-leaf projection synthesis applies only to unsplit branches
+        // (ROOT `TBranch::Streamer` does the same split-level bump).
+        if self.split_level > 0 || !self.branches.is_empty() || self.leaves.len() <= 1 {
             return;
         }
 
@@ -1096,14 +1101,24 @@ impl Marshaler for TBranch {
         trace!(";TBranch.marshal.buf.value:{:?}", &w.p()[len..]);
         trace!(";TBranch.marshal.buf.pos.before_branches:{:?}", w.pos());
         {
-            let branches = WriterObjArray::new();
-            //unimplemented!("self.branches.len() > 0");
-            if !self.branches.is_empty() {
-                return Err(crate::rbytes::Error::Misc(
-                    "not yet implemented: TBranch::marshal with sub-branches".to_string(),
-                ));
+            // Lot 7a split writing: the sub-branches of a split parent branch
+            // are serialized as a `TObjArray` of `TBranchElement` objects
+            // (ROOT `TBranch::Streamer` writes `fBranches` the same way), each
+            // keyed by its address so the `refs_p`/`refs_s` reference tables
+            // of the enclosing `WBuffer` deduplicate them (see
+            // `WriterTree::new_branch_with_split`, which attaches the finalized
+            // child branches to the parent before marshalling).
+            let mut branches = WriterObjArray::new();
+            for b in self.branches.iter() {
+                match b {
+                    Branch::Base(tb) => {
+                        branches.push(tb, RefKey::Ptr(std::ptr::addr_of!(*tb) as usize))
+                    }
+                    Branch::Element(te) => {
+                        branches.push(te, RefKey::Ptr(std::ptr::addr_of!(*te) as usize))
+                    }
+                }
             }
-
             w.write_object(&branches)?;
         }
         trace!(";TBranch.marshal.buf.len:{:?}", w.p()[len..].len());
@@ -1229,21 +1244,51 @@ mod tests {
         );
     }
 
-    /// `TBranch::marshal` with sub-branches used to hit `unimplemented!()`:
-    /// it must now return `Err`.
+    /// `TBranch::marshal` with sub-branches used to hit `unimplemented!()`;
+    /// Lot 7a made it serialize `fBranches` as a `TObjArray` of the
+    /// sub-branches (ROOT `TBranch::Streamer` does the same), so the
+    /// serialization must now round-trip: the sub-branch names survive a
+    /// marshal / unmarshal cycle. The branch is seeded like a freshly
+    /// created split parent (`basket_entry = [0]`, `write_basket = 0`,
+    /// `max_baskets` default) so the basket tables marshal cleanly.
     #[test]
-    fn tbranch_marshal_with_branches_returns_error() {
+    fn tbranch_marshal_with_branches_round_trips() {
         let mut branch = TBranch::default();
         // any Branch variant is enough to make `branches` non-empty
-        branch
-            .branches
-            .push(Branch::Base(TBranch::new("sub".to_string())));
+        let mut sub = TBranch::new("sub".to_string());
+        // the sub-branch is marshalled as a `TObjArray` member, so it needs
+        // the same seeded basket tables as the parent (see below)
+        sub.basket_bytes.push(0);
+        sub.basket_entry.push(0);
+        sub.basket_seek.push(0);
+        sub.max_baskets = 1;
+        branch.branches.push(Branch::Base(sub));
+        // `TBranch::marshal` slices `basket_bytes[0..write_basket]`,
+        // `basket_entry[0..write_basket + 1]` and
+        // `basket_seek[0..write_basket]`; seed the tables exactly like a
+        // freshly created, not-yet-flushed branch (as `WBranch::new` does).
+        branch.basket_bytes.push(0);
+        branch.basket_entry.push(0);
+        branch.basket_seek.push(0);
+        branch.max_baskets = 1;
 
         let mut w = WBuffer::new(0);
-        let err = branch.marshal(&mut w).unwrap_err();
-        assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+        branch.marshal(&mut w).expect("marshal with branches");
+        let bytes = w.buffer();
+        assert!(!bytes.is_empty(), "marshal must write bytes");
+
+        let mut r = RBuffer::new(&bytes, 0);
+        let mut back = TBranch::default();
+        back.unmarshal(&mut r).expect("unmarshal");
+        assert_eq!(
+            back.branches.len(),
+            1,
+            "the sub-branch must survive the round-trip"
+        );
+        assert_eq!(
+            back.branches[0].name(),
+            "sub",
+            "the sub-branch name must survive the round-trip"
         );
     }
 

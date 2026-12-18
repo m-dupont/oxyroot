@@ -1,5 +1,5 @@
 mod tbranch;
-mod tbranch_element;
+pub(crate) mod tbranch_element;
 mod tbranch_props;
 
 pub(crate) mod wbranch;
@@ -31,7 +31,7 @@ pub(crate) enum BranchChunks {
 ///
 /// Choice between `TBranch` or `TBranchElement` is done when Root file is read.
 /// [Branch] should not be constructed by user but accessed via [`ReaderTree::branch`](crate::ReaderTree::branch)
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Branch {
     Base(TBranch),
     Element(TBranchElement),
@@ -79,17 +79,22 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Branch {
 // }
 
 impl Branch {
-    fn tbranch_mut(&mut self) -> &mut TBranch {
-        match self {
-            Branch::Base(bb) => bb,
-            Branch::Element(be) => &mut be.branch,
-        }
-    }
-
     pub(crate) fn tbranch(&self) -> &TBranch {
         match self {
             Branch::Base(bb) => bb,
             Branch::Element(be) => &be.branch,
+        }
+    }
+
+    /// Mutable access to the underlying [`TBranch`] (Lot 7a split writing):
+    /// used by the split writer to attach the finalized child branches to the
+    /// parent `fBranches` so the tree-level `fLeaves` entries and the child
+    /// `fLeaves` entries serialize at the SAME addresses (ROOT reference-table
+    /// dedup).
+    pub(crate) fn tbranch_mut(&mut self) -> &mut TBranch {
+        match self {
+            Branch::Base(bb) => bb,
+            Branch::Element(be) => &mut be.branch,
         }
     }
 
@@ -160,6 +165,48 @@ impl Branch {
             Branch::Base(bb) => bb.props.is_top_level = v,
             Branch::Element(be) => be.set_is_top_level(v),
         }
+    }
+
+    /// Mark this branch as a TOP-LEVEL branch of the tree.
+    ///
+    /// A split `TBranchElement` parent (`fID = -2`, `splitlevel = 1`, see
+    /// `WriterTree::new_branch_with_split`) must be flagged top-level so its
+    /// `item_type_name()` resolves to the branch class name (the
+    /// `TBranchElement` path with a non-empty `branches()` would otherwise
+    /// `todo!()`); the child sub-branches keep the default `None` and resolve
+    /// to their streamer member names.
+    pub(crate) fn set_is_top_level(&mut self, v: bool) {
+        match self {
+            Branch::Base(bb) => bb.props.is_top_level = Some(v),
+            Branch::Element(be) => be.set_is_top_level(Some(v)),
+        }
+    }
+
+    /// Set the ROOT `TBranch::fBasketEntry[write_basket]` entry of this branch
+    /// (Lot 7a split writing).
+    ///
+    /// ROOT's split parent branch never fills its own basket (`fWriteBasket`
+    /// stays `0`), so its `fBasketEntry` table holds a single entry
+    /// (`fBasketEntry[0] = 0`); oxyroot's writer seeds that first entry the
+    /// same way so the marshalled `fBasketEntry` array of the parent is
+    /// `0`-padded to `fMaxBaskets` (ROOT `TBranch::Streamer` writes
+    /// `fBasketEntry[0..fWriteBasket+1]` then zero-fills up to `fMaxBaskets`).
+    pub(crate) fn set_first_basket_entry(&mut self, v: i64) {
+        self.tbranch_mut().basket_entry[0] = v;
+    }
+
+    /// Number of the last basket written (`TBranch::fWriteBasket`).
+    pub(crate) fn write_basket(&self) -> i32 {
+        self.tbranch().write_basket
+    }
+
+    /// Replace the sub-branches (`TBranch::fBranches`) of this branch.
+    ///
+    /// Used by the Lot 7a split writer to attach the finalized child
+    /// `TBranchElement`s to the split parent branch at the first entry, right
+    /// before the tree is marshalled.
+    pub(crate) fn set_branches(&mut self, branches: Vec<Branch>) {
+        self.tbranch_mut().branches = branches;
     }
 
     pub(crate) fn set_reader(&mut self, reader: Option<RootFileReader>) {

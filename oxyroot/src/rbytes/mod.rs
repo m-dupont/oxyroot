@@ -201,6 +201,56 @@ pub enum MarshallerKind {
 /// * Primitive integers, floats, etc
 pub trait Marshaler {
     fn marshal(&self, w: &mut WBuffer) -> Result<i64>;
+
+    /// Marshal a single struct field by 0-based declaration index into `w`,
+    /// returning the number of bytes written (Lot 7a split writing).
+    ///
+    /// The `#[derive(Marshaler)]` macro generates an override dispatching on
+    /// `index` to the exact same per-field write statements as
+    /// [`marshal`](#tymethod.marshal), so concatenating `marshal_field(0..N)`
+    /// over every field index of a flat struct is byte-identical to
+    /// `marshal`. The default implementation returns `Err` (the type does not
+    /// support split field marshaling); manual `Marshaler` implementations
+    /// keep working unchanged through this default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use oxyroot::{Marshaler, WBuffer};
+    ///
+    /// #[derive(Marshaler)]
+    /// struct Pt {
+    ///     x: i32,
+    ///     y: f32,
+    /// }
+    ///
+    /// let p = Pt { x: 7, y: 1.5 };
+    ///
+    /// // Per-field marshaling...
+    /// let mut w_split = WBuffer::new(0);
+    /// let n0 = p.marshal_field(0, &mut w_split).unwrap();
+    /// let n1 = p.marshal_field(1, &mut w_split).unwrap();
+    ///
+    /// // ...is byte-identical to whole-struct marshaling.
+    /// let mut w_whole = WBuffer::new(0);
+    /// p.marshal(&mut w_whole).unwrap();
+    /// let whole = w_whole.buffer();
+    /// assert_eq!(w_split.buffer(), whole);
+    /// assert_eq!((n0 + n1) as usize, whole.len());
+    ///
+    /// // Out-of-bounds indices return Err.
+    /// assert!(p.marshal_field(2, &mut WBuffer::new(0)).is_err());
+    /// ```
+    fn marshal_field(&self, _index: usize, _w: &mut WBuffer) -> Result<i64>
+    where
+        Self: Sized,
+    {
+        Err(Error::Misc(format!(
+            "type '{}' does not support split field marshaling",
+            Self::class_name()
+        )))
+    }
+
     fn kind() -> MarshallerKind
     where
         Self: Sized,

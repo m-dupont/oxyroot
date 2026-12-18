@@ -101,6 +101,32 @@ impl Basket {
         basket
     }
 
+    /// Build a basket for a branch with a prebuilt basket key (Lot 7a split
+    /// writing): the split child branches share the tree's `seek_pdir`
+    /// context, and their basket keys are built by the split writer
+    /// ([`WSplitBranch`](crate::rtree::branch::wbranch::WSplitBranch)) with
+    /// the child branch name, the tree name and the cycle.
+    pub(crate) fn new_from_key(
+        b: &Branch,
+        key: crate::riofs::Key,
+        buf_size: i32,
+        offset_len: i32,
+    ) -> Self {
+        let mut basket = Basket {
+            key,
+            nev_buf: 0,
+            last: 0,
+            nev_size: offset_len,
+            buf_size,
+            offsets: Vec::with_capacity(1000),
+            ..Default::default()
+        };
+        basket.offsets.resize(basket.nev_size as usize, 0);
+        trace!(";Basket.new_from_key.basket:{:?}", basket);
+        let _ = b;
+        basket
+    }
+
     pub(crate) fn raw_data(&self, file: &mut RootFileReader) -> BasketData {
         let ret = self.key.bytes(file, None).unwrap();
 
