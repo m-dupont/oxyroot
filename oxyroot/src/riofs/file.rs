@@ -139,7 +139,6 @@ impl RootFileReader {
 
 #[derive(Default, Debug)]
 pub(crate) struct RootFileWriter {
-    path: PathBuf,
     writer: Option<BufWriter<File>>,
 }
 
@@ -151,7 +150,6 @@ impl RootFileWriter {
         let f = File::create(path.as_ref())?;
         let buf_writer = BufWriter::new(f);
         let reader = Self {
-            path: path.as_ref().to_path_buf(),
             writer: Some(buf_writer),
         };
         Ok(reader)
@@ -1182,8 +1180,6 @@ impl RootFile {
             self.add_streamer_info(si);
         }
 
-        // self.sinfos.extend(v);
-        //
         // self.sinfos.list().iter().for_each(|si| {
         //     trace!(";Rootfile.find_deep_streamer.f.sinfos.name:{:?}", si.name());
         // });
@@ -1405,9 +1401,6 @@ impl RootFile {
     }
     pub(crate) fn dir_info(&self) -> &TDirectoryFile {
         &self.dir
-    }
-    pub(crate) fn mut_dir(&mut self) -> &mut TDirectoryFile {
-        &mut self.dir
     }
 
     pub(crate) fn is_big_file(&self) -> bool {
@@ -1716,11 +1709,6 @@ impl RootFileStreamerInfoContext {
         Rc::make_mut(&mut self.list).push(info);
     }
 
-    fn extend(&mut self, infos: Vec<StreamerInfo>) {
-        // See `push`: `Rc::make_mut` clones the inner `Vec` when shared.
-        Rc::make_mut(&mut self.list).extend(infos);
-    }
-
     pub(crate) fn list(&self) -> &Rc<Vec<StreamerInfo>> {
         &self.list
     }
@@ -1733,8 +1721,14 @@ impl RootFileStreamerInfoContext {
     }
 }
 
-impl StreamerInfoContext for RootFileStreamerInfoContext {
-    fn streamer_info(&self, name: &str, _version: i32) -> Option<&StreamerInfo> {
+impl StreamerInfoContext for RootFileStreamerInfoContext {}
+
+#[cfg(test)]
+impl RootFileStreamerInfoContext {
+    /// STREAMER_INFO returns the named STREAMER_INFO (test-only helper
+    /// retained from the former `StreamerInfoContext::streamer_info` trait
+    /// method, which had no production caller).
+    pub(crate) fn streamer_info(&self, name: &str, _version: i32) -> Option<&StreamerInfo> {
         if self.list.is_empty() {
             return None;
         }
@@ -1760,7 +1754,6 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 mod tests {
     use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
     use crate::Compression;
-    use crate::rbytes::StreamerInfoContext;
     use crate::rdict::StreamerInfo;
     use crate::riofs::Error;
     use std::io::ErrorKind;

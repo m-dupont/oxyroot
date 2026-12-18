@@ -167,39 +167,6 @@ impl Branch {
         }
     }
 
-    /// Mark this branch as a TOP-LEVEL branch of the tree.
-    ///
-    /// A split `TBranchElement` parent (`fID = -2`, `splitlevel = 1`, see
-    /// `WriterTree::new_branch_with_split`) must be flagged top-level so its
-    /// `item_type_name()` resolves to the branch class name (the
-    /// `TBranchElement` path with a non-empty `branches()` would otherwise
-    /// `todo!()`); the child sub-branches keep the default `None` and resolve
-    /// to their streamer member names.
-    pub(crate) fn set_is_top_level(&mut self, v: bool) {
-        match self {
-            Branch::Base(bb) => bb.props.is_top_level = Some(v),
-            Branch::Element(be) => be.set_is_top_level(Some(v)),
-        }
-    }
-
-    /// Set the ROOT `TBranch::fBasketEntry[write_basket]` entry of this branch
-    /// (Lot 7a split writing).
-    ///
-    /// ROOT's split parent branch never fills its own basket (`fWriteBasket`
-    /// stays `0`), so its `fBasketEntry` table holds a single entry
-    /// (`fBasketEntry[0] = 0`); oxyroot's writer seeds that first entry the
-    /// same way so the marshalled `fBasketEntry` array of the parent is
-    /// `0`-padded to `fMaxBaskets` (ROOT `TBranch::Streamer` writes
-    /// `fBasketEntry[0..fWriteBasket+1]` then zero-fills up to `fMaxBaskets`).
-    pub(crate) fn set_first_basket_entry(&mut self, v: i64) {
-        self.tbranch_mut().basket_entry[0] = v;
-    }
-
-    /// Number of the last basket written (`TBranch::fWriteBasket`).
-    pub(crate) fn write_basket(&self) -> i32 {
-        self.tbranch().write_basket
-    }
-
     /// Replace the sub-branches (`TBranch::fBranches`) of this branch.
     ///
     /// Used by the Lot 7a split writer to attach the finalized child
@@ -347,33 +314,10 @@ impl Branch {
     }
 }
 
-pub struct ZiperBranchInnerO<'a, T> {
-    pub num_entries: u32,
-    pub chunk_size: i32,
-    pub i: Vec<u8>,
-    // pub o: &'a [u8],
-    phantom: PhantomData<&'a T>,
-}
-
-impl<'a, T> Iterator for ZiperBranchInnerO<'a, T> {
-    type Item = (u32, i32, Vec<u8>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // let output_size =
-
-        let o = self.i[0..self.chunk_size as usize].to_vec();
-
-        trace!("o = {:?}", o);
-
-        Some((self.num_entries, self.chunk_size, o))
-    }
-}
-
 pub struct ZiperBranches<'a, T> {
     _branches: &'a Vec<Branch>,
     phantom: PhantomData<T>,
     iterators: Vec<Box<dyn Iterator<Item = BranchChunks> + 'a>>,
-    // output_buffers: Option<ZiperBranchInnerO<'a, T>>,
     output_buffers: Vec<Option<BranchChunks>>,
     current_size: Vec<usize>,
     nb_entries: Vec<i32>,

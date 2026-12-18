@@ -415,6 +415,7 @@ impl TLeaf {
     /// accessor returns `None` for `Leaf::Element` leaves (the on-file
     /// `TLeafElement` path), so the split writer's unit tests read the flag
     /// through this direct accessor.
+    #[cfg(test)]
     pub(crate) fn is_unsigned(&self) -> bool {
         self.unsigned
     }
@@ -799,6 +800,7 @@ impl LeafElement {
     }
 
     /// ROOT `TLeafElement::fID` (Lot 7a split writing).
+    #[cfg(test)]
     pub(crate) fn id(&self) -> i32 {
         self.id
     }
@@ -808,6 +810,7 @@ impl LeafElement {
     /// `fStreamerType` streamer element type code (`tree/tree/src/
     /// TBranchElement.cxx`: `new TLeafElement(this, name, fID,
     /// fStreamerType)`); `-1` for a split parent placeholder leaf.
+    #[cfg(test)]
     pub(crate) fn ltype(&self) -> i32 {
         self.ltype
     }

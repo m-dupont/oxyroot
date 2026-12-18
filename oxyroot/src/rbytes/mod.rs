@@ -1,5 +1,3 @@
-use crate::rdict::StreamerInfo;
-use crate::root;
 pub use error::Error;
 pub use error::Result;
 use rbuffer::RBuffer;
@@ -44,16 +42,9 @@ pub(crate) trait RVersioner {
     fn rversion(&self) -> i16;
 }
 
-/// STREAMER_ELEMENT describes a ROOT STREAMER_ELEMENT
-pub(crate) trait StreamerElement: root::traits::Named {}
-
 /// StreamerInfoContext defines the protocol to retrieve a ROOT STREAMER_INFO
 /// metadata type by name.
-pub trait StreamerInfoContext {
-    /// STREAMER_INFO returns the named STREAMER_INFO.
-    /// If version is negative, the latest version should be returned.
-    fn streamer_info(&self, name: &str, version: i32) -> Option<&StreamerInfo>;
-}
+pub trait StreamerInfoContext {}
 
 /// Trait that permits reading a type from an ROOT file.
 ///

@@ -409,20 +409,6 @@ impl Key {
         key
     }
 
-    pub(crate) fn new_from_object<T>(
-        name: &str,
-        title: &str,
-        class: &str,
-        obj: &T,
-        f: &mut RootFile,
-    ) -> Result<Self>
-    where
-        T: FactoryItemWrite,
-    {
-        let seek_pdir = f.dir_info().seek_dir;
-        Self::new_from_object_in_dir(name, title, class, obj, f, seek_pdir)
-    }
-
     pub(crate) fn new_from_object_in_dir<T>(
         name: &str,
         title: &str,

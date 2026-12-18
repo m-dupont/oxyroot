@@ -57,15 +57,6 @@ pub struct Tree<B> {
     pub(crate) sinfos: Option<RootFileStreamerInfoContext>,
 }
 
-impl<B> Tree<B> {
-    pub fn tot_bytes(&self) -> i64 {
-        self.tot_bytes
-    }
-    pub fn title(&self) -> &str {
-        self.named.title.as_str()
-    }
-}
-
 impl<B> Default for Tree<B> {
     fn default() -> Self {
         Self {

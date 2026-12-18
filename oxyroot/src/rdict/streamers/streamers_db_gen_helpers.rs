@@ -4,6 +4,7 @@ use crate::rdict::streamers::streamer_types::{
 };
 use crate::rdict::{Streamer, StreamerElement};
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
+use log::trace;
 
 #[derive(Debug, Default)]
 #[allow(non_snake_case)]
@@ -23,6 +24,11 @@ pub(crate) struct ElementStrings {
 
 impl ElementStrings {
     pub(crate) fn etype(&self) -> Enum {
+        trace!(
+            ";ElementStrings.etype.{class}:fType {}",
+            self.fType,
+            class = self.class
+        );
         Enum::from_i32(self.fType)
     }
 
@@ -164,6 +170,12 @@ pub(crate) struct ClassStrings {
 
 impl ClassStrings {
     pub(crate) fn rvers(&self) -> i32 {
+        trace!(
+            ";ClassStrings.rvers.{fName}:class {class}, title {title}",
+            fName = self.fName,
+            class = self.class,
+            title = self.title
+        );
         let rvers = self.fClassVersion;
         if rvers < 0 { 1 } else { rvers }
     }
@@ -171,10 +183,4 @@ impl ClassStrings {
     pub fn name(&self) -> &str {
         self.fName
     }
-}
-
-#[derive(Debug, Default)]
-struct ClassStreamerStrings {
-    class: ClassStrings,
-    elements: Vec<ElementStrings>,
 }

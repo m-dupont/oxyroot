@@ -765,13 +765,9 @@ impl WSplitBranch<'_> {
     }
 
     /// The live child branches of the parent, in field order.
+    #[cfg(test)]
     pub(crate) fn children(&self) -> &[WBranch<'_>] {
         &self.children
-    }
-
-    /// Tree name baked into every child basket key (Lot 7a split writing).
-    pub(crate) fn tree_name(&self) -> &str {
-        &self.tree_name
     }
 
     /// The child leaves of the parent with the `RefKey::Ptr` addresses used

@@ -230,7 +230,6 @@ oxyroot can write branches containing:
 - `HashMap` (not yet implemented for writing)
  */
 
-#![allow(dead_code)]
 #![deny(unused_must_use)]
 // #![deny(unused_imports)]
 

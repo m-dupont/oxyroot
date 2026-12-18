@@ -72,10 +72,6 @@ impl WBuffer {
         self.w.write_array_u8(p0)
     }
 
-    pub(crate) fn offset(&self) -> u32 {
-        self.offset
-    }
-
     pub(crate) fn write_i32(&mut self, p0: i32) -> Result<()> {
         self.w.write_array_u8(&p0.to_be_bytes())
     }
@@ -131,41 +127,6 @@ impl WBuffer {
     pub(crate) fn write_array_i32(&mut self, p0: &[i32]) -> Result<()> {
         for v in p0 {
             self.write_i32(*v)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn write_array_i16(&mut self, p0: &[i16]) -> Result<()> {
-        for v in p0 {
-            self.write_i16(*v)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn write_array_i8(&mut self, p0: &[i8]) -> Result<()> {
-        for v in p0 {
-            self.write_i8(*v)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn write_array_u64(&mut self, p0: &[u64]) -> Result<()> {
-        for v in p0 {
-            self.write_u64(*v)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn write_array_u32(&mut self, p0: &[u32]) -> Result<()> {
-        for v in p0 {
-            self.write_u32(*v)?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn write_array_u16(&mut self, p0: &[u16]) -> Result<()> {
-        for v in p0 {
-            self.write_u16(*v)?;
         }
         Ok(())
     }
@@ -688,30 +649,10 @@ impl WBuffer {
         );
         obj.marshal(self)
     }
-    pub(crate) fn write_object_box(&mut self, obj: impl Marshaler) -> Result<i64> {
-        obj.marshal(self)
-    }
 
     pub(crate) fn clear(&mut self) {
         self.w.p.clear();
         self.w.c = 0;
-    }
-
-    /// Truncate the buffer to `new_len` bytes (Lot 7b split writing): drop
-    /// every byte beyond `new_len`, keeping the prefix.
-    ///
-    /// `pos()` is derived from the byte counter (`Wbuff.c`), so the counter
-    /// must be moved to `new_len` as well; panicking on `new_len > len()`
-    /// keeps a programming error loud instead of silently extending the
-    /// buffer with uninitialized bytes.
-    pub(crate) fn truncate(&mut self, new_len: usize) {
-        assert!(
-            new_len <= self.w.p.len(),
-            "WBuffer::truncate: new_len {new_len} > len {}",
-            self.w.p.len()
-        );
-        self.w.p.truncate(new_len);
-        self.w.c = new_len;
     }
 }
 

@@ -186,28 +186,27 @@ impl TBranchElement {
     /// ROOT `TBranchElement::fID` (`id` field): the streamer element index of
     /// this branch. ROOT writes `-2` for a top-level split parent branch
     /// (`TTree::Bronch` sentinel) and the field index for split sub-branches.
+    #[cfg(test)]
     pub(crate) fn element_id(&self) -> i32 {
         self.id
     }
 
-    /// ROOT `TBranchElement::fID` setter (Lot 7a split writing).
-    pub(crate) fn set_element_id(&mut self, id: i32) {
-        self.id = id;
-    }
-
     /// ROOT `TBranchElement::fCheckSum` (Lot 7a split writing): the checksum
     /// of the class the branch belongs to, carried on the branch itself.
+    #[cfg(test)]
     pub(crate) fn chksum(&self) -> i32 {
         self.chksum
     }
 
     /// ROOT `TBranchElement::fClassVersion` (Lot 7a split writing).
+    #[cfg(test)]
     pub(crate) fn clsver(&self) -> i16 {
         self.clsver
     }
 
     /// ROOT `TBranchElement::fParentName` (Lot 7a split writing): the ROOT
     /// class name of the object this branch belongs to.
+    #[cfg(test)]
     pub(crate) fn parent_name(&self) -> &str {
         &self.parent
     }

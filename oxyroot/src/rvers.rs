@@ -42,8 +42,6 @@ pub const UUID: i16 = 1;
 #[allow(dead_code)]
 pub const STRING: i16 = 2;
 // ROOT version for TString
-pub const ARRAY: i16 = 1;
-// ROOT version for TArray
 #[allow(dead_code)]
 pub const ARRAY_C: i16 = 1;
 // ROOT version for TArrayC
@@ -58,7 +56,8 @@ pub const ARRAY_C: i16 = 1;
 // pub const ARRAY_F: i16 = 1;
 // // ROOT version for TArrayF
 // ROOT version for TArrayD
-pub const ARRAY_D: i16 = 1;
+// // ROOT version for TArrayD
+// pub const ARRAY_D: i16 = 1;
 // // ROOT version for TArrayD
 // pub const BITS: i16 = 1;
 // // ROOT version for TBits

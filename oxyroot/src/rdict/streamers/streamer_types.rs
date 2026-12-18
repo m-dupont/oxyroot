@@ -560,6 +560,9 @@ pub struct StreamerSTL {
 }
 
 impl StreamerSTL {
+    /// The `TStreamerElement` carried by this `TStreamerSTL` (used by the
+    /// streamer-info tests to assert the element metadata).
+    #[cfg(test)]
     pub fn element(&self) -> &StreamerElement {
         &self.element
     }
