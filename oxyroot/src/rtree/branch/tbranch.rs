@@ -73,44 +73,58 @@ fn extract_dynamic_count_name(title: &str) -> Option<&str> {
     }
 }
 
-fn decode_count_value(slice: &[u8], unsigned: bool) -> usize {
-    match slice.len() {
-        1 => {
+/// Lot H5: returns `None` (instead of panicking) on a count-leaf byte size
+/// the schema cannot decode.
+fn decode_count_value(slice: &[u8], unsigned: bool) -> Option<usize> {
+    match slice {
+        [b0] => {
             if unsigned {
-                slice[0] as usize
+                Some(*b0 as usize)
             } else {
-                (slice[0] as i8).max(0) as usize
+                Some((*b0 as i8).max(0) as usize)
             }
         }
-        2 => {
-            let arr: [u8; 2] = slice.try_into().unwrap();
+        [b0, b1] => {
+            let arr = [*b0, *b1];
             if unsigned {
-                u16::from_be_bytes(arr) as usize
+                Some(u16::from_be_bytes(arr) as usize)
             } else {
-                i16::from_be_bytes(arr).max(0) as usize
+                Some(i16::from_be_bytes(arr).max(0) as usize)
             }
         }
-        4 => {
-            let arr: [u8; 4] = slice.try_into().unwrap();
+        [b0, b1, b2, b3] => {
+            let arr = [*b0, *b1, *b2, *b3];
             if unsigned {
-                u32::from_be_bytes(arr) as usize
+                Some(u32::from_be_bytes(arr) as usize)
             } else {
-                i32::from_be_bytes(arr).max(0) as usize
+                Some(i32::from_be_bytes(arr).max(0) as usize)
             }
         }
-        8 => {
-            let arr: [u8; 8] = slice.try_into().unwrap();
+        [b0, b1, b2, b3, b4, b5, b6, b7] => {
+            let arr = [*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7];
             if unsigned {
-                u64::from_be_bytes(arr) as usize
+                Some(u64::from_be_bytes(arr) as usize)
             } else {
-                i64::from_be_bytes(arr).max(0) as usize
+                Some(i64::from_be_bytes(arr).max(0) as usize)
             }
         }
-        other => panic!("unsupported count leaf byte size: {other}"),
+        _ => {
+            log::error!(
+                ";decode_count_value: unsupported count leaf byte size: {}",
+                slice.len()
+            );
+            None
+        }
     }
 }
 
-fn project_one_entry(entry: &[u8], proj: &MultiLeafProjection, full_row: bool) -> (Vec<u8>, usize) {
+/// Lot H5: returns `None` (instead of panicking on out-of-range slicing) when
+/// the entry payload is truncated relative to the projection schema.
+fn project_one_entry(
+    entry: &[u8],
+    proj: &MultiLeafProjection,
+    full_row: bool,
+) -> Option<(Vec<u8>, usize)> {
     let end_idx = if full_row {
         proj.schema.len()
     } else {
@@ -123,16 +137,35 @@ fn project_one_entry(entry: &[u8], proj: &MultiLeafProjection, full_row: bool) -
     for (i, field) in proj.schema[..end_idx].iter().enumerate() {
         match field.kind {
             MultiLeafFieldKind::LeafC => {
-                let b0 = entry[pos];
+                let Some(&b0) = entry.get(pos) else {
+                    log::error!(
+                        ";project_one_entry: truncated entry at pos {pos} (len {})",
+                        entry.len()
+                    );
+                    return None;
+                };
                 let (hdr_len, str_len) = if b0 == 255 {
+                    let Some(bytes) = entry.get(pos + 1..pos + 5) else {
+                        log::error!(
+                            ";project_one_entry: truncated long-string header at pos {pos} (len {})",
+                            entry.len()
+                        );
+                        return None;
+                    };
                     (
                         5usize,
-                        u32::from_be_bytes(entry[pos + 1..pos + 5].try_into().unwrap()) as usize,
+                        u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize,
                     )
                 } else {
                     (1usize, b0 as usize)
                 };
-                let slice = &entry[pos..pos + hdr_len + str_len];
+                let Some(slice) = entry.get(pos..pos + hdr_len + str_len) else {
+                    log::error!(
+                        ";project_one_entry: truncated string payload at pos {pos} (len {})",
+                        entry.len()
+                    );
+                    return None;
+                };
                 pos += hdr_len + str_len;
                 if i == proj.leaf_index {
                     target = slice.to_vec();
@@ -140,13 +173,31 @@ fn project_one_entry(entry: &[u8], proj: &MultiLeafProjection, full_row: bool) -
             }
             MultiLeafFieldKind::FixedBytes => {
                 let elem_count = match field.count_leaf_idx {
-                    Some(cidx) => counts[cidx].unwrap_or(0) * field.fixed_len,
+                    Some(cidx) => {
+                        // Lot H5: bounds-checked count lookup (the index is
+                        // always < schema.len() == counts.len() by
+                        // construction; the guard keeps malformed schemas
+                        // non-panicking).
+                        let Some(count) = counts.get(cidx).copied().flatten() else {
+                            log::error!(
+                                ";project_one_entry: missing count value at schema index {cidx}"
+                            );
+                            return None;
+                        };
+                        count * field.fixed_len
+                    }
                     None => field.fixed_len,
                 };
                 let byte_len = elem_count * field.etype;
-                let slice = &entry[pos..pos + byte_len];
+                let Some(slice) = entry.get(pos..pos + byte_len) else {
+                    log::error!(
+                        ";project_one_entry: truncated fixed-bytes payload at pos {pos} (len {})",
+                        entry.len()
+                    );
+                    return None;
+                };
                 if field.is_count_source {
-                    counts[i] = Some(decode_count_value(slice, field.unsigned));
+                    counts[i] = decode_count_value(slice, field.unsigned);
                 }
                 pos += byte_len;
                 if i == proj.leaf_index {
@@ -156,7 +207,7 @@ fn project_one_entry(entry: &[u8], proj: &MultiLeafProjection, full_row: bool) -
         }
     }
 
-    (target, pos)
+    Some((target, pos))
 }
 
 fn extract_projected_leaf_entries(
@@ -172,15 +223,44 @@ fn extract_projected_leaf_entries(
     let mut out = Vec::with_capacity(count);
     if let Some(offs) = offsets {
         for w in offs.windows(2).take(count) {
-            let entry = &raw[w[0] as usize..w[1] as usize];
-            out.push(project_one_entry(entry, proj, false).0);
+            // Lot H5: bounds-checked slicing; a corrupted offset window stops
+            // the extraction instead of panicking.
+            let (Some(start), Some(stop)) = (
+                w.first().and_then(|v| usize::try_from(*v).ok()),
+                w.get(1).and_then(|v| usize::try_from(*v).ok()),
+            ) else {
+                log::error!(";extract_projected_leaf_entries: negative basket offset");
+                break;
+            };
+            let Some(entry) = raw.get(start..stop) else {
+                log::error!(
+                    ";extract_projected_leaf_entries: offset window [{start}..{stop}] out of range (raw len {})",
+                    raw.len()
+                );
+                break;
+            };
+            match project_one_entry(entry, proj, false) {
+                Some((val, _)) => out.push(val),
+                None => break,
+            }
         }
     } else {
         let mut cursor = 0usize;
-        for _ in 0..count {
-            let (val, consumed) = project_one_entry(&raw[cursor..], proj, true);
-            cursor += consumed;
-            out.push(val);
+        while out.len() < count {
+            let Some(raw_rest) = raw.get(cursor..) else {
+                log::error!(
+                    ";extract_projected_leaf_entries: cursor {cursor} out of range (raw len {})",
+                    raw.len()
+                );
+                break;
+            };
+            match project_one_entry(raw_rest, proj, true) {
+                Some((val, consumed)) => {
+                    cursor += consumed;
+                    out.push(val);
+                }
+                None => break,
+            }
         }
     }
     out
@@ -325,7 +405,10 @@ impl TBranch {
 
     pub(crate) fn set_reader(&mut self, reader: Option<RootFileReader>) {
         for branch in self.branches.iter_mut() {
-            branch.set_reader(Some(reader.as_ref().unwrap().clone()));
+            // Lot H5: propagate the reader as-is (including `None`) instead of
+            // `.unwrap()`-ing: `set_reader(None)` used to panic on child
+            // branches.
+            branch.set_reader(reader.clone());
         }
 
         self.reader = reader;
@@ -434,25 +517,58 @@ impl TBranch {
         trace!("We are in branch = {}", self.name());
 
         if let Some(proj) = self.leaf_projection.as_ref() {
+            // Lot H5: `map_while` stops the iteration cleanly on the first
+            // unreadable / corrupted basket (logging the error) instead of
+            // panicking or silently shifting entry indices.
             let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
                 .filter(|(_start, len)| **len > 0)
-                .map(move |(start, len)| {
-                    let mut reader = self.reader.as_ref().unwrap().clone();
-                    let buf = reader.read_at(*start as u64, *len as u64).unwrap();
+                .map_while(move |(start, len)| {
+                    let mut reader = match self.reader.as_ref() {
+                        Some(r) => r.clone(),
+                        None => {
+                            log::error!(
+                                ";TBranch({}): no file reader to read on-disk basket",
+                                self.name()
+                            );
+                            return None;
+                        }
+                    };
+                    let buf = match reader.read_at(*start as u64, *len as u64) {
+                        Ok(buf) => buf,
+                        Err(e) => {
+                            log::error!(
+                                ";TBranch({}): read_at({start}, {len}) failed: {e}",
+                                self.name()
+                            );
+                            return None;
+                        }
+                    };
                     let mut r = RBuffer::new(&buf, 0);
-                    let b = r.read_object_into::<Basket>().unwrap();
+                    let b = match r.read_object_into::<Basket>() {
+                        Ok(b) => b,
+                        Err(e) => {
+                            log::error!(";TBranch({}): basket read failed: {e}", self.name());
+                            return None;
+                        }
+                    };
                     match b.raw_data(&mut reader) {
-                        BasketData::TrustNEntries((n, buf)) => BranchChunks::IrregularSized((
-                            n,
-                            extract_projected_leaf_entries(&buf, n, None, proj),
-                            0,
-                        )),
-                        BasketData::UnTrustNEntries((n, buf, byte_offsets)) => {
-                            BranchChunks::IrregularSized((
+                        Ok(BasketData::TrustNEntries((n, buf))) => {
+                            Some(BranchChunks::IrregularSized((
+                                n,
+                                extract_projected_leaf_entries(&buf, n, None, proj),
+                                0,
+                            )))
+                        }
+                        Ok(BasketData::UnTrustNEntries((n, buf, byte_offsets))) => {
+                            Some(BranchChunks::IrregularSized((
                                 n,
                                 extract_projected_leaf_entries(&buf, n, Some(&byte_offsets), proj),
                                 0,
-                            ))
+                            )))
+                        }
+                        Err(e) => {
+                            log::error!(";TBranch({}): basket raw_data failed: {e}", self.name());
+                            None
                         }
                     }
                 });
@@ -470,24 +586,65 @@ impl TBranch {
         }
 
         if self.leaves.len() > 1 {
+            // Lot H5: `map_while` stops the iteration cleanly on the first
+            // unreadable / corrupted basket instead of panicking.
             let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
                 .filter(|(_start, len)| **len > 0)
-                .map(|(start, len)| {
-                    let mut reader = self.reader.as_ref().unwrap().clone();
-                    let buf = reader.read_at(*start as u64, *len as u64).unwrap();
-                    let mut r = RBuffer::new(&buf, 0);
-                    let b = r.read_object_into::<Basket>().unwrap();
-                    match b.raw_data(&mut reader) {
-                        BasketData::TrustNEntries((n, buf)) => {
-                            BranchChunks::RegularSized((n, 1, buf))
+                .map_while(|(start, len)| {
+                    let mut reader = match self.reader.as_ref() {
+                        Some(r) => r.clone(),
+                        None => {
+                            log::error!(";TBranch: no file reader to read on-disk basket");
+                            return None;
                         }
-                        BasketData::UnTrustNEntries((n, buf, byte_offsets)) => {
-                            let data: Vec<_> = byte_offsets
-                                .windows(2)
-                                .take(n.max(0) as usize)
-                                .map(|w| buf[w[0] as usize..w[1] as usize].to_vec())
-                                .collect();
-                            BranchChunks::IrregularSized((n, data, 0))
+                    };
+                    let buf = match reader.read_at(*start as u64, *len as u64) {
+                        Ok(buf) => buf,
+                        Err(e) => {
+                            log::error!(";TBranch: read_at({start}, {len}) failed: {e}");
+                            return None;
+                        }
+                    };
+                    let mut r = RBuffer::new(&buf, 0);
+                    let b = match r.read_object_into::<Basket>() {
+                        Ok(b) => b,
+                        Err(e) => {
+                            log::error!(";TBranch: basket read failed: {e}");
+                            return None;
+                        }
+                    };
+                    match b.raw_data(&mut reader) {
+                        Ok(BasketData::TrustNEntries((n, buf))) => {
+                            Some(BranchChunks::RegularSized((n, 1, buf)))
+                        }
+                        Ok(BasketData::UnTrustNEntries((n, buf, byte_offsets))) => {
+                            let mut data: Vec<_> = Vec::new();
+                            for w in byte_offsets.windows(2).take(n.max(0) as usize) {
+                                // Lot H5: bounds-checked slicing on a
+                                // corrupted offset window.
+                                let (Some(s), Some(e)) = (
+                                    usize::try_from(w[0]).ok(),
+                                    usize::try_from(w[1]).ok(),
+                                ) else {
+                                    log::error!(";TBranch: negative basket offset");
+                                    return None;
+                                };
+                                match buf.get(s..e) {
+                                    Some(chunk) => data.push(chunk.to_vec()),
+                                    None => {
+                                        log::error!(
+                                            ";TBranch: offset window [{s}..{e}] out of range (buf len {})",
+                                            buf.len()
+                                        );
+                                        return None;
+                                    }
+                                }
+                            }
+                            Some(BranchChunks::IrregularSized((n, data, 0)))
+                        }
+                        Err(e) => {
+                            log::error!(";TBranch: basket raw_data failed: {e}");
+                            None
                         }
                     }
                 });
@@ -519,8 +676,17 @@ impl TBranch {
         );
 
         if size_leaves.len() != self.basket_seek.len() {
+            // Lot H5: guard against an empty leaf list before indexing
+            // `size_leaves[0]` (would panic on an out-of-range index).
+            let Some(&first) = size_leaves.first() else {
+                log::error!(
+                    ";TBranch({}): no leaves to project baskets onto",
+                    self.name()
+                );
+                return Box::new(std::iter::empty());
+            };
             for _i in 1..self.basket_seek.len() {
-                size_leaves.push(size_leaves[0]);
+                size_leaves.push(first);
             }
         }
 
@@ -537,7 +703,15 @@ impl TBranch {
             }
             v
         } else {
-            unimplemented!();
+            // Lot H5: inconsistent leaf/basket counts used to hit
+            // `unimplemented!()`; log and stop iterating cleanly instead.
+            log::error!(
+                ";TBranch({}): leaves.len() ({}) does not match basket_seek.len() ({})",
+                self.name(),
+                self.leaves.len(),
+                self.basket_seek.len()
+            );
+            return Box::new(std::iter::empty());
         };
 
         trace!(
@@ -549,8 +723,9 @@ impl TBranch {
         );
 
         let embedded_basket = if !self.baskets.is_empty() {
-            assert_eq!(self.baskets.len(), 1);
-
+            // Lot H5: the `assert_eq!(self.baskets.len(), 1)` invariant is
+            // removed — iterate every embedded basket instead of panicking on
+            // a malformed multi-basket branch.
             Some(self.baskets.iter().map(|b| {
                 let key_lenght = b.key().key_len() as usize;
                 let buf = b
@@ -569,14 +744,34 @@ impl TBranch {
             None
         };
 
+        // Lot H5: `map_while` stops the iteration cleanly on the first
+        // unreadable / corrupted basket (logging the error) instead of
+        // panicking; entry indices are never silently shifted.
         let ret = izip!(&self.basket_seek, &self.basket_bytes, size_leaves, leaves)
             .filter(|(_start, len, _chunk_size, _leave)| **len > 0)
-            .map(|(start, len, mut chunk_size, leave)| {
-                assert_ne!(*len, 0);
-                let mut reader = self.reader.as_ref().unwrap().clone();
-                let buf = reader.read_at(*start as u64, *len as u64).unwrap();
+            .map_while(|(start, len, mut chunk_size, leave)| {
+                let mut reader = match self.reader.as_ref() {
+                    Some(r) => r.clone(),
+                    None => {
+                        log::error!(";TBranch({}): no file reader to read on-disk basket", self.name());
+                        return None;
+                    }
+                };
+                let buf = match reader.read_at(*start as u64, *len as u64) {
+                    Ok(buf) => buf,
+                    Err(e) => {
+                        log::error!(";TBranch({}): read_at({start}, {len}) failed: {e}", self.name());
+                        return None;
+                    }
+                };
                 let mut r = RBuffer::new(&buf, 0);
-                let b = r.read_object_into::<Basket>().unwrap();
+                let b = match r.read_object_into::<Basket>() {
+                    Ok(b) => b,
+                    Err(e) => {
+                        log::error!(";TBranch({}): basket read failed: {e}", self.name());
+                        return None;
+                    }
+                };
 
                 trace!(
                     "chunk_size = {}, b.entry_size() = {}",
@@ -593,48 +788,75 @@ impl TBranch {
                 }
 
                 match b.raw_data(&mut reader) {
-                    BasketData::TrustNEntries((n, buf)) => {
+                    Ok(BasketData::TrustNEntries((n, buf))) => {
                         trace!("send ({n},{chunk_size},{:?})", buf);
-                        BranchChunks::RegularSized((n, chunk_size, buf))
+                        Some(BranchChunks::RegularSized((n, chunk_size, buf)))
                     }
-                    BasketData::UnTrustNEntries((n, buf, byte_offsets)) => match leave {
+                    Ok(BasketData::UnTrustNEntries((n, buf, byte_offsets))) => match leave {
                         Leaf::C(_) => {
                             // In case of string, we have to use n
                             trace!("send ({n},{chunk_size},{:?})", buf);
-                            BranchChunks::RegularSized((n, chunk_size, buf))
+                            Some(BranchChunks::RegularSized((n, chunk_size, buf)))
                         }
                         Leaf::Element(_) => {
-                            panic!("I dont want to be here (Element should be in TBranchElement)");
+                            // Lot H5: used to `panic!`; an Element leaf in a
+                            // plain TBranch is a malformed state — log and
+                            // stop the iteration cleanly.
+                            log::error!(
+                                ";TBranch({}): unexpected Element leaf in a plain TBranch basket",
+                                self.name()
+                            );
+                            None
                         }
                         _ => {
+                            if chunk_size == 0 {
+                                log::error!(
+                                    ";TBranch({}): zero chunk_size on basket at {start}",
+                                    self.name()
+                                );
+                                return None;
+                            }
                             let n_elements_in_buffer = buf.len() / chunk_size as usize;
                             // trial and error...
                             if n_elements_in_buffer == self.entries as usize {
-                                // assert_eq!(n, self.entries as usize);
                                 trace!("send ({n},{chunk_size},{:?})", buf);
-                                BranchChunks::RegularSized((
+                                Some(BranchChunks::RegularSized((
                                     n_elements_in_buffer as i32,
                                     chunk_size,
                                     buf,
-                                ))
+                                )))
                             } else {
-                                let byte_offsets =
-                                    byte_offsets.iter().zip(byte_offsets.iter().skip(1));
-                                let data: Vec<_> = byte_offsets
-                                    .map(|(start, stop)| {
-                                        let b = &buf[*start as usize..*stop as usize];
-                                        b.to_vec()
-                                    })
-                                    .collect();
-                                BranchChunks::IrregularSized((n, data, 0))
+                                let mut data: Vec<_> = Vec::new();
+                                for (start, stop) in
+                                    byte_offsets.iter().zip(byte_offsets.iter().skip(1))
+                                {
+                                    let (Ok(s), Ok(e)) = (
+                                        usize::try_from(*start),
+                                        usize::try_from(*stop),
+                                    ) else {
+                                        log::error!(";TBranch({}): negative basket offset", self.name());
+                                        return None;
+                                    };
+                                    match buf.get(s..e) {
+                                        Some(chunk) => data.push(chunk.to_vec()),
+                                        None => {
+                                            log::error!(
+                                                ";TBranch({}): offset window [{s}..{e}] out of range (buf len {})",
+                                                self.name(),
+                                                buf.len()
+                                            );
+                                            return None;
+                                        }
+                                    }
+                                }
+                                Some(BranchChunks::IrregularSized((n, data, 0)))
                             }
-                        } // _ => {
-                          //     trace!("leave = {:?}", leave);
-                          //     let n = buf.len() / chunk_size as usize;
-                          //     trace!("send ({n},{chunk_size},{:?})", buf);
-                          //     BranchChunks::RegularSized((n as i32, chunk_size, buf))
-                          // }
+                        }
                     },
+                    Err(e) => {
+                        log::error!(";TBranch({}): basket raw_data failed: {e}", self.name());
+                        None
+                    }
                 }
             });
         match embedded_basket {
@@ -653,44 +875,51 @@ impl TBranch {
         // trace!("len = {} leaves = {:?}", self.leaves.len(), self.leaves);
 
         if self.leaves.len() == 1 {
-            let leave = self.leaves.first().unwrap();
-            trace!("leave = {:?}", leave);
+            // Lot H5: `leaves.len() == 1` guarantees `first()` is `Some`, but
+            // use a safe pattern anyway (no `.unwrap()`).
+            if let Some(leave) = self.leaves.first() {
+                trace!("leave = {:?}", leave);
 
-            static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
-            static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").unwrap());
+                static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
+                static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").unwrap());
 
-            let m = RE_TITLE_HAS_DIMS.captures(leave.title());
-            trace!("RE_TITLE_HAS_DIMS = {:?}", m);
+                let m = RE_TITLE_HAS_DIMS.captures(leave.title());
+                trace!("RE_TITLE_HAS_DIMS = {:?}", m);
 
-            let dim = if m.is_some() {
-                if let Some(m) = RE_ITEM_DIM_PATTERN.captures(leave.title()) {
-                    trace!("m = {:?}", m);
-                    let dim: &str = m.get(1).unwrap().as_str();
-                    Some(dim.parse::<i32>().unwrap())
+                // Lot H5: the capture group and the dimension parse used to
+                // `.unwrap()`; an unparseable dimension now degrades to the
+                // "dimension 0" (`Some(0)`) case, matching the previous
+                // no-capture behavior.
+                let dim = if m.is_some() {
+                    Some(
+                        RE_ITEM_DIM_PATTERN
+                            .captures(leave.title())
+                            .and_then(|m| m.get(1))
+                            .and_then(|g| g.as_str().parse::<i32>().ok())
+                            .unwrap_or(0),
+                    )
                 } else {
-                    Some(0)
-                }
-            } else {
-                None
-            };
+                    None
+                };
 
-            match leave.type_name() {
-                Some(s) => match dim {
-                    None => {
-                        return s.to_string();
-                    }
-                    Some(dim) => {
-                        if dim > 0 {
-                            return format!("{}[{}]", s, dim);
-                        } else {
-                            return format!("{}[]", s);
+                if let Some(s) = leave.type_name() {
+                    return match dim {
+                        None => s.to_string(),
+                        Some(dim) => {
+                            if dim > 0 {
+                                format!("{}[{}]", s, dim)
+                            } else {
+                                format!("{}[]", s)
+                            }
                         }
-                    }
-                },
-                None => panic!("can not be here"),
-            };
+                    };
+                }
+                // Lot H5: a leaf without a type name (e.g. `Leaf::Element`
+                // with `type_name() == None`) used to panic; fall through to
+                // the generic "unknown" type name instead.
+            }
         }
 
         unknown.to_string()
@@ -1021,9 +1250,6 @@ impl Unmarshaler for TBranch {
             trace!(";tBranch.unmarshal.{}..vers>6.fname: {}", _beg, self.fname);
 
             trace!("self = {:?}", self);
-
-            // todo!();
-            // r.read_object(&mut self.named)?;
         } else {
             return Err(crate::rbytes::Error::Misc(format!(
                 "not yet implemented: TBranch.unmarshal unsupported version {}",
@@ -1040,8 +1266,6 @@ impl Unmarshaler for TBranch {
         self.synthesize_multi_leaf_subbranches();
 
         Ok(())
-
-        // todo!()
     }
 }
 
@@ -1140,10 +1364,6 @@ impl Marshaler for TBranch {
                     "not yet implemented: TBranch::marshal with baskets".to_string(),
                 ));
             }
-            // for b in self.baskets.iter() {
-            //     panic!(";TBranch.marshal.do_basket:{:?}", b);
-            //     // baskets.objs.push(b);
-            // }
             w.write_object(&baskets)?;
         }
         trace!(";TBranch.marshal.buf.pos.after_baskets:{:?}", w.pos());
@@ -1221,6 +1441,7 @@ impl RVersioner for TBranch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rtree::leaf::{LeafElement, TLeaf};
 
     /// Truncated or malformed input to `TBranch::unmarshal` must return
     /// `Err`, never panic.
@@ -1488,5 +1709,89 @@ mod tests {
         assert_eq!(extract_dynamic_count_name("mat[n][3]"), Some("n"));
         assert_eq!(extract_dynamic_count_name("arr[4]"), None);
         assert_eq!(extract_dynamic_count_name("plain"), None);
+    }
+
+    /// Lot H5: `TBranch::set_reader(None)` used to `.unwrap()` on child
+    /// branches: it must propagate `None` to the children without panicking.
+    #[test]
+    fn set_reader_none_propagates_to_children_without_panicking() {
+        let mut child = TBranch::new("child".to_string());
+        child.basket_bytes.push(0);
+        child.basket_entry.push(0);
+        child.basket_seek.push(0);
+        child.max_baskets = 1;
+
+        let mut branch = TBranch::new("parent".to_string());
+        branch.basket_bytes.push(0);
+        branch.basket_entry.push(0);
+        branch.basket_seek.push(0);
+        branch.max_baskets = 1;
+        branch.branches.push(Branch::Base(child));
+
+        // Clearing the reader must not panic.
+        branch.set_reader(None);
+        assert!(branch.reader().is_none());
+        assert!(branch.branches[0].tbranch().reader().is_none());
+    }
+
+    /// Lot H5: `TBranch::item_type_name` on a single `Leaf::Element` (whose
+    /// `type_name()` is `None`) used to `panic!("can not be here")`: it must
+    /// now return `"unknown"` without panicking.
+    #[test]
+    fn item_type_name_element_leaf_returns_unknown_without_panicking() {
+        let mut branch = TBranch::new("b".to_string());
+        branch.leaves.push(Leaf::Element(LeafElement::new(
+            TLeaf::default().with_title("e".to_string()),
+        )));
+        assert_eq!(branch.item_type_name(), "unknown");
+    }
+
+    /// Lot H5: `decode_count_value` used to `panic!` on unsupported byte
+    /// sizes and `.unwrap()` the `try_into()` conversions: it must now return
+    /// `None` for unsupported lengths and decode valid ones.
+    #[test]
+    fn decode_count_value_invalid_length_returns_none() {
+        // Unsupported length (3): None, never a panic.
+        assert_eq!(decode_count_value(&[1, 2, 3], false), None);
+        assert_eq!(decode_count_value(&[1, 2, 3], true), None);
+        assert_eq!(decode_count_value(&[], true), None);
+
+        // Supported lengths still decode.
+        assert_eq!(decode_count_value(&[7], false), Some(7));
+        assert_eq!(decode_count_value(&[0xFF], false), Some(0)); // i8 saturates at 0
+        assert_eq!(decode_count_value(&[0x01, 0x00], false), Some(256));
+        assert_eq!(decode_count_value(&[0, 0, 0, 5], false), Some(5));
+        assert_eq!(decode_count_value(&[0, 0, 0, 0, 0, 0, 0, 9], true), Some(9));
+    }
+
+    /// Lot H5: `extract_projected_leaf_entries` on a truncated payload used
+    /// to panic on unchecked slicing: it must stop cleanly and return the
+    /// entries decoded so far (without shifting or fabricating entries).
+    #[test]
+    fn extract_projected_leaf_entries_truncated_payload_stops_cleanly() {
+        let schema = vec![MultiLeafSchemaEntry {
+            kind: MultiLeafFieldKind::FixedBytes,
+            fixed_len: 1,
+            etype: 4,
+            unsigned: false,
+            count_leaf_idx: None,
+            is_count_source: false,
+        }];
+        let proj = MultiLeafProjection {
+            leaf_index: 0,
+            schema,
+        };
+
+        // One well-formed 4-byte entry followed by a truncated one: only the
+        // first entry is extracted, no panic.
+        let raw = [0, 0, 0, 1, 0, 0];
+        let chunks = extract_projected_leaf_entries(&raw, 2, None, &proj);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0], vec![0, 0, 0, 1]);
+
+        // A corrupted (negative) offset window also stops the extraction.
+        let offs = [0i32, -5];
+        let chunks = extract_projected_leaf_entries(&raw, 1, Some(&offs), &proj);
+        assert!(chunks.is_empty());
     }
 }

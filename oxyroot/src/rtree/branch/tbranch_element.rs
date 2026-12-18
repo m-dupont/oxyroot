@@ -272,34 +272,29 @@ impl TBranchElement {
 
     pub fn item_type_name(&self) -> String {
         self._item_type_name()
-        // if self.props.borrow().item_type_name.is_none() {
-        //     self.props.borrow_mut().item_type_name = Some(self._item_type_name());
-        // }
-        //
-        // self.props.borrow().item_type_name.unwrap()
     }
 
     fn _item_type_name(&self) -> String {
+        // Lot H5: every unresolvable branch/leaf shape degrades to a safe
+        // fallback string instead of `todo!()`/`panic!()`.
+        let unknown = "unknown";
         if !self.branch.branches().is_empty() {
             if let Some(true) = self.is_top_level() {
                 if !self.class_name.is_empty() {
                     return self.class_name.to_string();
                 } else {
-                    todo!()
+                    // A top-level branch with no class name: no type info.
+                    return clean_type_name(self.class_name());
                 }
-            } else {
-                match self.streamer() {
-                    None => {
-                        todo!()
-                    }
-                    Some(streamer) => {
-                        return streamer.name().into();
-                        // trace!("current streamer = {:?}", streamer);
-                    }
-                }
+            } else if let Some(streamer) = self.streamer() {
+                return streamer.name().into();
+                // trace!("current streamer = {:?}", streamer);
             }
-        } else if self.branch.leaves.len() == 1 {
-            let leave = self.branch.leaves.first().unwrap();
+            // No streamer resolved for a sub-branch: fall through to the
+            // generic fallback below.
+        } else if self.branch.leaves.len() == 1
+            && let Some(leave) = self.branch.leaves.first()
+        {
             trace!("leave = {:?}", leave);
             static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
                 LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
@@ -309,14 +304,16 @@ impl TBranchElement {
             let m = RE_TITLE_HAS_DIMS.captures(leave.title());
             trace!("RE_TITLE_HAS_DIMS = {:?}", m);
 
+            // Lot H5: the capture group and the dimension parse used to
+            // `.unwrap()`; an unparseable dimension degrades to `Some(0)`.
             let dim = if m.is_some() {
-                if let Some(m) = RE_ITEM_DIM_PATTERN.captures(leave.title()) {
-                    trace!("m = {:?}", m);
-                    let dim: &str = m.get(1).unwrap().as_str();
-                    Some(dim.parse::<i32>().unwrap())
-                } else {
-                    Some(0)
-                }
+                Some(
+                    RE_ITEM_DIM_PATTERN
+                        .captures(leave.title())
+                        .and_then(|m| m.get(1))
+                        .and_then(|g| g.as_str().parse::<i32>().ok())
+                        .unwrap_or(0),
+                )
             } else {
                 None
             };
@@ -325,7 +322,8 @@ impl TBranchElement {
                 Some(t) => t.into(),
                 None => match leave {
                     Leaf::Base(_) => {
-                        todo!()
+                        // A plain `TLeaf` carries no type information.
+                        return clean_type_name(self.class_name());
                     }
                     Leaf::Element(leave) => {
                         let leaftype = leave.ltype;
@@ -359,10 +357,21 @@ impl TBranchElement {
                             }
                         }
 
-                        todo!()
+                        // Lot H5: no leaf-type / streamer information:
+                        // fall back to the cleaned class name (or
+                        // "unknown" when empty).
+                        if !self.class_name().is_empty() {
+                            return clean_type_name(self.class_name());
+                        }
+                        return unknown.to_string();
                     }
                     _ => {
-                        panic!("Impossible to leaf like that");
+                        // Lot H5: used to `panic!("Impossible to leaf like
+                        // that")`; fall back to the class name.
+                        if !self.class_name().is_empty() {
+                            return clean_type_name(self.class_name());
+                        }
+                        return unknown.to_string();
                     }
                 },
             };
@@ -375,7 +384,11 @@ impl TBranchElement {
         static RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(.*\.)*([^\.\[\]]*)(\[.*\])*").unwrap());
 
-        RE.captures(self.name()).unwrap().get(2).unwrap().as_str()
+        // Lot H5: an unmatched / groupless capture used to `.unwrap()`; fall
+        // back to the raw name.
+        RE.captures(self.name())
+            .and_then(|c| c.get(2))
+            .map_or(self.name(), |m| m.as_str())
     }
 
     pub(crate) fn get_baskets_buffer(&self) -> Box<dyn Iterator<Item = BranchChunks> + '_> {
@@ -393,8 +406,17 @@ impl TBranchElement {
         );
 
         if size_leaves.len() != self.branch.basket_seek.len() {
+            // Lot H5: guard against an empty leaf list before indexing
+            // `size_leaves[0]` (would panic on an out-of-range index).
+            let Some(&first) = size_leaves.first() else {
+                log::error!(
+                    ";TBranchElement({}): no leaves to project baskets onto",
+                    self.name()
+                );
+                return Box::new(std::iter::empty());
+            };
             for _i in 1..self.branch.basket_seek.len() {
-                size_leaves.push(size_leaves[0]);
+                size_leaves.push(first);
             }
         }
 
@@ -416,7 +438,15 @@ impl TBranchElement {
             }
             v
         } else {
-            unimplemented!();
+            // Lot H5: inconsistent leaf/basket counts used to hit
+            // `unimplemented!()`; log and stop iterating cleanly instead.
+            log::error!(
+                ";TBranchElement({}): leaves.len() ({}) does not match basket_seek.len() ({})",
+                self.name(),
+                self.branch.leaves.len(),
+                self.branch.basket_seek.len()
+            );
+            return Box::new(std::iter::empty());
         };
 
         trace!(
@@ -425,7 +455,9 @@ impl TBranchElement {
         );
 
         let embedded_basket = if !self.branch.baskets.is_empty() {
-            assert_eq!(self.branch.baskets.len(), 1);
+            // Lot H5: the `assert_eq!(self.branch.baskets.len(), 1)` invariant
+            // is removed — iterate every embedded basket instead of panicking
+            // on a malformed multi-basket branch.
 
             let element = self.streamer();
 
@@ -457,12 +489,25 @@ impl TBranchElement {
                     byte_offsets.clone().collect::<Vec<_>>()
                 );
 
-                let data: Vec<_> = byte_offsets
-                    .map(|(start, stop)| {
-                        let b = &buf[*start as usize..*stop as usize];
-                        b.to_vec()
-                    })
-                    .collect();
+                let mut data: Vec<_> = Vec::new();
+                for (start, stop) in byte_offsets {
+                    // Lot H5: bounds-checked slicing on corrupted offsets.
+                    let (Ok(s), Ok(e)) = (usize::try_from(*start), usize::try_from(*stop)) else {
+                        log::error!(";TBranchElement({}): negative embedded-basket offset", self.name());
+                        continue;
+                    };
+                    match buf.get(s..e) {
+                        Some(b) => data.push(b.to_vec()),
+                        None => {
+                            log::error!(
+                                ";TBranchElement({}): embedded offset window [{s}..{e}] out of range (buf len {})",
+                                self.name(),
+                                buf.len()
+                            );
+                            continue;
+                        }
+                    }
+                }
 
                 trace!(
                     ";TBranchElement.get_baskets_buffer.embedded_basket.buf.len: {}",
@@ -509,11 +554,32 @@ impl TBranchElement {
             leaves
         )
         .filter(|(_start, len, _chunk_size, _leave)| **len > 0)
-        .map(|(start, len, mut chunk_size, leave)| {
-            let mut reader = self.branch.reader().as_ref().unwrap().clone();
-            let buf = reader.read_at(*start as u64, *len as u64).unwrap();
+        // Lot H5: `map_while` stops the iteration cleanly on the first
+        // unreadable / corrupted basket (logging the error) instead of
+        // panicking; entry indices are never silently shifted.
+        .map_while(|(start, len, mut chunk_size, leave)| {
+            let mut reader = match self.branch.reader().as_ref() {
+                Some(r) => r.clone(),
+                None => {
+                    log::error!(";TBranchElement({}): no file reader to read on-disk basket", self.name());
+                    return None;
+                }
+            };
+            let buf = match reader.read_at(*start as u64, *len as u64) {
+                Ok(buf) => buf,
+                Err(e) => {
+                    log::error!(";TBranchElement({}): read_at({start}, {len}) failed: {e}", self.name());
+                    return None;
+                }
+            };
             let mut r = RBuffer::new(&buf, 0);
-            let b = r.read_object_into::<Basket>().unwrap();
+            let b = match r.read_object_into::<Basket>() {
+                Ok(b) => b,
+                Err(e) => {
+                    log::error!(";TBranchElement({}): basket read failed: {e}", self.name());
+                    return None;
+                }
+            };
 
             trace!(
                 "chunk_size = {}, b.entry_size() = {}",
@@ -540,15 +606,15 @@ impl TBranchElement {
             );
 
             match b.raw_data(&mut reader) {
-                BasketData::TrustNEntries((n, buf)) => {
+                Ok(BasketData::TrustNEntries((n, buf))) => {
                     trace!("send ({n},{chunk_size},{:?})", buf);
-                    BranchChunks::RegularSized((n, chunk_size, buf))
+                    Some(BranchChunks::RegularSized((n, chunk_size, buf)))
                 }
-                BasketData::UnTrustNEntries((n, buf, byte_offsets)) => match leave {
+                Ok(BasketData::UnTrustNEntries((n, buf, byte_offsets))) => match leave {
                     // In case of string, we have to use n
                     Leaf::C(_) => {
                         trace!("send ({n},{chunk_size},{:?})", buf);
-                        BranchChunks::RegularSized((n, chunk_size, buf))
+                        Some(BranchChunks::RegularSized((n, chunk_size, buf)))
                     }
                     Leaf::Element(_) => {
                         let element = self.streamer();
@@ -579,12 +645,31 @@ impl TBranchElement {
                         // trace!("byte_offsets = {:?}", byte_offsets);
                         // trace!("buf = {:?}", buf);
 
-                        let data: Vec<_> = byte_offsets
-                            .map(|(start, stop)| {
-                                let b = &buf[*start as usize..*stop as usize];
-                                b.to_vec()
-                            })
-                            .collect();
+                        let mut data: Vec<_> = Vec::new();
+                        for (start, stop) in byte_offsets {
+                            // Lot H5: bounds-checked slicing on corrupted
+                            // offsets instead of unchecked indexing.
+                            let (Ok(s), Ok(e)) =
+                                (usize::try_from(*start), usize::try_from(*stop))
+                            else {
+                                log::error!(
+                                    ";TBranchElement({}): negative basket offset",
+                                    self.name()
+                                );
+                                return None;
+                            };
+                            match buf.get(s..e) {
+                                Some(b) => data.push(b.to_vec()),
+                                None => {
+                                    log::error!(
+                                        ";TBranchElement({}): offset window [{s}..{e}] out of range (buf len {})",
+                                        self.name(),
+                                        buf.len()
+                                    );
+                                    return None;
+                                }
+                            }
+                        }
 
                         trace!(
                             ";TBranchElement.get_baskets_buffer.UnTrustNEntries.data.value:{:?}",
@@ -598,14 +683,25 @@ impl TBranchElement {
                         // trace!("data = {:?}", data);
 
                         trace!("send ({n},{chunk_size},{:?})", data);
-                        BranchChunks::IrregularSized((n, data, header_bytes))
+                        Some(BranchChunks::IrregularSized((n, data, header_bytes)))
                     }
                     _ => {
+                        if chunk_size == 0 {
+                            log::error!(
+                                ";TBranchElement({}): zero chunk_size on basket at {start}",
+                                self.name()
+                            );
+                            return None;
+                        }
                         let n = buf.len() / chunk_size as usize;
                         trace!("send ({n},{chunk_size},{:?})", buf);
-                        BranchChunks::RegularSized((n as i32, chunk_size, buf))
+                        Some(BranchChunks::RegularSized((n as i32, chunk_size, buf)))
                     }
                 },
+                Err(e) => {
+                    log::error!(";TBranchElement({}): basket raw_data failed: {e}", self.name());
+                    None
+                }
             }
         });
         match embedded_basket {
@@ -712,7 +808,6 @@ impl Unmarshaler for TBranchElement {
             // }
         }
 
-        // todo!();
         Ok(())
     }
 }
@@ -1280,6 +1375,64 @@ mod tests {
                 "fID lookup must be stable for btype {raw}"
             );
         }
+    }
+
+    /// Lot H5: `_item_type_name` used to hit `todo!()` / `panic!` on several
+    /// unresolvable shapes (top-level branch without a class name, missing
+    /// streamer, `Leaf::Base`, unknown leaf type, exotic leaf variant): it
+    /// must degrade to a safe fallback string on a default/empty
+    /// `TBranchElement` without panicking.
+    #[test]
+    fn item_type_name_default_element_does_not_panic() {
+        // Default/empty element: no branches, no leaves -> falls through to
+        // the inner TBranch item type ("unknown"), no panic.
+        let tbe = TBranchElement::new(String::new(), TBranch::default());
+        assert_eq!(tbe.item_type_name(), "unknown");
+
+        // Top-level sub-branch with an empty class name: used to `todo!()`;
+        // now degrades to the cleaned (empty) class name.
+        let mut tbe = TBranchElement::new(String::new(), TBranch::default());
+        tbe.set_is_top_level(Some(true));
+        tbe.branch
+            .branches
+            .push(crate::Branch::Base(TBranch::new("sub".to_string())));
+        let _ = tbe.item_type_name(); // must not panic
+
+        // Non-top-level sub-branch with no streamer: used to `todo!()`; now
+        // falls through to the inner TBranch item type.
+        let mut tbe = TBranchElement::new(String::new(), TBranch::default());
+        tbe.set_is_top_level(Some(false));
+        tbe.branch
+            .branches
+            .push(crate::Branch::Base(TBranch::new("sub".to_string())));
+        let _ = tbe.item_type_name(); // must not panic
+
+        // A single `Leaf::Base` leaf (type_name() == None): used to `todo!()`;
+        // now degrades to the cleaned class name.
+        let mut tbe = TBranchElement::new("MyStruct".to_string(), TBranch::default());
+        tbe.branch
+            .leaves
+            .push(Leaf::Base(crate::rtree::leaf::TLeaf::default()));
+        assert_eq!(tbe.item_type_name(), "MyStruct");
+    }
+
+    /// Lot H5: `clean_name` used to `.unwrap()` the regex captures: it must
+    /// fall back to the raw name on empty/unusual names without panicking.
+    #[test]
+    fn clean_name_empty_and_unusual_names_do_not_panic() {
+        // Empty name: the regex `(.*\.)*([^\.\[\]]*)(\[.*\])*` matches with
+        // group 2 = "" on an empty string, so the name is returned as-is.
+        let tbe = TBranchElement::new(String::new(), TBranch::default());
+        assert_eq!(tbe.clean_name(), "");
+
+        // Dotted / bracketed names keep the bare-name convention.
+        let mut tbe = TBranchElement::new(String::new(), TBranch::default());
+        tbe.branch.named.name = "evt_dot.x".to_string();
+        assert_eq!(tbe.clean_name(), "x");
+
+        let mut tbe = TBranchElement::new(String::new(), TBranch::default());
+        tbe.branch.named.name = "x[i]".to_string();
+        assert_eq!(tbe.clean_name(), "x");
     }
 }
 
