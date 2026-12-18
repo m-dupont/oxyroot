@@ -54,6 +54,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Basket {
 
 /// Sometimes n_entry_buf in basket does not correspond to number of entries in Basket
 /// The idea is to divide len of vec by the size chunck_size (in Tbranch)
+#[derive(Debug)]
 pub(crate) enum BasketData {
     TrustNEntries((i32, Vec<u8>)),
     UnTrustNEntries((i32, Vec<u8>, Vec<i32>)),
@@ -129,27 +130,56 @@ impl Basket {
         basket
     }
 
-    pub(crate) fn raw_data(&self, file: &mut RootFileReader) -> BasketData {
-        let ret = self.key.bytes(file, None).unwrap();
+    pub(crate) fn raw_data(&self, file: &mut RootFileReader) -> crate::riofs::Result<BasketData> {
+        // Lot H5: I/O failures propagate instead of `.unwrap()`.
+        let ret = self.key.bytes(file, None)?;
 
         if self.border() != self.uncompressed_bytes() {
-            let (data, byte_offsets) = ret.split_at(self.border() as usize);
+            // The compressed payload is `[data (border bytes)] [offset table]`
+            // where each entry offset is a big-endian i32 relative to the key.
+            // Validate `border` before splitting: a negative or out-of-range
+            // value used to panic in `split_at` / `as usize`.
+            let border = usize::try_from(self.border()).map_err(|_| {
+                crate::riofs::Error::Format(format!("negative basket border {}", self.border()))
+            })?;
+            if border > ret.len() {
+                return Err(crate::riofs::Error::Format(format!(
+                    "basket border {border} out of range (payload is {} bytes)",
+                    ret.len()
+                )));
+            }
+            let (data, byte_offsets) = ret.split_at(border);
 
-            let mut bb: Vec<i32> = Vec::with_capacity(byte_offsets.len() / 4);
+            // The offset table must be a whole number of 4-byte offsets.
+            let (chunks, remainder) = byte_offsets.as_chunks::<4>();
+            if !remainder.is_empty() {
+                return Err(crate::riofs::Error::Format(format!(
+                    "basket offset table is not 4-byte aligned ({} trailing bytes)",
+                    remainder.len()
+                )));
+            }
 
-            byte_offsets
-                .chunks(4)
-                .map(|x| i32::from_be_bytes(x.try_into().unwrap()) - self.key.key_len())
-                .skip(1)
-                .for_each(|x| bb.push(x));
-
-            let mut byte_offsets = bb;
-            let last = byte_offsets.len() - 1;
-            byte_offsets[last] = self.border();
-            return BasketData::UnTrustNEntries((self.nev_buf, data.to_vec(), byte_offsets));
+            let mut bb: Vec<i32> = Vec::with_capacity(chunks.len());
+            for c in chunks {
+                bb.push(i32::from_be_bytes([c[0], c[1], c[2], c[3]]) - self.key.key_len());
+            }
+            // Drop the first offset (the data start), then overwrite the last
+            // entry with `border` (the end of the entry data).
+            bb.drain(..1);
+            let Some(last) = bb.last_mut() else {
+                return Err(crate::riofs::Error::Format(
+                    "basket offset table is empty".to_string(),
+                ));
+            };
+            *last = self.border();
+            return Ok(BasketData::UnTrustNEntries((
+                self.nev_buf,
+                data.to_vec(),
+                bb,
+            )));
         }
 
-        BasketData::TrustNEntries((self.nev_buf, ret))
+        Ok(BasketData::TrustNEntries((self.nev_buf, ret)))
     }
 
     ///         If this ``TBasket`` is embedded within its ``TBranch`` (i.e. must be
@@ -192,9 +222,6 @@ impl Basket {
 impl Unmarshaler for Basket {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
         let _beg = r.pos();
-        // if (_beg == 868) {
-        //     panic!(";rbuffer.ReadObjectAny.beg: {}", _beg);
-        // }
         trace!(";Basket.unmarshal.beg: {}", _beg);
         trace!(";Basket.unmarshal.{}.pos.before.key: {}", _beg, r.pos());
         r.read_object(&mut self.key)?;
@@ -326,10 +353,7 @@ impl Unmarshaler for Basket {
             self.key.obj_len()
         );
 
-        // todo!();
         Ok(())
-
-        // todo!()
     }
 }
 
@@ -449,6 +473,43 @@ mod tests {
         assert!(
             matches!(err, Error::Misc(_)),
             "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// Lot H5: `raw_data` used to `.unwrap()` the key payload read and panic
+    /// on an out-of-range `border`: it must now return `Err` for out-of-range
+    /// (including negative) borders instead of panicking in `split_at`.
+    #[test]
+    fn raw_data_invalid_border_returns_error() {
+        use crate::riofs::file::RootFileReader;
+        use std::io::Cursor;
+
+        // Default key: seek_key = 100, key_len = 0, obj_len = 0 -> the
+        // payload read returns 0 bytes. `last = 100` makes border = 100,
+        // which is out of range of the (empty) payload -> Err(Format), no
+        // panic.
+        let basket = Basket {
+            last: 100, // border = 100, uncompressed_bytes = 0
+            ..Default::default()
+        };
+        let mut reader = RootFileReader::from_reader(Cursor::new(vec![0u8; 200]));
+        let err = basket.raw_data(&mut reader).unwrap_err();
+        assert!(
+            matches!(err, crate::riofs::Error::Format(_)),
+            "expected Format error, got {err:?}"
+        );
+
+        // Negative border: `last < key_len` -> Err (no `as usize`
+        // wraparound panic).
+        let basket = Basket {
+            last: -5, // border = -5
+            ..Default::default()
+        };
+        let mut reader = RootFileReader::from_reader(Cursor::new(vec![0u8; 200]));
+        let err = basket.raw_data(&mut reader).unwrap_err();
+        assert!(
+            matches!(err, crate::riofs::Error::Format(_)),
+            "expected Format error for negative border, got {err:?}"
         );
     }
 }
