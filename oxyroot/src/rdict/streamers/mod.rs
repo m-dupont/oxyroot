@@ -165,7 +165,10 @@ fn vec_streamer_info(name: &str, ve: &StructVecElement) -> Streamer {
 ///   ROOT's `TClass::GetCheckSum()` (verified: 1374275442 for the reference
 ///   `MyData` struct above; 3422124623 for the mixed `SData` struct with a
 ///   `std::string` member; 3154780264 for the Lot 6b probe `Outer` struct).
-pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]) -> StreamerInfo {
+pub(crate) fn make_struct_streamer_info(
+    class_name: &str,
+    fields: &[StructField],
+) -> crate::rdict::error::Result<StreamerInfo> {
     let elems = fields
         .iter()
         .map(|f| {
@@ -179,14 +182,14 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
             // nested struct field (array_len None) is a single-object
             // `TStreamerObjectAny` (`kAny` = 62).
             if let Some(ve) = &f.vec {
-                return vec_streamer_info(f.name, ve);
+                return Ok(vec_streamer_info(f.name, ve));
             }
 
             if let Some(ni) = &f.nested {
-                match f.array_len {
-                    Some(n) => return array_object_any_streamer_info(f.name, ni, n, class_name),
-                    None => return object_any_streamer_info(f.name, ni.class_name, ni.fields),
-                }
+                return match f.array_len {
+                    Some(n) => array_object_any_streamer_info(f.name, ni, n, class_name),
+                    None => object_any_streamer_info(f.name, ni.class_name, ni.fields),
+                };
             }
 
             // `std::string` member: a dedicated `TStreamerSTLstring` element
@@ -197,33 +200,39 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
             // normalized `string` name either way, and ROOT writes the short
             // spelling on file for a foreign struct.
             if f.root_type == "string" || f.root_type == "std::string" {
-                return string_streamer_info(f.name);
+                return Ok(string_streamer_info(f.name));
             }
 
-            let (basic, elem_size) = basic_type_info(f.root_type).unwrap_or_else(|| {
-                panic!(
+            let (basic, elem_size) = basic_type_info(f.root_type).ok_or_else(|| {
+                crate::rdict::Error::Unsupported(format!(
                     "unsupported struct field type '{}' for field '{}' of struct {}",
                     f.root_type, f.name, class_name
-                )
-            });
+                ))
+            })?;
 
             let (etype, arr_dim, arr_len, max_idx, esize) = match f.array_len {
                 None => (crate::rmeta::Enum::Named(basic), 0, 0, [0; 5], elem_size),
                 Some(n) => {
-                    let n = i32::try_from(n).unwrap_or_else(|_| {
-                        panic!(
+                    let n = i32::try_from(n).map_err(|_| {
+                        crate::rdict::Error::Unsupported(format!(
                             "struct field '{}' of struct {}: array length {} exceeds i32",
                             f.name, class_name, n
-                        )
-                    });
-                    let offset_l = EnumNamed::OffsetL.to_i32().unwrap();
+                        ))
+                    })?;
+                    let offset_l = EnumNamed::OffsetL as i32;
+                    let esize = n.checked_mul(elem_size).ok_or_else(|| {
+                        crate::rdict::Error::Unsupported(format!(
+                            "struct field '{}' of struct {}: array size {} * {} overflows i32",
+                            f.name, class_name, n, elem_size
+                        ))
+                    })?;
                     (
                         // kOffsetL + basic ctype, e.g. 20 + 5 = 25 for float[N]
-                        crate::rmeta::Enum::Int(offset_l + basic.to_i32().unwrap()),
+                        crate::rmeta::Enum::Int(offset_l + basic as i32),
                         1,
                         n,
                         [n, 0, 0, 0, 0],
-                        n * elem_size,
+                        esize,
                     )
                 }
             };
@@ -238,14 +247,18 @@ pub(crate) fn make_struct_streamer_info(class_name: &str, fields: &[StructField]
             // the empirical dump: float arr[4] -> fSize = 16).
             element.esize = esize;
 
-            Streamer::BasicType(StreamerBasicType { element })
+            Ok(Streamer::BasicType(StreamerBasicType { element }))
         })
-        .collect::<Vec<Streamer>>();
+        .collect::<crate::rdict::error::Result<Vec<Streamer>>>()?;
 
     // fClassVersion = 1: the class version ROOT reports for a foreign struct
     // built by its dictionary (verified `TClass::GetClass("MyData")->
     // GetClassVersion() == 1` in the ROOT 6.40.06 REPL).
-    StreamerInfo::new_from_streamerq_with_clsver(class_name.to_string(), elems, 1)
+    Ok(StreamerInfo::new_from_streamerq_with_clsver(
+        class_name.to_string(),
+        elems,
+        1,
+    ))
 }
 
 /// Build the `TStreamerObjectAny` streamer element of a nested custom struct
@@ -267,8 +280,8 @@ fn object_any_streamer_info(
     name: &str,
     nested_class_name: &str,
     nested_fields: &[StructField],
-) -> Streamer {
-    let size = struct_member_size(nested_fields, nested_class_name);
+) -> crate::rdict::error::Result<Streamer> {
+    let size = struct_member_size(nested_fields, nested_class_name)?;
 
     let mut element = StreamerElement::new(
         name,
@@ -282,7 +295,7 @@ fn object_any_streamer_info(
     element.max_idx = [0; 5];
     element.esize = size;
 
-    Streamer::ObjectAny(StreamerObjectAny { element })
+    Ok(Streamer::ObjectAny(StreamerObjectAny { element }))
 }
 
 /// Build the array `TStreamerObjectAny` streamer element of a `[Inner; N]`
@@ -292,28 +305,34 @@ fn object_any_streamer_info(
 /// `fTypeName` = `Inner`, `fSize` = `2 * sizeof(Inner)` = 144, `fArrayDim =
 /// 1`, `fArrayLength = 2`, `fMaxIndex = [2, 0, 0, 0, 0]`).
 ///
-/// `context` is the name of the struct owning the field, used in the panic
+/// `context` is the name of the struct owning the field, used in the error
 /// message when the array length does not fit an `i32`.
 fn array_object_any_streamer_info(
     name: &str,
     ni: &crate::rbytes::NestedStructInfo,
     array_len: usize,
     context: &str,
-) -> Streamer {
-    let elem_size = struct_member_size(ni.fields, ni.class_name);
-    let n = i32::try_from(array_len).unwrap_or_else(|_| {
-        panic!(
+) -> crate::rdict::error::Result<Streamer> {
+    let elem_size = struct_member_size(ni.fields, ni.class_name)?;
+    let n = i32::try_from(array_len).map_err(|_| {
+        crate::rdict::Error::Unsupported(format!(
             "struct field '{}' of struct {}: array length {} exceeds i32",
             name, context, array_len
-        )
-    });
-    let offset_l = EnumNamed::OffsetL.to_i32().unwrap();
+        ))
+    })?;
+    let esize = n.checked_mul(elem_size).ok_or_else(|| {
+        crate::rdict::Error::Unsupported(format!(
+            "struct field '{}' of struct {}: array size {} * {} overflows i32",
+            name, context, n, elem_size
+        ))
+    })?;
+    let offset_l = EnumNamed::OffsetL as i32;
 
     let mut element = StreamerElement::new(
         name,
         // kOffsetL + kAny, e.g. 20 + 62 = 82 for `[Inner; N]`.
-        Enum::Int(offset_l + EnumNamed::Any.to_i32().unwrap()),
-        n * elem_size,
+        Enum::Int(offset_l + EnumNamed::Any as i32),
+        esize,
         crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
     );
     element.ename = ni.class_name.to_string();
@@ -321,9 +340,9 @@ fn array_object_any_streamer_info(
     element.arr_len = n;
     element.max_idx = [n, 0, 0, 0, 0];
     // fSize holds the FULL data-member length on file (N * sizeof(Inner)).
-    element.esize = n * elem_size;
+    element.esize = esize;
 
-    Streamer::ObjectAny(StreamerObjectAny { element })
+    Ok(Streamer::ObjectAny(StreamerObjectAny { element }))
 }
 
 /// Recursively compute the C++ `sizeof` of a custom struct from its field
@@ -332,50 +351,61 @@ fn array_object_any_streamer_info(
 /// `N * element size`, `std::string` members 32 (`sizeof(std::string)`),
 /// `std::vector<T>` members 24 (`sizeof(std::vector<T>)`, 40 for the
 /// bitset-backed `vector<bool>`), and nested struct members recurse.
-fn struct_member_size(fields: &[StructField], context: &str) -> i32 {
+fn struct_member_size(fields: &[StructField], context: &str) -> crate::rdict::error::Result<i32> {
     fields
         .iter()
         .map(|f| {
             if let Some(ni) = &f.nested {
-                let size = struct_member_size(ni.fields, ni.class_name);
+                let size = struct_member_size(ni.fields, ni.class_name)?;
                 // `[Inner; N]` field (Lot 6b): the member length is
                 // `N * sizeof(Inner)` (mirrors the `TStreamerObjectAny`
                 // element `fSize` of the array arm).
                 return match f.array_len {
                     Some(n) => {
-                        size * i32::try_from(n).unwrap_or_else(|_| {
-                            panic!(
+                        let n = i32::try_from(n).map_err(|_| {
+                            crate::rdict::Error::Unsupported(format!(
                                 "struct field '{}' of struct {}: array length {} exceeds i32",
                                 f.name, context, n
-                            )
+                            ))
+                        })?;
+                        size.checked_mul(n).ok_or_else(|| {
+                            crate::rdict::Error::Unsupported(format!(
+                                "struct field '{}' of struct {}: array size {} * {} overflows i32",
+                                f.name, context, size, n
+                            ))
                         })
                     }
-                    None => size,
+                    None => Ok(size),
                 };
             }
             if let Some(ve) = &f.vec {
-                return if ve.root_type == "bool" { 40 } else { 24 };
+                return Ok(if ve.root_type == "bool" { 40 } else { 24 });
             }
             if f.root_type == "string" || f.root_type == "std::string" {
-                return 32;
+                return Ok(32);
             }
-            let (_, elem_size) = basic_type_info(f.root_type).unwrap_or_else(|| {
-                panic!(
+            let (_, elem_size) = basic_type_info(f.root_type).ok_or_else(|| {
+                crate::rdict::Error::Unsupported(format!(
                     "unsupported struct field type '{}' for field '{}' of struct {}",
                     f.root_type, f.name, context
-                )
-            });
+                ))
+            })?;
             match f.array_len {
                 Some(n) => {
-                    elem_size
-                        * i32::try_from(n).unwrap_or_else(|_| {
-                            panic!(
-                                "struct field '{}' of struct {}: array length {} exceeds i32",
-                                f.name, context, n
-                            )
-                        })
+                    let n = i32::try_from(n).map_err(|_| {
+                        crate::rdict::Error::Unsupported(format!(
+                            "struct field '{}' of struct {}: array length {} exceeds i32",
+                            f.name, context, n
+                        ))
+                    })?;
+                    elem_size.checked_mul(n).ok_or_else(|| {
+                        crate::rdict::Error::Unsupported(format!(
+                            "struct field '{}' of struct {}: array size {} * {} overflows i32",
+                            f.name, context, elem_size, n
+                        ))
+                    })
                 }
-                None => elem_size,
+                None => Ok(elem_size),
             }
         })
         .sum()
@@ -414,7 +444,8 @@ fn string_streamer_info(name: &str) -> Streamer {
     Streamer::STLstring(StreamerSTLstring { streamer_stl: stl })
 }
 
-pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
+pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>()
+-> crate::rdict::error::Result<StreamerInfo> {
     match T::kind() {
         MarshallerKind::Struct { ref fields } => {
             // Lot 6a: a struct type may carry nested struct fields; the
@@ -423,7 +454,7 @@ pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
             // infos` returns the root record plus every nested record; the
             // root record is the one the branch carries (the nested records
             // are registered by `WBranch` through `add_streamers`).
-            make_struct_streamer_infos(&T::class_name(), fields).0
+            make_struct_streamer_infos(&T::class_name(), fields).map(|(root, _)| root)
         }
         _ => make_streamer_for_marshaler_type_non_struct::<T>(),
     }
@@ -437,12 +468,13 @@ pub(crate) fn make_streamer_for_marshaler_type<T: Marshaler>() -> StreamerInfo {
 ///
 /// The writer (`WBranch::new`) registers all of them with the tree; the ROOT
 /// record is the one the branch carries its class metadata from.
-pub(crate) fn make_all_streamer_infos_for_marshaler_type<T: Marshaler>() -> Vec<StreamerInfo> {
+pub(crate) fn make_all_streamer_infos_for_marshaler_type<T: Marshaler>()
+-> crate::rdict::error::Result<Vec<StreamerInfo>> {
     match T::kind() {
         MarshallerKind::Struct { ref fields } => {
-            make_struct_streamer_infos(&T::class_name(), fields).1
+            make_struct_streamer_infos(&T::class_name(), fields).map(|(_, all)| all)
         }
-        _ => vec![make_streamer_for_marshaler_type_non_struct::<T>()],
+        _ => Ok(vec![make_streamer_for_marshaler_type_non_struct::<T>()?]),
     }
 }
 
@@ -464,12 +496,12 @@ pub(crate) fn make_all_streamer_infos_for_marshaler_type<T: Marshaler>() -> Vec<
 pub(crate) fn make_struct_streamer_infos(
     class_name: &str,
     fields: &[StructField],
-) -> (StreamerInfo, Vec<StreamerInfo>) {
-    let root = make_struct_streamer_info(class_name, fields);
+) -> crate::rdict::error::Result<(StreamerInfo, Vec<StreamerInfo>)> {
+    let root = make_struct_streamer_info(class_name, fields)?;
     let mut all = vec![root.clone()];
     let mut seen: Vec<String> = vec![class_name.to_string()];
-    collect_nested_streamer_infos(fields, &mut seen, &mut all);
-    (root, all)
+    collect_nested_streamer_infos(fields, &mut seen, &mut all)?;
+    Ok((root, all))
 }
 
 /// Depth-first collection of the `TStreamerInfo` records of every nested
@@ -481,27 +513,35 @@ fn collect_nested_streamer_infos(
     fields: &[StructField],
     seen: &mut Vec<String>,
     all: &mut Vec<StreamerInfo>,
-) {
+) -> crate::rdict::error::Result<()> {
     for f in fields {
         let Some(ni) = &f.nested else { continue };
         if seen.iter().any(|s| s == ni.class_name) {
             continue;
         }
         seen.push(ni.class_name.to_string());
-        let si = make_struct_streamer_info(ni.class_name, ni.fields);
+        let si = make_struct_streamer_info(ni.class_name, ni.fields)?;
         all.push(si.clone());
         // Recurse into the nested type's own nested fields.
-        collect_nested_streamer_infos(ni.fields, seen, all);
+        collect_nested_streamer_infos(ni.fields, seen, all)?;
     }
+    Ok(())
 }
 
-fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>() -> StreamerInfo {
+fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>()
+-> crate::rdict::error::Result<StreamerInfo> {
     let st = match T::kind() {
         MarshallerKind::Primitive => {
-            todo!()
+            return Err(crate::rdict::Error::Unsupported(format!(
+                "no TStreamerInfo builder for marshaler kind `{}`",
+                T::class_name()
+            )));
         }
         MarshallerKind::Array { .. } => {
-            todo!()
+            return Err(crate::rdict::Error::Unsupported(format!(
+                "no TStreamerInfo builder for marshaler kind `{}`",
+                T::class_name()
+            )));
         }
         MarshallerKind::Slice { std } => match std {
             MarshallerKindStd::Vector { class_name } => {
@@ -514,7 +554,11 @@ fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>() -> StreamerInfo {
                     class_name
                 );
                 let ename = T::class_name();
-                let etype = EnumNamed::from_string(&class_name).unwrap();
+                let etype = EnumNamed::from_string(&class_name).map_err(|e| {
+                    crate::rdict::Error::Unsupported(format!(
+                        "unsupported vector element type `{class_name}`: {e:?}"
+                    ))
+                })?;
 
                 // ROOT writes the single `TStreamerSTL` element of a
                 // collection-proxy `TStreamerInfo` (built in
@@ -551,7 +595,10 @@ fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>() -> StreamerInfo {
             }
         },
         MarshallerKind::String => {
-            todo!()
+            return Err(crate::rdict::Error::Unsupported(format!(
+                "no TStreamerInfo builder for marshaler kind `{}`",
+                T::class_name()
+            )));
         }
         MarshallerKind::Struct { fields } => {
             return make_struct_streamer_info(&T::class_name(), &fields);
@@ -571,7 +618,11 @@ fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>() -> StreamerInfo {
     // elements, so the values computed by compute_streamer_info_checksum
     // (9976712 for vector<int>, 269382332 for vector<string>) are
     // preserved bit-for-bit.
-    StreamerInfo::new_from_streamerq_with_clsver(T::class_name(), vec![st], 6)
+    Ok(StreamerInfo::new_from_streamerq_with_clsver(
+        T::class_name(),
+        vec![st],
+        6,
+    ))
 }
 
 #[cfg(test)]
@@ -613,7 +664,7 @@ mod tests {
     /// ROOT-written files such as tests/stl_containers/stl_containers.root).
     #[test]
     fn make_streamer_for_vec_string_matches_root_6_32_24() {
-        let si = make_streamer_for_marshaler_type::<Vec<String>>();
+        let si = make_streamer_for_marshaler_type::<Vec<String>>().unwrap();
         assert_eq!(si.name(), "vector<string>");
         let (stl, _) = single_stl(&si);
         assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
@@ -643,7 +694,7 @@ mod tests {
     /// basic type bool).
     #[test]
     fn make_streamer_for_vec_bool_matches_root_6_32_24() {
-        let si = make_streamer_for_marshaler_type::<Vec<bool>>();
+        let si = make_streamer_for_marshaler_type::<Vec<bool>>().unwrap();
         assert_eq!(si.name(), "vector<bool>");
         let (stl, _) = single_stl(&si);
         assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
@@ -672,7 +723,7 @@ mod tests {
     fn make_streamer_for_nested_vec_matches_root_6_32_24() {
         // Vec<Vec<i32>>: element class_name "vector<int32_t>" must resolve
         // to Object (61) instead of panicking in EnumNamed::from_string.
-        let si = make_streamer_for_marshaler_type::<Vec<Vec<i32>>>();
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<i32>>>().unwrap();
         assert_eq!(si.name(), "vector<vector<int32_t>>");
         let (stl, _) = single_stl(&si);
         assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
@@ -689,7 +740,7 @@ mod tests {
         assert_eq!(stl.element.ename, "vector<vector<int32_t>>");
 
         // Vec<Vec<f64>>
-        let si = make_streamer_for_marshaler_type::<Vec<Vec<f64>>>();
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<f64>>>().unwrap();
         assert_eq!(si.name(), "vector<vector<double>>");
         let (stl, _) = single_stl(&si);
         assert_vtype_is_stl_vector(&stl.vtype);
@@ -700,7 +751,7 @@ mod tests {
         );
 
         // Vec<Vec<String>>
-        let si = make_streamer_for_marshaler_type::<Vec<Vec<String>>>();
+        let si = make_streamer_for_marshaler_type::<Vec<Vec<String>>>().unwrap();
         assert_eq!(si.name(), "vector<vector<string>>");
         let (stl, _) = single_stl(&si);
         assert_vtype_is_stl_vector(&stl.vtype);
@@ -721,9 +772,9 @@ mod tests {
     #[test]
     fn make_streamer_for_vec_carries_clsver_6() {
         for si in [
-            make_streamer_for_marshaler_type::<Vec<i32>>(),
-            make_streamer_for_marshaler_type::<Vec<String>>(),
-            make_streamer_for_marshaler_type::<Vec<Vec<i32>>>(),
+            make_streamer_for_marshaler_type::<Vec<i32>>().unwrap(),
+            make_streamer_for_marshaler_type::<Vec<String>>().unwrap(),
+            make_streamer_for_marshaler_type::<Vec<Vec<i32>>>().unwrap(),
         ] {
             assert_eq!(
                 si.clsver(),
@@ -743,7 +794,7 @@ mod tests {
     fn make_streamer_for_vec_checksum_parity_with_clsver_6() {
         use crate::rdict::checksum::compute_streamer_info_checksum;
 
-        let vi = make_streamer_for_marshaler_type::<Vec<i32>>();
+        let vi = make_streamer_for_marshaler_type::<Vec<i32>>().unwrap();
         assert_eq!(vi.clsver(), 6);
         assert_eq!(vi.chksum(), 9976712);
         assert_eq!(
@@ -751,7 +802,7 @@ mod tests {
             9976712
         );
 
-        let vs = make_streamer_for_marshaler_type::<Vec<String>>();
+        let vs = make_streamer_for_marshaler_type::<Vec<String>>().unwrap();
         assert_eq!(vs.clsver(), 6);
         assert_eq!(vs.chksum(), 269382332);
         assert_eq!(
@@ -840,7 +891,7 @@ mod tests {
             field("d", "double", None),
             field("arr", "float", Some(4)),
         ];
-        let si = make_struct_streamer_info("MyData", &fields);
+        let si = make_struct_streamer_info("MyData", &fields).unwrap();
 
         assert_eq!(si.name(), "MyData");
         // ROOT reports class version 1 for a foreign struct built by its
@@ -897,7 +948,7 @@ mod tests {
             field("f_f32", "float", None),
             field("f_f64", "double", None),
         ];
-        let si = make_struct_streamer_info("AllPrims", &fields);
+        let si = make_struct_streamer_info("AllPrims", &fields).unwrap();
         assert_eq!(si.elems.list.len(), fields.len());
 
         // (fType, fSize) per ROOT TDataType codes.
@@ -929,7 +980,7 @@ mod tests {
     #[test]
     fn make_struct_streamer_info_array_field_u16() {
         let fields = vec![field("a", "uint16_t", Some(3))];
-        let si = make_struct_streamer_info("ArrU16", &fields);
+        let si = make_struct_streamer_info("ArrU16", &fields).unwrap();
         let el = si.elems.list[0].element();
         assert_eq!(el.etype(), &Enum::Int(32));
         assert_eq!(el.esize, 6);
@@ -955,7 +1006,7 @@ mod tests {
             field("d", "double", None),
             field("arr", "float", Some(4)),
         ];
-        let si = make_struct_streamer_info("MyData", &fields);
+        let si = make_struct_streamer_info("MyData", &fields).unwrap();
         assert_eq!(si.chksum(), 1374275442);
         assert_eq!(
             compute_streamer_info_checksum("MyData", &si.elems.list),
@@ -964,7 +1015,7 @@ mod tests {
 
         // Same field layout, different class name: the checksum must follow
         // the class name exactly (ROOT folds the name first).
-        let si2 = make_struct_streamer_info("CustomName", &fields);
+        let si2 = make_struct_streamer_info("CustomName", &fields).unwrap();
         assert_ne!(
             si2.chksum(),
             1374275442,
@@ -990,7 +1041,7 @@ mod tests {
     #[test]
     fn make_struct_streamer_info_string_field_matches_root_6_40_06() {
         let fields = vec![field("label", "string", None)];
-        let si = make_struct_streamer_info("SData", &fields);
+        let si = make_struct_streamer_info("SData", &fields).unwrap();
         assert_eq!(si.elems.list.len(), 1);
 
         match &si.elems.list[0] {
@@ -1039,7 +1090,7 @@ mod tests {
             field("label", "string", None),
             field("weight", "double", None),
         ];
-        let si = make_struct_streamer_info("SData", &fields);
+        let si = make_struct_streamer_info("SData", &fields).unwrap();
         assert_eq!(
             si.chksum(),
             3422124623,
@@ -1056,7 +1107,7 @@ mod tests {
             field("label", "std::string", None),
             field("weight", "double", None),
         ];
-        let si_std = make_struct_streamer_info("SData", &fields_std);
+        let si_std = make_struct_streamer_info("SData", &fields_std).unwrap();
         assert_eq!(
             si_std.chksum(),
             3422124623,
@@ -1081,7 +1132,7 @@ mod tests {
     fn make_struct_streamer_info_vec_field_matches_root_6_40_06() {
         // int32_t member: vector<int>, fCtype 3 (kInt), fSize 24.
         let fields = vec![vec_field("v_i32", "int", 3, 4)];
-        let si = make_struct_streamer_info("VecI32", &fields);
+        let si = make_struct_streamer_info("VecI32", &fields).unwrap();
         assert_eq!(si.elems.list.len(), 1);
         match &si.elems.list[0] {
             Streamer::Stl(stl) => {
@@ -1114,7 +1165,7 @@ mod tests {
 
         // string member: vector<string>, fCtype 61 (kObject).
         let fields = vec![vec_field("v_str", "string", 61, 24)];
-        let si = make_struct_streamer_info("VecStr", &fields);
+        let si = make_struct_streamer_info("VecStr", &fields).unwrap();
         match &si.elems.list[0] {
             Streamer::Stl(stl) => {
                 assert_eq!(stl.element().ename, "vector<string>");
@@ -1131,7 +1182,7 @@ mod tests {
         // bool member: vector<bool>, fSize 40 (bitset-backed
         // sizeof(std::vector<bool>)), fCtype 18 (kBool).
         let fields = vec![vec_field("v_bool", "bool", 18, 1)];
-        let si = make_struct_streamer_info("VecBool", &fields);
+        let si = make_struct_streamer_info("VecBool", &fields).unwrap();
         match &si.elems.list[0] {
             Streamer::Stl(stl) => {
                 assert_eq!(stl.element().ename, "vector<bool>");
@@ -1175,7 +1226,7 @@ mod tests {
             vec_field("v_f64", "double", 8, 8),
             vec_field("v_str", "string", 61, 24),
         ];
-        let si = make_struct_streamer_info("AllVecs", &fields);
+        let si = make_struct_streamer_info("AllVecs", &fields).unwrap();
         assert_eq!(si.elems.list.len(), fields.len());
 
         let expected: [(&str, &str, i32, i32); 12] = [
@@ -1259,7 +1310,7 @@ mod tests {
             vec_field("v_str", "string", 61, 24),
         ];
 
-        let si = make_struct_streamer_info("ProbeAll", &fields);
+        let si = make_struct_streamer_info("ProbeAll", &fields).unwrap();
         assert_eq!(
             si.chksum(),
             1864811920,
@@ -1282,7 +1333,7 @@ mod tests {
             field("label", "string", None),
             field("weight", "double", None),
         ];
-        let si = make_struct_streamer_info("Mixed", &fields);
+        let si = make_struct_streamer_info("Mixed", &fields).unwrap();
         assert_eq!(si.elems.list.len(), 4, "one element per field");
 
         let classes: Vec<&str> = si.elems.list.iter().map(|s| s.class()).collect();
@@ -1369,7 +1420,7 @@ mod tests {
             field("id", "int", None),
             nested_field("inner", "Inner", inner.to_vec()),
         ];
-        let si = make_struct_streamer_info("Outer", &fields);
+        let si = make_struct_streamer_info("Outer", &fields).unwrap();
         assert_eq!(si.elems.list.len(), 2);
 
         // The nested element is a TStreamerObjectAny with fType = 62.
@@ -1395,7 +1446,8 @@ mod tests {
             nested_field("leaf", "Leaf", leaf.to_vec()),
         ];
         let si3 =
-            make_struct_streamer_info("Outer3", &[nested_field("m", "Middle", middle.to_vec())]);
+            make_struct_streamer_info("Outer3", &[nested_field("m", "Middle", middle.to_vec())])
+                .unwrap();
         let el3 = si3.elems.list[0].element();
         assert_eq!(el3.esize, 13, "fSize recurses through every nested level");
     }
@@ -1419,7 +1471,7 @@ mod tests {
             nested_field("first", "Inner", inner.to_vec()),
             nested_field("second", "Inner", inner.to_vec()),
         ];
-        let (root, all) = make_struct_streamer_infos("Outer", &fields);
+        let (root, all) = make_struct_streamer_infos("Outer", &fields).unwrap();
         assert_eq!(root.name(), "Outer");
         assert_eq!(
             all.len(),
@@ -1442,7 +1494,7 @@ mod tests {
         let leaf = [field("t", "bool", None)];
         let middle = [nested_field("leaf", "Leaf", leaf.to_vec())];
         let outer = [nested_field("m", "Middle", middle.to_vec())];
-        let (_root, all) = make_struct_streamer_infos("Outer3", &outer);
+        let (_root, all) = make_struct_streamer_infos("Outer3", &outer).unwrap();
         let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
         assert_eq!(names, vec!["Outer3", "Middle", "Leaf"]);
 
@@ -1452,13 +1504,13 @@ mod tests {
             nested_field("a", "Inner", inner.to_vec()),
             nested_field("b", "Other", leaf.to_vec()),
         ];
-        let (_root, all) = make_struct_streamer_infos("Multi", &fields);
+        let (_root, all) = make_struct_streamer_infos("Multi", &fields).unwrap();
         let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
         assert_eq!(names, vec!["Multi", "Inner", "Other"]);
 
         // A struct without nested fields yields exactly one record.
         let fields = vec![field("x", "int", None)];
-        let (_root, all) = make_struct_streamer_infos("Flat", &fields);
+        let (_root, all) = make_struct_streamer_infos("Flat", &fields).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name(), "Flat");
     }
@@ -1474,7 +1526,7 @@ mod tests {
         // Inner { x: i32, d: f64 } => fSize 12, fType 62.
         let inner = [field("x", "int", None), field("d", "double", None)];
         let fields = vec![nested_field("inner", "Inner", inner.to_vec())];
-        let si = make_struct_streamer_info("Outer", &fields);
+        let si = make_struct_streamer_info("Outer", &fields).unwrap();
 
         // Extract the ObjectAny element of the record.
         let object_any = match &si.elems.list[0] {
@@ -1556,7 +1608,7 @@ mod tests {
     /// dispatch).
     #[test]
     fn make_struct_streamer_info_vec_nested_dispatches_to_stl() {
-        let si = make_struct_streamer_info("Outer", &[vec_nested_field("items", "Inner")]);
+        let si = make_struct_streamer_info("Outer", &[vec_nested_field("items", "Inner")]).unwrap();
         assert_eq!(si.elems.list.len(), 1);
         match &si.elems.list[0] {
             Streamer::Stl(stl) => {
@@ -1585,7 +1637,8 @@ mod tests {
     fn make_struct_streamer_info_nested_array_dispatches_to_array_object_any() {
         // `Inner` here has one `int` member (sizeof 4), so `fixed[2]` has
         // fSize = 8.
-        let si = make_struct_streamer_info("Outer", &[nested_array_field("fixed", "Inner", 2)]);
+        let si =
+            make_struct_streamer_info("Outer", &[nested_array_field("fixed", "Inner", 2)]).unwrap();
         assert_eq!(si.elems.list.len(), 1);
         match &si.elems.list[0] {
             Streamer::ObjectAny(oa) => {
@@ -1653,7 +1706,7 @@ mod tests {
             },
             vec_nested_field("items", "Inner"),
         ];
-        let si = make_struct_streamer_info("Outer", &outer_fields);
+        let si = make_struct_streamer_info("Outer", &outer_fields).unwrap();
 
         let elems = &si.elems.list;
         assert_eq!(elems.len(), 3);
@@ -1712,7 +1765,8 @@ mod tests {
                     vec![field("x", "float", None), field("y", "float", None)],
                 ),
             ],
-        );
+        )
+        .unwrap();
         assert_eq!(
             compute_streamer_info_checksum("Inner", &inner_si.elems.list),
             2899435821
@@ -1724,10 +1778,70 @@ mod tests {
             nested_array_field("fixed", "Inner", 2),
             vec_nested_field("items", "Inner"),
         ];
-        let si = make_struct_streamer_info("Outer", &outer_fields);
+        let si = make_struct_streamer_info("Outer", &outer_fields).unwrap();
         assert_eq!(
             compute_streamer_info_checksum("Outer", &si.elems.list),
             3154780264
+        );
+    }
+
+    /// Lot H2: `make_struct_streamer_info` must return
+    /// `Err(rdict::Error::Unsupported)` for a field whose `root_type` is not
+    /// a supported primitive (here `"Complex128"`), never panic.
+    #[test]
+    fn make_struct_streamer_info_unsupported_field_type_returns_error() {
+        let fields = vec![field("c", "Complex128", None)];
+        let err = make_struct_streamer_info("Bad", &fields).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "expected Unsupported, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("Complex128"),
+            "error must report the unsupported type, got `{err}`"
+        );
+    }
+
+    /// Lot H2: an array length exceeding `i32` (both a primitive `[T; N]`
+    /// field and a nested `[Inner; N]` field) must return
+    /// `Err(rdict::Error::Unsupported)`, never panic on the former
+    /// `unwrap_or_else(|| panic!(...))`.
+    #[test]
+    fn make_struct_streamer_info_array_len_overflow_returns_error() {
+        // Primitive array field: array_len = usize::MAX exceeds i32.
+        let fields = vec![field("big", "float", Some(usize::MAX))];
+        let err = make_struct_streamer_info("PrimOverflow", &fields).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "primitive array overflow: expected Unsupported, got {err:?}"
+        );
+
+        // Nested array field: `[Inner; usize::MAX]` must error too (the
+        // array arm goes through `array_object_any_streamer_info`).
+        let fields = vec![nested_array_field("big", "Inner", usize::MAX)];
+        let err = make_struct_streamer_info("NestedOverflow", &fields).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "nested array overflow: expected Unsupported, got {err:?}"
+        );
+    }
+
+    /// Lot H2: `make_streamer_for_marshaler_type` must return
+    /// `Err(rdict::Error::Unsupported)` for marshaler kinds that have no
+    /// `TStreamerInfo` builder (here `Primitive` via `i32` and `String`),
+    /// never hit the former `todo!()`.
+    #[test]
+    fn make_streamer_for_marshaler_type_unsupported_kind_returns_error() {
+        let err = make_streamer_for_marshaler_type::<i32>().unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "primitive marshaler kind: expected Unsupported, got {err:?}"
+        );
+
+        let err = make_streamer_for_marshaler_type::<String>().unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "string marshaler kind: expected Unsupported, got {err:?}"
         );
     }
 }

@@ -39,29 +39,61 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
     type Error = crate::rbytes::Error;
 
     fn try_from(value: Box<dyn FactoryItemRead>) -> Result<Self, Self::Error> {
+        // Capture the class name before the value is moved by the downcast so
+        // the error message can report which factory object failed to
+        // downcast (a class-name/variant mismatch would otherwise panic).
+        let class = value.class().to_string();
         let ret = match value.class() {
-            "TStreamerBasicType" => {
-                Streamer::BasicType(*value.downcast::<StreamerBasicType>().unwrap())
-            }
-            "TStreamerString" => Streamer::String(*value.downcast::<StreamerString>().unwrap()),
-            "TStreamerSTL" => Streamer::Stl(*value.downcast::<StreamerSTL>().unwrap()),
-            "TStreamerBase" => Streamer::Base(*value.downcast::<StreamerBase>().unwrap()),
-            "TStreamerObject" => Streamer::Object(*value.downcast::<StreamerObject>().unwrap()),
-            "TStreamerObjectPointer" => {
-                Streamer::ObjectPointer(*value.downcast::<StreamerObjectPointer>().unwrap())
-            }
-            "TStreamerSTLstring" => {
-                Streamer::STLstring(*value.downcast::<StreamerSTLstring>().unwrap())
-            }
-            "TStreamerBasicPointer" => {
-                Streamer::BasicPointer(*value.downcast::<StreamerBasicPointer>().unwrap())
-            }
-            "TStreamerObjectAny" => {
-                Streamer::ObjectAny(*value.downcast::<StreamerObjectAny>().unwrap())
-            }
-            "TStreamerObjectAnyPointer" => {
-                Streamer::ObjectAnyPointer(*value.downcast::<StreamerObjectAnyPointer>().unwrap())
-            }
+            "TStreamerBasicType" => Streamer::BasicType(
+                *value
+                    .downcast::<StreamerBasicType>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerString" => Streamer::String(
+                *value
+                    .downcast::<StreamerString>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerSTL" => Streamer::Stl(
+                *value
+                    .downcast::<StreamerSTL>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerBase" => Streamer::Base(
+                *value
+                    .downcast::<StreamerBase>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerObject" => Streamer::Object(
+                *value
+                    .downcast::<StreamerObject>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerObjectPointer" => Streamer::ObjectPointer(
+                *value
+                    .downcast::<StreamerObjectPointer>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerSTLstring" => Streamer::STLstring(
+                *value
+                    .downcast::<StreamerSTLstring>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerBasicPointer" => Streamer::BasicPointer(
+                *value
+                    .downcast::<StreamerBasicPointer>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerObjectAny" => Streamer::ObjectAny(
+                *value
+                    .downcast::<StreamerObjectAny>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
+            "TStreamerObjectAnyPointer" => Streamer::ObjectAnyPointer(
+                *value
+                    .downcast::<StreamerObjectAnyPointer>()
+                    .map_err(|_| downcast_err(&class))?,
+            ),
             _ => {
                 return Err(Misc(format!(
                     "Unknow type or write code for {}",
@@ -71,6 +103,12 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
         };
         Ok(ret)
     }
+}
+
+/// Error returned when a factory object reports a `TStreamer*` class name but
+/// cannot be downcast to the matching oxyroot streamer variant.
+fn downcast_err(class: &str) -> crate::rbytes::Error {
+    Misc(format!("failed to downcast `{class}` factory object"))
 }
 
 impl Streamer {
@@ -389,9 +427,21 @@ impl Unmarshaler for StreamerInfo {
         self.chksum = r.read_u32()?;
         self.clsver = r.read_i32()?;
 
-        let objs: Box<dyn FactoryItemRead> = r.read_object_any_into()?.expect("something is wrong");
+        let objs: Box<dyn FactoryItemRead> = r.read_object_any_into()?.ok_or_else(|| {
+            Misc(format!(
+                "TStreamerInfo `{}` has null fElements",
+                self.named.name()
+            ))
+        })?;
 
-        let objarr = *objs.downcast::<rcont::objarray::ReaderObjArray>().unwrap();
+        let objarr = *objs
+            .downcast::<rcont::objarray::ReaderObjArray>()
+            .map_err(|_| {
+                Misc(format!(
+                    "TStreamerInfo `{}` fElements is not a TObjArray",
+                    self.named.name()
+                ))
+            })?;
         //
         // let objarr = r.read_object_into::<rcont::objarray::ObjArray>()?;
 
@@ -490,8 +540,11 @@ where
     }
 
     pub(crate) fn visit(&mut self, depth: i32, se: &Streamer) -> Result<(), Error> {
-        if depth == 10 {
-            todo!()
+        if depth >= 10 {
+            return Err(Error::Unsupported(format!(
+                "streamer visitor recursion depth limit ({depth}) exceeded for `{}`",
+                se.name()
+            )));
         }
         trace!(";StreamerInfo.visit.se.name:{} depth={} ", se.name(), depth,);
         if se.name() == "TArray" {
@@ -560,7 +613,11 @@ where
                         // todo!("Streamer::Stl");
                     }
                     _ => {
-                        todo!("Streamer::Stl, vtype = {:?}", &stl.vtype);
+                        return Err(Error::Unsupported(format!(
+                            "unsupported STL container type {:?} in streamer `{}`",
+                            stl.vtype,
+                            se.name()
+                        )));
                     }
                 }
             }
@@ -692,7 +749,9 @@ impl Unmarshaler for StreamerElement {
         self.arr_dim = r.read_i32()?;
 
         if hdr.vers == 1 {
-            todo!();
+            return Err(Misc(
+                "TStreamerElement version 1 is not supported".to_string(),
+            ));
         } else {
             r.read_array_i32(&mut self.max_idx)?;
         }
@@ -712,8 +771,12 @@ impl Unmarshaler for StreamerElement {
                 self.factor = 0.;
             }
             Ordering::Equal => {
+                // ROOT 6.40.06 `TStreamerElement::Streamer` (`R__v == 3`,
+                // core/meta/src/TStreamerElement.cxx): three consecutive
+                // f64 values fXmin, fXmax, fFactor.
                 self.xmin = r.read_f64()?;
-                todo!()
+                self.xmax = r.read_f64()?;
+                self.factor = r.read_f64()?;
             }
             Ordering::Greater => {
                 (self.xmin, self.xmax, self.factor) = streamer_types::get_range(self.title());
@@ -1031,5 +1094,163 @@ mod tests {
             rvers::STREAMER_INFO as u16,
             "written TStreamerInfo version must stay 9"
         );
+    }
+
+    /// `Streamer::try_from` must return `Err(rbytes::Error::Misc)` for a
+    /// factory object whose class is not a `TStreamer*` variant (here a
+    /// `TNamed`), never panic: the unknown-class arm reports the class name.
+    #[test]
+    fn streamer_try_from_unknown_class_returns_error() {
+        let named: Box<dyn crate::rtypes::factory::FactoryItemRead> =
+            Box::new(crate::rbase::Named::default());
+        let err = Streamer::try_from(named).unwrap_err();
+        match err {
+            crate::rbytes::Error::Misc(msg) => {
+                assert!(
+                    msg.contains("TNamed"),
+                    "error must report the unknown class, got `{msg}`"
+                );
+            }
+            other => panic!("expected Misc error, got {other:?}"),
+        }
+    }
+
+    /// A `TStreamerInfo` payload whose `fElements` object-any slot is a null
+    /// pointer (`kNullTag`) must be rejected with `Err(rbytes::Error::Misc)`
+    /// instead of panicking on the former `.expect("something is wrong")`.
+    #[test]
+    fn streamer_info_unmarshal_null_elements_returns_error() {
+        use crate::root::traits::Object;
+
+        // Write only the TStreamerInfo payload up to (and excluding)
+        // fElements, then append a null-object-any tag (kNullTag = 0 with the
+        // high byte count bit set, exactly what RBuffer::write_object_nil
+        // emits for an object-any slot).
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        let mut si = StreamerInfo::new("Bad", 0, 0);
+        si.id = crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let hdr = w
+            .write_header(
+                si.class(),
+                <StreamerInfo as crate::rbytes::RVersioner>::rversion(&si),
+            )
+            .unwrap();
+        w.write_object(&si.named).unwrap();
+        w.write_u32(si.chksum).unwrap();
+        w.write_i32(si.clsver).unwrap();
+        w.write_object_nil().unwrap();
+        w.set_header(hdr).unwrap();
+        let buf = w.buffer();
+
+        let mut r = crate::rbytes::rbuffer::RBuffer::new(&buf, 0);
+        let mut si = StreamerInfo::default();
+        let err = crate::rbytes::Unmarshaler::unmarshal(&mut si, &mut r).unwrap_err();
+        match err {
+            crate::rbytes::Error::Misc(msg) => {
+                assert!(
+                    msg.contains("null fElements"),
+                    "error must report the null fElements, got `{msg}`"
+                );
+            }
+            other => panic!("expected Misc error, got {other:?}"),
+        }
+    }
+
+    /// `Visitor::visit` must return `Err(rdict::Error::Unsupported)` — never
+    /// panic — both when the recursion depth limit is reached and when a
+    /// `Streamer::Stl` carries a non-vector STL container type (`STLmap`).
+    #[test]
+    fn visitor_depth_limit_and_unsupported_stl_return_error() {
+        // Depth limit: visit at depth == 10 must return Unsupported.
+        let stl = Streamer::Stl(StreamerSTL {
+            element: element("v", Enum::Named(EnumNamed::Stl), 24),
+            vtype: crate::rmeta::ESTLType::STLvector,
+            ctype: Enum::Named(EnumNamed::Object),
+        });
+        let mut visitor = crate::rdict::Visitor::new(|_depth, _se| {});
+        let err = visitor.visit(10, &stl).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "expected Unsupported at the depth limit, got {err:?}"
+        );
+        assert!(err.to_string().contains("depth limit"));
+
+        // Unsupported STL container type: STLmap must return Unsupported.
+        let stl_map = Streamer::Stl(StreamerSTL {
+            element: element("m", Enum::Named(EnumNamed::Stl), 48),
+            vtype: crate::rmeta::ESTLType::STLmap,
+            ctype: Enum::Named(EnumNamed::Object),
+        });
+        let mut visitor = crate::rdict::Visitor::new(|_depth, _se| {});
+        let err = visitor.visit(0, &stl_map).unwrap_err();
+        assert!(
+            matches!(err, crate::rdict::Error::Unsupported(_)),
+            "expected Unsupported for STLmap, got {err:?}"
+        );
+        assert!(err.to_string().contains("STLmap"));
+    }
+
+    /// A `TStreamerElement` record at version 1 must be rejected with
+    /// `Err(rbytes::Error::Misc)` (ROOT v1 uses `ReadStaticArray` for
+    /// `fMaxIndex`, a different on-disk encoding) instead of panicking.
+    #[test]
+    fn streamer_element_unmarshal_v1_returns_error() {
+        use crate::rbytes::Marshaler;
+
+        // Marshal a version-4 element, then patch the version field to 1.
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        let elem = element("fI", Enum::Named(EnumNamed::Int), 4);
+        elem.marshal(&mut w).unwrap();
+        let mut buf = w.buffer();
+        // Bytes 4..6 hold the version.
+        buf[4..6].copy_from_slice(&1u16.to_be_bytes());
+
+        let mut r = crate::rbytes::rbuffer::RBuffer::new(&buf, 0);
+        let mut decoded = StreamerElement::default();
+        let err = crate::rbytes::Unmarshaler::unmarshal(&mut decoded, &mut r).unwrap_err();
+        match err {
+            crate::rbytes::Error::Misc(msg) => {
+                assert!(
+                    msg.contains("version 1"),
+                    "error must report the unsupported version 1, got `{msg}`"
+                );
+            }
+            other => panic!("expected Misc error, got {other:?}"),
+        }
+    }
+
+    /// A `TStreamerElement` record at version 3 must round-trip its
+    /// `fXmin`/`fXmax`/`fFactor` range (three consecutive f64 values, see
+    /// ROOT 6.40.06 `TStreamerElement::Streamer`), the unmarshal side being
+    /// the exact inverse of the marshal side.
+    #[test]
+    fn streamer_element_unmarshal_v3_roundtrip() {
+        use crate::rbytes::Marshaler;
+
+        // Marshal at the default version (rvers::STREAMER_ELEMENT == 4),
+        // which writes no range; patch the version down to 3 and append the
+        // three f64 range values the v3 reader expects. The header byte
+        // count (bytes 0..4, big-endian payload length) must be updated to
+        // include the 24 appended bytes or `check_header` rejects the
+        // truncated record.
+        let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+        let mut elem = element("fR", Enum::Named(EnumNamed::Float), 4);
+        elem.named = elem.named.with_title(String::new());
+        elem.marshal(&mut w).unwrap();
+        let mut buf = w.buffer();
+        buf[4..6].copy_from_slice(&3u16.to_be_bytes());
+        let payload_len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize + 24;
+        buf[0..4].copy_from_slice(&(payload_len as u32).to_be_bytes());
+        for v in [1.5f64, 9.25, 32.0] {
+            buf.extend_from_slice(&v.to_be_bytes());
+        }
+
+        let mut r = crate::rbytes::rbuffer::RBuffer::new(&buf, 0);
+        let mut decoded = StreamerElement::default();
+        crate::rbytes::Unmarshaler::unmarshal(&mut decoded, &mut r).unwrap();
+        assert_eq!(decoded.xmin, 1.5);
+        assert_eq!(decoded.xmax, 9.25);
+        assert_eq!(decoded.factor, 32.0);
+        assert_eq!(r.pos() as usize, buf.len(), "all bytes consumed");
     }
 }

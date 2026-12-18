@@ -63,6 +63,13 @@ pub struct WBranch<'a> {
     branch: Branch,
     iterator: Box<dyn MarshalerIter + 'a>,
     basket: Option<WBasket>,
+    /// Deferred `rdict` error captured at branch creation when the
+    /// `TStreamerInfo` builder rejects the branch type's `Marshaler`
+    /// metadata (unsupported field type, array length overflow, ...).
+    /// `WriterTree::new_branch` keeps its infallible `-> ()` signature, so
+    /// the error surfaces on the first `write` / `flush` instead of
+    /// panicking at construction time.
+    init_error: Option<crate::rdict::Error>,
 }
 
 impl WBranch<'_> {
@@ -123,6 +130,8 @@ impl<'a> WBranch<'a> {
         trace!("WBranch.new.leaf:{:?}", leaf);
         trace!(";WBranch.new.title:{:?}", tbanch.named.title);
 
+        let mut init_error: Option<crate::rdict::Error> = None;
+
         let branch = match U::kind() {
             MarshallerKind::Primitive => Branch::Base(tbanch),
 
@@ -130,12 +139,19 @@ impl<'a> WBranch<'a> {
                 tbanch.entry_offset_len = 1000;
                 let class_name = U::class_name();
                 trace!(";WBranch.new.class_name:{:?}", U::class_name());
-                let streamer = make_streamer_for_marshaler_type::<U>();
-                tree.add_streamer(streamer);
-
-                let branch = TBranchElement::new(class_name, tbanch);
-
-                Branch::Element(branch)
+                match make_streamer_for_marshaler_type::<U>() {
+                    Ok(streamer) => {
+                        tree.add_streamer(streamer);
+                        let branch = TBranchElement::new(class_name, tbanch);
+                        Branch::Element(branch)
+                    }
+                    Err(e) => {
+                        // Defer the error to write/flush: keep an infallible
+                        // `new_branch` signature with a placeholder branch.
+                        init_error = Some(e);
+                        Branch::Base(tbanch)
+                    }
+                }
             }
             MarshallerKind::String => {
                 tbanch.entry_offset_len = 1000;
@@ -150,23 +166,33 @@ impl<'a> WBranch<'a> {
                 // every nested level, deduplicated by class name in
                 // first-encounter depth-first order). The root record is
                 // the one the branch carries its class metadata from.
-                let all = make_all_streamer_infos_for_marshaler_type::<U>();
-                let streamer = all[0].clone();
-                for si in &all {
-                    tree.add_streamer(si.clone());
+                match make_all_streamer_infos_for_marshaler_type::<U>() {
+                    Ok(all) => {
+                        let streamer = all[0].clone();
+                        for si in &all {
+                            tree.add_streamer(si.clone());
+                        }
+
+                        // ROOT writes the branch class checksum and class
+                        // version on the branch itself
+                        // (`TBranchElement::SetObject`,
+                        // `tree/tree/src/TBranchElement.cxx`): an unsplit
+                        // struct branch carries the `TStreamerInfo`
+                        // checksum/class version so ROOT can verify the
+                        // branch against the streamer info when reading the
+                        // file back.
+                        let (chksum, clsver) = (streamer.chksum(), streamer.clsver());
+                        let mut branch = TBranchElement::new(class_name, tbanch);
+                        branch.set_class_metadata(chksum, clsver as i16);
+
+                        Branch::Element(branch)
+                    }
+                    Err(e) => {
+                        // Defer the error to write/flush (see the Slice arm).
+                        init_error = Some(e);
+                        Branch::Base(tbanch)
+                    }
                 }
-
-                // ROOT writes the branch class checksum and class version on
-                // the branch itself (`TBranchElement::SetObject`,
-                // `tree/tree/src/TBranchElement.cxx`): an unsplit struct
-                // branch carries the `TStreamerInfo` checksum/class version
-                // so ROOT can verify the branch against the streamer info
-                // when reading the file back.
-                let (chksum, clsver) = (streamer.chksum(), streamer.clsver());
-                let mut branch = TBranchElement::new(class_name, tbanch);
-                branch.set_class_metadata(chksum, clsver as i16);
-
-                Branch::Element(branch)
             }
             MarshallerKind::Array { .. } => Branch::Base(tbanch),
         };
@@ -177,6 +203,7 @@ impl<'a> WBranch<'a> {
             branch,
             iterator: Box::new(TypedMarshalerIter { iter: it }),
             basket: None,
+            init_error,
         };
         // branch.basket = Some(branch.create_new_basket(tree, None));
         branch.branch.tbranch_mut().leaves.push(leaf);
@@ -190,6 +217,12 @@ impl<'a> WBranch<'a> {
         file: &mut RootFile,
         seek_pdir: i64,
     ) -> crate::riofs::Result<Option<i32>> {
+        // Surface a deferred streamer-builder error captured at branch
+        // creation (see `init_error`): `WriterTree::write` maps it to
+        // `crate::Error::Format`.
+        if let Some(err) = self.init_error.take() {
+            return Err(crate::riofs::Error::Rdict(err));
+        }
         // trace!(";WBranch.write.call:{:?}", true);
         let basket = match &mut self.basket {
             None => {
@@ -276,6 +309,11 @@ impl<'a> WBranch<'a> {
     }
 
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        // Surface a deferred streamer-builder error captured at branch
+        // creation (see `init_error`), same as in `write`.
+        if let Some(err) = self.init_error.take() {
+            return Err(crate::riofs::Error::Rdict(err));
+        }
         trace!(";WBranch.flush.call:{:?}", true);
         let basket = self.basket.as_mut().unwrap();
 
@@ -471,5 +509,65 @@ mod tests {
         assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_some());
         assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_none());
         assert!(iter.marshal_next(&mut w, &mut leaf).unwrap().is_none());
+    }
+
+    /// A manual `Marshaler` struct whose `StructField` metadata is invalid
+    /// (unknown `root_type`) must NOT panic in `WriterTree::new_branch`
+    /// (which keeps its infallible `-> ()` signature): the `rdict::Error`
+    /// is deferred to `WBranch::write` and surfaces as
+    /// `Err(crate::Error::Format(_))` from `WriterTree::write`.
+    #[test]
+    fn new_branch_with_invalid_struct_field_defers_error_to_write() {
+        use crate::rbytes::{MarshallerKind, StructField};
+        use crate::rtree::tree::WriterTree;
+
+        // A minimal manual struct Marshaler carrying one field with an
+        // unsupported root_type ("Complex128"): the streamer builder rejects
+        // it with `rdict::Error::Unsupported`.
+        struct BadStruct;
+        impl Marshaler for BadStruct {
+            fn marshal(&self, _w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+                unimplemented!("never marshalled: the branch errors before writing")
+            }
+            fn kind() -> MarshallerKind {
+                MarshallerKind::Struct {
+                    fields: vec![StructField {
+                        name: "c",
+                        root_type: "Complex128",
+                        array_len: None,
+                        vec: None,
+                        nested: None,
+                    }],
+                }
+            }
+            fn root_code() -> String {
+                "BadStruct".to_string()
+            }
+            fn class_name() -> String {
+                "BadStruct".to_string()
+            }
+        }
+
+        let mut tree = WriterTree::new("badtree");
+        // Must not panic despite the invalid streamer metadata.
+        tree.new_branch("bad", [BadStruct]);
+
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_bad_struct_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut file = RootFile::create(&path).expect("create temp RootFile");
+        let err = tree.write(&mut file).unwrap_err();
+        let _ = std::fs::remove_file(&path);
+
+        assert!(
+            matches!(err, crate::Error::Format(_)),
+            "expected crate::Error::Format, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("Complex128"),
+            "error must report the unsupported field type, got `{err}`"
+        );
     }
 }

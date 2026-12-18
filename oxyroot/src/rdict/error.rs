@@ -5,6 +5,10 @@ pub enum Error {
     CanNotFoundProperty(String),
     CanNotFoundClass(String),
     ReadDump(String),
+    /// A streamer construct oxyroot cannot (yet) marshal, unmarshal or
+    /// generate a `TStreamerInfo` for (unsupported element version, STL
+    /// container kind, unsupported field type, recursion limit, ...).
+    Unsupported(String),
 }
 
 impl std::fmt::Display for Error {
@@ -18,6 +22,9 @@ impl std::fmt::Display for Error {
             }
             Error::ReadDump(s) => {
                 write!(f, "streamer read dump error: {}", s)
+            }
+            Error::Unsupported(s) => {
+                write!(f, "unsupported streamer construct: {}", s)
             }
         }
     }

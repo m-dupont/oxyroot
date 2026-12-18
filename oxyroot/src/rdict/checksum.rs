@@ -897,9 +897,9 @@ mod tests {
             // The generated StreamerInfo (what the writer marshals) must
             // carry the ROOT proxy checksum.
             let si = match name {
-                "vector<int32_t>" => make_streamer_for_marshaler_type::<Vec<i32>>(),
-                "vector<string>" => make_streamer_for_marshaler_type::<Vec<String>>(),
-                _ => make_streamer_for_marshaler_type::<Vec<Vec<i32>>>(),
+                "vector<int32_t>" => make_streamer_for_marshaler_type::<Vec<i32>>().unwrap(),
+                "vector<string>" => make_streamer_for_marshaler_type::<Vec<String>>().unwrap(),
+                _ => make_streamer_for_marshaler_type::<Vec<Vec<i32>>>().unwrap(),
             };
             assert_eq!(si.name(), name, "generated StreamerInfo name");
             assert_eq!(
