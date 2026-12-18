@@ -6,6 +6,8 @@ use std::cmp::Ordering;
 #[derive(Debug)]
 pub enum CantMakeError {
     EnumNamedFromInteger(i32),
+    /// `EnumNamed::from_string` received an unknown or malformed type string.
+    EnumNamedFromString(String),
     IntegerFromEnumNamed(EnumNamed),
     ESTLTypeFromInteger(i32),
     EReadWriteFromInteger(i32),
@@ -43,7 +45,7 @@ impl Enum {
         // match  { }
 
         match self {
-            Self::Named(o) => num::ToPrimitive::to_i32(o).unwrap(),
+            Self::Named(o) => *o as i32,
             Enum::Int(i) => *i,
         }
     }
@@ -184,9 +186,9 @@ impl EnumNamed {
             // (kObject). The strict guard requires both the `vector<` prefix
             // and the closing `>` so that every nesting level is accepted
             // while malformed names (e.g. "vector<int") still fall through to
-            // the `unimplemented!` arm below.
+            // the `Err(CantMakeError::EnumNamedFromString(_))` arm below.
             s if s.starts_with("vector<") && s.ends_with('>') => Ok(EnumNamed::Object),
-            _ => unimplemented!("{} not implemented", s),
+            _ => Err(CantMakeError::EnumNamedFromString(s.to_string())),
         }
     }
 }
@@ -326,7 +328,7 @@ impl PartialOrd<i32> for EReadWrite {
 
 #[cfg(test)]
 mod tests {
-    use crate::rmeta::{EReadWrite, EnumNamed};
+    use crate::rmeta::{CantMakeError, EReadWrite, EnumNamed};
 
     #[test]
     fn compare_eread_write() {
@@ -369,6 +371,32 @@ mod tests {
         assert_eq!(EnumNamed::Object.to_i32().unwrap(), 61);
     }
 
+    #[test]
+    fn from_string_unknown_or_malformed_returns_error() {
+        // unknown or malformed type strings must return
+        // Err(CantMakeError::EnumNamedFromString(_)) instead of panicking.
+        for name in [
+            "vector<int",
+            "vector<vector<int32_t",
+            "",
+            "UnknownCustomType",
+        ] {
+            let err = EnumNamed::from_string(name).unwrap_err();
+            let got = match &err {
+                CantMakeError::EnumNamedFromString(s) => Some(s.clone()),
+                _ => None,
+            };
+            assert_eq!(
+                got.as_deref(),
+                Some(name),
+                "{:?} must map to Err(EnumNamedFromString({:?})), got {:?}",
+                name,
+                name,
+                err
+            );
+        }
+    }
+
     /// Nested STL vector element class names (the `class_name` carried by
     /// `MarshallerKindStd::Vector` for `Vec<Vec<T>>` and deeper, and the
     /// `Vec<T>::class_name()` of the outer container) must map to
@@ -379,8 +407,9 @@ mod tests {
     ///
     /// The guard is strict (`starts_with("vector<") && ends_with('>')`):
     /// well-formed names of any nesting depth are accepted, while malformed
-    /// names such as `"vector<int"` (no closing `>`) must still hit the
-    /// `unimplemented!` arm.
+    /// names such as `"vector<int"` (no closing `>`) are rejected with
+    /// `Err(CantMakeError::EnumNamedFromString(_))` (see
+    /// `from_string_unknown_or_malformed_returns_error`).
     #[test]
     fn from_string_maps_nested_vector_element_names_to_object() {
         // flat vector element names (as produced for Vec<Vec<T>> branches)
@@ -406,15 +435,18 @@ mod tests {
                 name
             );
         }
-        // strictness: a malformed name without ANY closing '>' must NOT be
-        // accepted by the vector guard (it falls through to unimplemented!);
-        // assert the guard condition directly for such inputs, since
-        // from_string would panic on them.
-        assert!(!("vector<int".starts_with("vector<") && "vector<int".ends_with('>')));
-        assert!(
-            !("vector<vector<int32_t".starts_with("vector<")
-                && "vector<vector<int32_t".ends_with('>'))
-        );
+        // strictness: a malformed name without a closing '>' must NOT be
+        // accepted by the vector guard; from_string returns
+        // Err(CantMakeError::EnumNamedFromString(_)) on such inputs instead
+        // of panicking.
+        assert!(matches!(
+            EnumNamed::from_string("vector<int"),
+            Err(CantMakeError::EnumNamedFromString(_))
+        ));
+        assert!(matches!(
+            EnumNamed::from_string("vector<vector<int32_t"),
+            Err(CantMakeError::EnumNamedFromString(_))
+        ));
         // the well-formed forms of the same names DO satisfy the guard
         assert!("vector<int32_t>".starts_with("vector<") && "vector<int32_t>".ends_with('>'));
         assert!(
