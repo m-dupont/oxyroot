@@ -160,9 +160,12 @@ impl RootFileWriter {
     pub(crate) fn write_at(&mut self, buf: &[u8], start: u64) -> Result<()> {
         self.writer
             .as_mut()
-            .expect("ERROR")
+            .ok_or(Error::FileIsNotOpened)?
             .seek(SeekFrom::Start(start))?;
-        self.writer.as_mut().expect("ERROR").write_all(buf)?;
+        self.writer
+            .as_mut()
+            .ok_or(Error::FileIsNotOpened)?
+            .write_all(buf)?;
         Ok(())
     }
 }
@@ -322,7 +325,7 @@ impl RootFile {
     {
         let raw_compression = compression.to_root_code()?;
 
-        let s = path.as_ref().to_str().unwrap().to_string();
+        let s = path.as_ref().to_string_lossy().into_owned();
         let writer = RootFileWriter::new(path)?;
 
         let inner = RootFileInner::Writer(writer);
@@ -666,12 +669,16 @@ impl RootFile {
     pub(crate) fn set_end(&mut self, pos: i64) -> Result<()> {
         trace!(";RootFile.set_end.pos:{:?}", pos);
         self.header.end = pos;
-        if self.spans.len() == 0 {
-            panic!("self.spans.len()")
-        }
-        let blk = self.spans.vec().last_mut().unwrap();
+        let blk = self
+            .spans
+            .vec()
+            .last_mut()
+            .ok_or(Error::Format("empty free-segment span list".to_string()))?;
         if blk.last != kStartBigFile {
-            panic!("blk.last")
+            return Err(Error::Format(format!(
+                "set_end: last free segment must end at kStartBigFile ({}), got {}",
+                kStartBigFile, blk.last
+            )));
         }
         blk.first = pos;
         Ok(())
@@ -793,18 +800,27 @@ impl RootFile {
         let si_key = RBuffer::new(&buf, 0).read_object_into::<Key>()?;
         let mut reader = self.reader()?.clone();
 
-        let ogj = si_key.object(&mut reader, None)?.unwrap();
+        let ogj = si_key.object(&mut reader, None)?.ok_or(Error::Format(
+            "streamer info key payload is null".to_string(),
+        ))?;
 
-        let mut objs: Box<ReaderList> = ogj.downcast::<ReaderList>().unwrap();
+        let mut objs: Box<ReaderList> = ogj
+            .downcast::<ReaderList>()
+            .map_err(|_| Error::Format("streamer info key payload is not a TList".to_string()))?;
 
         for i in (0..objs.len()).rev() {
             let obj = objs.remove(i);
 
             if obj.class() == "TStreamerInfo" {
-                let obj: Box<StreamerInfo> = obj.downcast::<StreamerInfo>().unwrap();
+                let obj: Box<StreamerInfo> = obj
+                    .downcast::<StreamerInfo>()
+                    .map_err(|_| Error::Format("failed to downcast TStreamerInfo".to_string()))?;
                 self.sinfos.push(*obj);
             } else {
-                let mut list: Box<ReaderList> = obj.downcast::<ReaderList>().unwrap();
+                let cls = obj.class().to_string();
+                let mut list: Box<ReaderList> = obj.downcast::<ReaderList>().map_err(|_| {
+                    Error::Format(format!("unexpected streamer info entry class `{cls}`"))
+                })?;
                 for j in (0..list.len()).rev() {
                     let _jobj = list.remove(j);
                     // let obj: Box<StreamerInfo> = jobj.downcast::<StreamerInfo>().unwrap();
@@ -900,7 +916,10 @@ impl RootFile {
     fn write_free_segments(&mut self) -> Result<()> {
         trace!(";RootFile.write_free_segments.call:{}", true);
         if self.header.seek_free != 0 {
-            unimplemented!("self.header.seek_free != 0")
+            return Err(Error::Format(format!(
+                "overwriting the free-segment record (seek_free = {}) is not supported",
+                self.header.seek_free
+            )));
         }
 
         let mut nbytes = 0;
@@ -917,10 +936,18 @@ impl RootFile {
             self,
         )?;
 
-        assert_ne!(key.seek_key(), 0);
+        if key.seek_key() == 0 {
+            return Err(Error::Format(
+                "free-segment key must have a non-zero seek position".to_string(),
+            ));
+        }
 
         if !self.is_big_file() && self.end() > kStartBigFile {
-            unimplemented!("!self.is_big_file() && self.end() > kStartBigFile")
+            return Err(Error::Format(format!(
+                "file end ({}) exceeds kStartBigFile ({}) but the file is not a big file",
+                self.end(),
+                kStartBigFile
+            )));
         }
 
         let nbytes = key.obj_len();
@@ -931,7 +958,11 @@ impl RootFile {
         }
 
         if buf.pos() != nbytes.into() {
-            unimplemented!("buf.pos() != nbytes as usize")
+            return Err(Error::Format(format!(
+                "free-segment buffer length mismatch: marshalled {} bytes, expected {}",
+                buf.pos(),
+                nbytes
+            )));
         }
 
         self.header.n_bytes_free = key.n_bytes();
@@ -954,6 +985,9 @@ impl RootFile {
         // Streamers found through `TStreamerObjectAny` elements that must be
         // added after the visitor loop (the closure borrows `self.sinfos`).
         let mut pending: Vec<StreamerInfo> = Vec::new();
+        // Error captured inside the visitor closure (which cannot return
+        // `Result`), checked after each `visitor.run` call.
+        let mut visit_err: Option<Error> = None;
 
         #[derive(Debug)]
         struct DepsType {
@@ -991,7 +1025,12 @@ impl RootFile {
                         match &stl.vtype {
                             ESTLType::STLvector => {
                                 let etn = se.item_type_name();
-                                let cap = vector_type_regex().captures(etn).unwrap();
+                                let Some(cap) = vector_type_regex().captures(etn) else {
+                                    visit_err = Some(Error::Format(format!(
+                                        "malformed vector type name `{etn}` in deep streamer lookup"
+                                    )));
+                                    return;
+                                };
                                 let etn = &cap[1];
 
                                 // trace!(";StreamerInfo.visit.se.etn:{} {}", etn, depth);
@@ -1007,7 +1046,10 @@ impl RootFile {
                                 // todo!("Streamer::Stl");
                             }
                             _ => {
-                                todo!("Streamer::Stl, vtype = {:?}", &stl.vtype);
+                                visit_err = Some(Error::Format(format!(
+                                    "unsupported STL container type {:?} in deep streamer lookup",
+                                    stl.vtype
+                                )));
                             }
                         }
                     }
@@ -1071,6 +1113,9 @@ impl RootFile {
                 }
             });
             visitor.run(0, si)?;
+            if let Some(err) = visit_err {
+                return Err(err);
+            }
         }
 
         trace!(";Rootfile.find_deep_streamer.v.len:{}", v.len());
@@ -1506,7 +1551,10 @@ pub(crate) fn split_object_path(path: &str) -> Result<(Vec<String>, &str)> {
         return Err(Error::NameContainsSlash(path.to_string()));
     }
     let mut parts: Vec<&str> = trimmed.split('/').collect();
-    let leaf = parts.pop().unwrap();
+    let leaf = match parts.pop() {
+        Some(l) => l,
+        None => return Err(Error::NameContainsSlash(path.to_string())),
+    };
     if leaf.is_empty() || leaf == "." || leaf == ".." {
         return Err(Error::NameContainsSlash(path.to_string()));
     }
@@ -1698,7 +1746,10 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
         }
 
         if name.find('<').is_some() {
-            todo!()
+            // Template streamer info (e.g. `vector<T>`) has no single
+            // registered record: resolve each instantiation explicitly
+            // instead of panicking on the missing name.
+            return None;
         }
 
         None
@@ -1709,6 +1760,7 @@ impl StreamerInfoContext for RootFileStreamerInfoContext {
 mod tests {
     use super::{RootFile, RootFileReader, RootFileStreamerInfoContext};
     use crate::Compression;
+    use crate::rbytes::StreamerInfoContext;
     use crate::rdict::StreamerInfo;
     use crate::riofs::Error;
     use std::io::ErrorKind;
@@ -2257,5 +2309,51 @@ mod tests {
             matches!(err, crate::Error::InvalidFileMode(_)),
             "expected InvalidFileMode, got {err:?}"
         );
+    }
+
+    /// `RootFileWriter::write_at` without an open writer handle (e.g. the
+    /// writer was `Default`-constructed) must return `Err(FileIsNotOpened)`
+    /// instead of panicking on `.expect("ERROR")`.
+    #[test]
+    fn root_file_writer_write_at_without_writer_returns_error() {
+        let mut w = super::RootFileWriter::default();
+        let err = w.write_at(b"x", 0).unwrap_err();
+        assert!(
+            matches!(err, Error::FileIsNotOpened),
+            "expected FileIsNotOpened, got {err:?}"
+        );
+    }
+
+    /// `RootFile::set_end` with an empty free-segment span list must return
+    /// `Err(Format(_))` instead of `panic!("self.spans.len()")`.
+    #[test]
+    fn set_end_empty_spans_returns_format_error() {
+        let path = std::env::temp_dir().join("oxyroot_test_set_end_empty_spans.root");
+        let mut f = RootFile::create(&path).expect("create temp RootFile");
+        f.spans.vec().clear();
+
+        let err = f.set_end(1024).unwrap_err();
+        assert!(
+            matches!(err, Error::Format(_)),
+            "expected Format, got {err:?}"
+        );
+
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// `RootFileStreamerInfoContext::streamer_info` must return `None` —
+    /// not `todo!()` — when the requested name contains `<` (a template
+    /// type such as `vector<UnknownType>`). The context is seeded with a
+    /// non-matching streamer so the template branch is actually reached
+    /// (an empty list returns `None` before it).
+    #[test]
+    fn streamer_info_context_unknown_template_returns_none() {
+        let mut ctx = RootFileStreamerInfoContext::new();
+        ctx.push(StreamerInfo::new("Other", 0, 1));
+
+        assert!(ctx.streamer_info("vector<UnknownType>", -1).is_none());
+        assert!(ctx.streamer_info("Other", -1).is_some());
+        assert!(ctx.streamer_info("Missing", -1).is_none());
     }
 }

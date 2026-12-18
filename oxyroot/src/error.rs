@@ -128,6 +128,7 @@ impl From<crate::riofs::Error> for Error {
             crate::riofs::Error::CantDecodeNameCycle(s) => {
                 Self::InvalidName(format!("cannot decode namecycle: {s}"))
             }
+            crate::riofs::Error::Format(msg) => Self::Format(msg),
             other @ (crate::riofs::Error::TryFromSlice
             | crate::riofs::Error::FileHasAnIncorrectHeaderLength
             | crate::riofs::Error::CantReadDirectoryInfo { .. }

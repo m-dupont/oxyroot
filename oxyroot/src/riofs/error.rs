@@ -42,6 +42,9 @@ pub enum Error {
         key_class: String,
         obj_class: String,
     },
+    /// Invalid ROOT file structure, malformed record, or an unsupported
+    /// on-file state (replaces panics such as `unimplemented!()`).
+    Format(String),
 }
 
 impl std::fmt::Display for Error {
