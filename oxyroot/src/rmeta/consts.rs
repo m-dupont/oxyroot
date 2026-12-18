@@ -230,7 +230,7 @@ impl ESTLType {
     // }
 }
 
-#[derive(FromPrimitive, ToPrimitive, Default, Debug)]
+#[derive(FromPrimitive, ToPrimitive, Default, Debug, Copy, Clone)]
 pub enum EReadWrite {
     #[default]
     Base = 0,
@@ -291,8 +291,10 @@ impl EReadWrite {
         num::FromPrimitive::from_i32(i).ok_or(CantMakeError::EReadWriteFromInteger(i))
     }
 
-    pub fn to_i32(&self) -> i32 {
-        num::ToPrimitive::to_i32(self).expect("Can not go wrong")
+    pub fn to_i32(self) -> i32 {
+        // Every `EReadWrite` discriminant fits in `i32` (min 0, max 99999),
+        // so the cast is lossless and panic-free.
+        self as i32
     }
 }
 
@@ -337,6 +339,17 @@ mod tests {
         let offset_p_p1 = offset_p_p1 + 1;
         assert!(offset_p_p1 > EReadWrite::OffsetP);
         assert!(EReadWrite::OffsetP < offset_p_p1);
+    }
+
+    /// `EReadWrite::to_i32` must return the discriminant of every variant
+    /// (including the extremes 0 and 99999) without panicking.
+    #[test]
+    fn to_i32_returns_discriminants() {
+        assert_eq!(EReadWrite::Base.to_i32(), 0);
+        assert_eq!(EReadWrite::Missing.to_i32(), 99999);
+        assert_eq!(EReadWrite::NeedObjectForVirtualBaseClass.to_i32(), 99997);
+        assert_eq!(EReadWrite::Object.to_i32(), 61);
+        assert_eq!(i32::from(EReadWrite::Stl), 300);
     }
 
     /// `EnumNamed::from_string` must map the element class names produced by

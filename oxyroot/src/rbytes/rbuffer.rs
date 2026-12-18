@@ -487,7 +487,10 @@ impl<'a> RBuffer<'a> {
                 self.refs.insert(start + kMapOffset, Func(*fct));
                 // todo!()
             } else {
-                todo!()
+                return Err(Error::Misc(
+                    "RBuffer::read_object_any_into: version 0 object-any tag is not supported"
+                        .to_string(),
+                ));
             }
 
             let mut obj: Box<dyn rtypes::FactoryItemRead> = fct();
@@ -506,7 +509,10 @@ impl<'a> RBuffer<'a> {
                 // self.refs.insert(beg + kMapOffset, Obj(&obj));
                 // todo!()
             } else {
-                todo!()
+                return Err(Misc(
+                    "RBuffer::read_object_any_into: version 0 object-any tag is not supported"
+                        .to_string(),
+                ));
             }
 
             Ok(Some(obj))
@@ -943,7 +949,9 @@ impl<'a> RBuffer<'a> {
             return Ok(());
         }
 
-        unimplemented!("version <= 1 && !class.is_empty()");
+        Err(Misc(format!(
+            "RBuffer::skip_version: unsupported version {version} for class `{class}`"
+        )))
     }
     pub fn set_skip_header(&mut self, skip_header: Option<i32>) {
         self.skip_header = skip_header;
@@ -1525,5 +1533,80 @@ mod tests {
             })
             .unwrap_err();
         assert!(matches!(err, Error::Misc(_)), "got {err:?}");
+    }
+
+    /// `skip_version` must return an `Err(Error::Misc)` instead of an
+    /// `unimplemented!()` panic when the class version is `<= 1` and the
+    /// class is known (unsupported legacy framing).
+    #[test]
+    fn skip_version_unsupported_returns_error() {
+        // version 1 (i16 BE = 0x0001) with a non-empty class name
+        let mut r = RBuffer::new(&[0x00, 0x01], 0);
+        let err = r.skip_version("TClass").unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+
+        // version 0 likewise
+        let mut r = RBuffer::new(&[0x00, 0x00], 0);
+        let err = r.skip_version("TClass").unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// `skip_version` still accepts the supported framings:
+    /// version > 1 with any class, and any version with an empty class name.
+    #[test]
+    fn skip_version_supported_ok() {
+        // version 2 with a non-empty class
+        let mut r = RBuffer::new(&[0x00, 0x02], 0);
+        r.skip_version("TClass").unwrap();
+
+        // version 0 with an empty class
+        let mut r = RBuffer::new(&[0x00, 0x00], 0);
+        r.skip_version("").unwrap();
+
+        // version 1 with an empty class: accepted (the class-less
+        // legacy framing needs no version handling), consuming only the
+        // 2-byte version field.
+        let mut r = RBuffer::new(&[0x00, 0x01], 0);
+        r.skip_version("").unwrap();
+        assert_eq!(r.pos(), 2);
+
+        // Only a NEGATIVE i16 version (high bit set, e.g. 0xC000 = -16384)
+        // makes ((version as i64) & kByteCountMask) non-zero: bit 30 of the
+        // sign-extended i64 comes from the i16 high bit. Two extra u16 are
+        // then consumed (6 bytes total), and an empty class keeps the
+        // (version > 1) check satisfied. A positive version such as 0x4000
+        // never sets bit 30 and takes the plain path above.
+        let mut r = RBuffer::new(&[0xC0, 0x00, 0x01, 0x00, 0x2A, 0x00], 0);
+        r.skip_version("").unwrap();
+        assert_eq!(r.pos(), 6);
+    }
+
+    /// A version-0 `kNewClassTag` object-any tag (no byte-count mask, hence
+    /// no version field) is not supported and must return an `Err` instead of
+    /// hitting a `todo!()`.
+    #[test]
+    fn read_object_any_version0_new_class_returns_error() {
+        // kNewClassTag = 0xFFFFFFFF, no byte count => vers == 0
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&0xFFFF_FFFFu32.to_be_bytes());
+        buf.extend_from_slice(b"TObjString\0");
+        // minimal TObjString payload: [u32 byte count][i16 version 1][u8 len][bytes]
+        buf.extend_from_slice(&5u32.to_be_bytes());
+        buf.extend_from_slice(&1i16.to_be_bytes());
+        buf.push(2);
+        buf.extend_from_slice(b"hi");
+
+        let mut r = RBuffer::new(&buf, 0);
+        let err = r.read_object_any_into().unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
     }
 }

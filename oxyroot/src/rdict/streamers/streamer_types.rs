@@ -619,7 +619,7 @@ impl Unmarshaler for StreamerSTL {
 
         r.read_object(&mut self.element)?;
 
-        self.vtype = rmeta::ESTLType::from_i32(r.read_i32()?).unwrap();
+        self.vtype = rmeta::ESTLType::from_i32(r.read_i32()?)?;
         self.ctype = Enum::from_i32(r.read_i32()?);
 
         match self.vtype {
@@ -715,6 +715,7 @@ factory_all_for_register_impl!(StreamerSTLstring, "TStreamerSTLstring");
 #[cfg(test)]
 mod tests {
     use super::get_range;
+    use crate::Unmarshaler;
 
     /// No valid `[xmin,xmax,nbits]` range specifier: every input below must
     /// return `(0.0, 0.0, 0.0)` and never panic.
@@ -778,5 +779,61 @@ mod tests {
         assert_eq!(xmin, 8.1);
         assert_eq!(xmax, 0.0);
         assert_eq!(factor, 0.0);
+    }
+
+    /// `StreamerSTL::unmarshal` must return an `Err` (mapped from
+    /// `CantMakeError::ESTLTypeFromInteger`) instead of panicking on
+    /// `.unwrap()` when the on-file `fSTLtype` is not a valid `ESTLType`.
+    #[test]
+    fn streamer_stl_invalid_vtype_returns_error() {
+        use crate::rbytes::Error;
+        use crate::rdict::streamers::streamer_types::StreamerSTL;
+
+        let mut bytes = Vec::new();
+        // TStreamerSTL header: masked byte count + version 3. The mask bit
+        // (0x40000000) is required so read_header reads the version from the
+        // second u16; TStreamerSTL::unmarshal does NOT call check_header, so
+        // the count value is not verified.
+        bytes.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        bytes.extend_from_slice(&3i16.to_be_bytes());
+        // TStreamerElement header: masked byte count + version 4.
+        bytes.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        bytes.extend_from_slice(&4i16.to_be_bytes());
+        // TStreamerElement::named (TNamed): its own header (masked count +
+        // version 1) + Object + name + title.
+        bytes.extend_from_slice(&0x4000_0000u32.to_be_bytes());
+        bytes.extend_from_slice(&1i16.to_be_bytes());
+        // rbase::Object: version (skip_version reads the i16 = 1) + id + bits.
+        // bits = 0x3000000 keeps K_IS_REFERENCED clear (no extra u16).
+        bytes.extend_from_slice(&1i16.to_be_bytes());
+        bytes.extend_from_slice(&0u32.to_be_bytes()); // id
+        bytes.extend_from_slice(&0x300_0000u32.to_be_bytes()); // bits
+        bytes.push(0); // name string: empty
+        bytes.push(0); // title string: empty
+        // fType (i32), fSize (i32), fArrayLength (i32), fArrayDim (i32)
+        bytes.extend_from_slice(&300i32.to_be_bytes()); // kSTL
+        bytes.extend_from_slice(&24i32.to_be_bytes());
+        bytes.extend_from_slice(&0i32.to_be_bytes());
+        bytes.extend_from_slice(&0i32.to_be_bytes());
+        // fMaxIndex [i32; 5]
+        for _ in 0..5 {
+            bytes.extend_from_slice(&0i32.to_be_bytes());
+        }
+        // fTypeName (u8 length-prefixed string)
+        bytes.push(0);
+        // invalid fSTLtype: 9999 is not a valid ESTLType. ESTLType::from_i32
+        // errors BEFORE check_header, so the streamer byte count need not be
+        // exact.
+        bytes.extend_from_slice(&9999i32.to_be_bytes());
+        // fCtype
+        bytes.extend_from_slice(&61i32.to_be_bytes());
+
+        let mut r = crate::RBuffer::new(&bytes, 0);
+        let mut stl = StreamerSTL::default();
+        let err = stl.unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::RMeta(_)),
+            "expected Error::RMeta, got {err:?}"
+        );
     }
 }

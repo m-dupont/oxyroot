@@ -63,12 +63,23 @@ where
         trace!("Slice<T>.unmarshal.{beg}.pos.after_header.:{}", r.pos());
         // r.skip(1)?;
 
-        let mut len = r.len() as usize;
+        let mut len = r.len().max(0) as usize;
         while len > 0 {
             let before = r.pos();
-            self.inner.push(r.read_object_into::<T>().unwrap());
+            self.inner.push(r.read_object_into::<T>()?);
             let after = r.pos();
-            len -= (after - before) as usize;
+            let consumed = usize::try_from(after - before).map_err(|_| {
+                crate::rbytes::Error::Misc(format!(
+                    "Slice::unmarshal: element consumed a negative byte count ({})",
+                    after - before
+                ))
+            })?;
+            if consumed == 0 || consumed > len {
+                return Err(crate::rbytes::Error::Misc(format!(
+                    "Slice::unmarshal: element consumed {consumed} bytes but only {len} remain"
+                )));
+            }
+            len -= consumed;
         }
 
         Ok(())
@@ -119,9 +130,93 @@ where
 {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {
         for _i in 0..self.n {
-            self.inner.push(r.read_object_into::<T>().unwrap());
+            self.inner.push(r.read_object_into::<T>()?);
         }
 
         Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::{SizedSlice, Slice};
+    use crate::rbytes::rbuffer::RBuffer;
+    use crate::rbytes::wbuffer::WBuffer;
+    use crate::rbytes::{Error, Unmarshaler};
+    use anyhow::Result;
+
+    /// A well-formed `Slice<i32>` (three i32 elements) round-trips.
+    #[test]
+    fn slice_roundtrip_ok() -> Result<()> {
+        let mut w = WBuffer::new(0);
+        for v in [1i32, 2, 3] {
+            w.write_i32(v)?;
+        }
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let mut s = Slice::<i32>::default();
+        s.unmarshal(&mut r)?;
+        assert_eq!(s.into_vec(), vec![1i32, 2, 3]);
+        Ok(())
+    }
+
+    /// An element that consumes zero bytes must return `Err(Error::Misc)`
+    /// instead of looping forever or underflowing.
+    #[test]
+    fn slice_zero_progress_returns_error() {
+        // An empty buffer: `len` is 0 so the loop does not run.
+        let mut r = RBuffer::new(&[], 0);
+        let mut s = Slice::<i32>::default();
+        s.unmarshal(&mut r).unwrap();
+        assert!(s.inner().is_empty());
+
+        // A single zero byte: read_object_into::<i32> needs 4 bytes and
+        // errors out (no infinite loop, no underflow).
+        let mut r = RBuffer::new(&[0x00], 0);
+        let mut s = Slice::<i32>::default();
+        let err = s.unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// A truncated element stream returns `Err` instead of panicking.
+    #[test]
+    fn slice_truncated_returns_error() {
+        let mut r = RBuffer::new(&[0, 0, 0], 0);
+        let mut s = Slice::<i32>::default();
+        let err = s.unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+    }
+
+    /// A well-formed `SizedSlice<i32>` round-trips.
+    #[test]
+    fn sized_slice_roundtrip_ok() -> Result<()> {
+        let mut w = WBuffer::new(0);
+        for v in [7i32, 8] {
+            w.write_i32(v)?;
+        }
+        let bytes = w.buffer();
+        let mut r = RBuffer::new(&bytes, 0);
+        let mut s = SizedSlice::<i32>::new(2);
+        s.unmarshal(&mut r)?;
+        assert_eq!(s.inner(), &vec![7i32, 8]);
+        Ok(())
+    }
+
+    /// `SizedSlice::unmarshal` on a truncated stream returns `Err` instead of
+    /// unwrapping.
+    #[test]
+    fn sized_slice_truncated_returns_error() {
+        let mut r = RBuffer::new(&[0, 0], 0);
+        let mut s = SizedSlice::<i32>::new(2);
+        let err = s.unmarshal(&mut r).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
     }
 }

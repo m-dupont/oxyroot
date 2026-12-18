@@ -441,8 +441,20 @@ impl Unmarshaler for TDirectoryFile {
         let ctime = r.read_u32()?;
         let mtime = r.read_u32()?;
 
-        let ctime = DateTime::from_timestamp(ctime as i64, 0).unwrap();
-        let mtime = DateTime::from_timestamp(mtime as i64, 0).unwrap();
+        // A corrupt (out-of-range) timestamp must return an error instead of
+        // panicking on `unwrap()`.
+        let ctime = DateTime::from_timestamp(ctime as i64, 0).ok_or_else(|| {
+            crate::rbytes::Error::Misc(format!(
+                "TDirectoryFile::unmarshal: invalid ctime timestamp {}",
+                ctime as i64
+            ))
+        })?;
+        let mtime = DateTime::from_timestamp(mtime as i64, 0).ok_or_else(|| {
+            crate::rbytes::Error::Misc(format!(
+                "TDirectoryFile::unmarshal: invalid mtime timestamp {}",
+                mtime as i64
+            ))
+        })?;
         trace!("read ctime = {}", ctime);
 
         let n_bytes_keys = r.read_i32()?;
