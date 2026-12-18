@@ -324,6 +324,7 @@ impl<'a> WBranch<'a> {
             branch,
             iterator: Box::new(NeverMarshalerIter),
             basket: None,
+            init_error: None,
         }
     }
 
@@ -813,7 +814,8 @@ impl<'a> WSplitBranch<'a> {
         // Streamer infos of the struct (a flat struct has no nested levels by
         // construction of the validation above, so this is the root record
         // only). The parent branch carries its checksum/class version.
-        let all = make_all_streamer_infos_for_marshaler_type::<U>();
+        let all = make_all_streamer_infos_for_marshaler_type::<U>()
+            .map_err(|e| crate::Error::Format(e.to_string()))?;
         let streamer = all[0].clone();
         for si in &all {
             tree.add_streamer(si.clone());

@@ -764,7 +764,8 @@ mod tests {
         }
         // The streamer info checksum of `FlatEvt` must be carried by the
         // parent (computed, never hardcoded).
-        let all = crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>();
+        let all = crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>()
+            .expect("FlatEvt streamer infos");
         let si = &all[0];
         assert_eq!(si.name(), "FlatEvt");
         let expected_chksum = si.chksum();
@@ -837,7 +838,8 @@ mod tests {
             // on every branch of the split hierarchy (probe); compute it from
             // the same streamer the writer registered (never hardcoded).
             let si =
-                crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>();
+                crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type::<FlatEvt>()
+                    .expect("FlatEvt streamer infos");
             assert_eq!(
                 te.chksum(),
                 si[0].chksum() as i32,
