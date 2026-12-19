@@ -102,7 +102,7 @@ Supported field types inside `#[derive(Marshaler)]`:
 
 ## Writing Custom Structs as Split (Columnar) Branches (`new_branch_with_split`)
 
-`WriterTree::new_branch_with_split(name, events, split_level)` writes a flat custom struct as ROOT's split columnar layout: a parent `TBranchElement` plus one child `TBranchElement` and `TLeafElement` (with independent baskets) per struct field. The output matches ROOT's own split writing (verified against ROOT 6.32/6.40): readable both by whole-struct `SetBranchAddress`-style access (child branches reference the class `TStreamerInfo`) and by columnar access — `tree.branch("id")` / `tree.branch("pos[3]")` in oxyroot, and ROOT's `TTreeReader` / `TTreeReaderArray` API for `String` / `Vec<T>` children (ROOT's `SetBranchAddress` does not bind a `std::vector<T>*` address on a split `TBranchElement` child).
+`WriterTree::new_branch_with_split(name, events, split_level)` writes a custom struct as ROOT's split columnar layout: a parent `TBranchElement` plus one child `TBranchElement` and `TLeafElement` (with independent baskets) per struct field. The output matches ROOT's own split writing (verified against ROOT 6.32/6.40): readable both by whole-struct `SetBranchAddress`-style access (child branches reference the class `TStreamerInfo`) and by columnar access — `tree.branch("id")` / `tree.branch("pos[3]")` in oxyroot, and ROOT's `TTreeReader` / `TTreeReaderArray` API for `String` / `Vec<T>` children (ROOT's `SetBranchAddress` does not bind a `std::vector<T>*` address on a split `TBranchElement` child).
 
 ```rust,no_run
 use oxyroot::{Marshaler, RootFile, WriterTree};
@@ -127,7 +127,8 @@ file.close()?;
 
 Constraints:
 
-- Only **flat** structs are supported: every field must be a primitive scalar, a 1D fixed-size array `[T; N]` of primitives, a `String`, or a 1D `Vec<T>` of primitives or `String` (Lot 7b). Nested-struct fields (`Inner`, `[Inner; N]`, `Vec<Inner>`) return `Err` (no panic, no silent downgrade), as does a non-struct type.
+- Supported field types: primitives, 1D fixed-size arrays `[T; N]` of primitives, `String`, 1D `Vec<T>` of primitives or `String`, and nested custom structs (any depth, e.g. `Outer -> Mid -> Inner`) including `[Inner; N]` fixed arrays of structs. `Vec<Inner>` fields at any depth return `Err` (no panic, no silent downgrade), as does a non-struct type.
+- Nested structs with `split_level >= 2` become `kObjectNode` branches carrying the parent class `TStreamerInfo`; inside a `kObjectNode`, all fields are fully split into `split_level = 0` leaf columns with dot-joined names (`"primary.det"`, `"mid.inner.edep"`). An `[Inner; N]` field is written as a single unsplit leaf (`[T; N]`-style, `fStreamerType = 82`). With `split_level = 1`, nested structs are written as unsplit children like `#[derive(Marshaler)]` branches.
 - Child branch names follow ROOT's `Unroll` convention: a parent named `"hits"` produces bare children (`"id"`, `"pos[3]"`); a parent named `"hits."` (trailing dot) produces dotted children (`"hits.id"`, `"hits.pos[3]"`).
 - Child branches can have more than one basket; the tree's basket size applies per child.
 

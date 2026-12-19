@@ -33,7 +33,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `T*` (variable-length C array) | `Slice<T>` | — |
 | `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
 | Custom struct (`splitlevel = 0`) | `Branch::get_basket(closure)` | `#[derive(Marshaler)]` (incl. nested structs, `[Inner; N]`, `Vec<Inner>`) |
-| Custom struct, split (columnar, `splitlevel >= 1`) | `tree.branch("child")` (per-field leaf branches) | `WriterTree::new_branch_with_split` (flat structs: primitives, `[T; N]`, `String`, `Vec<T>`) |
+| Custom struct, split (columnar, `splitlevel >= 1`) | `tree.branch("child")` (per-field leaf branches) | `WriterTree::new_branch_with_split` (primitives, `[T; N]`, `String`, 1D `Vec<T>`, nested custom structs incl. `[Inner; N]` arrays) |
 
 ### Compression (`Compression` / `RootFile::set_compression`)
 
@@ -89,7 +89,7 @@ println!("entries={}, mean={}, std_dev={}", h.entries(), h.mean(), h.std_dev());
 
 - `#[derive(ReadFromTree)]` / `#[derive(WriteToTree)]`: map multiple branches to/from a Rust struct.
 - `#[derive(Marshaler)]`: serialize a Rust struct (including `String`, `[T; N]`, `Vec<T>`, nested structs) into a single unsplit `TBranchElement` branch with `TStreamerInfo`.
-- `WriterTree::new_branch_with_split`: write a flat custom struct (primitives, `[T; N]` arrays, `String` and 1D `Vec<T>` members) as a split (columnar) `TBranchElement` hierarchy — a parent branch plus one child branch and independent baskets per field — matching ROOT's own split output (verified against ROOT 6.32/6.40).
+- `WriterTree::new_branch_with_split`: write a custom struct (primitives, `[T; N]` arrays, `String`, 1D `Vec<T>` members, and nested custom structs including `[Inner; N]` fixed arrays) as a split (columnar) `TBranchElement` hierarchy — a parent branch plus one child branch and independent baskets per field — matching ROOT's own split output (verified against ROOT 6.32/6.40). Nested structs become `kObjectNode` branches whose sub-branches are fully split columns with dot-joined names.
 
 See [`oxyroot/examples/derive_tree.rs`](oxyroot/examples/derive_tree.rs) and [`oxyroot/examples/custom_struct_marshaler.rs`](oxyroot/examples/custom_struct_marshaler.rs).
 

@@ -11,7 +11,7 @@ The `TTree` API is iterator-based:
   - [`WriterTree::new_branch`](WriterTree::new_branch) registers an iterator or collection (`IntoIterator`) whose items implement [`Marshaler`], and [`WriterTree::write`](WriterTree::write) writes the tree to a [`RootFile`].
 - By struct across multiple branches, using [`ReadFromTree`] and [`WriteToTree`] (which can be derived with `features = ["derive"]`).
 - By unsplit `TBranchElement` struct, using [`Marshaler`] (also derivable with `features = ["derive"]`).
-- For writing, [`WriterTree::new_branch_with_split`](WriterTree::new_branch_with_split) writes a flat custom struct as a split (columnar) `TBranchElement` hierarchy (parent + one child branch per field), matching ROOT's own split output.
+- For writing, [`WriterTree::new_branch_with_split`](WriterTree::new_branch_with_split) writes a custom struct as a split (columnar) `TBranchElement` hierarchy (parent + one child branch per field, nested custom structs splitting into `kObjectNode` sub-hierarchies and `[Inner; N]` arrays staying unsplit leaves), matching ROOT's own split output.
 
 # Reading and Writing `TH1D` Histograms
 
