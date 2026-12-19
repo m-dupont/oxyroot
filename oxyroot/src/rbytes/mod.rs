@@ -242,6 +242,80 @@ pub trait Marshaler {
         )))
     }
 
+    /// Marshal a field addressed by a non-empty 0-based declaration index
+    /// path into `w` (Lot 7c-1 recursive split writing).
+    ///
+    /// A single-element path `&[i]` delegates to [`Self::marshal_field`],
+    /// so it marshals the field declared at index `i` of this type with the
+    /// exact same bytes (including the ROOT `kAny` class-buffer framing of a
+    /// nested custom struct field, written by `#[derive(Marshaler)]` through
+    /// [`WBuffer::write_struct_nested_member`]).
+    ///
+    /// For a deeper path `&[i, rest @ ..]`, the `#[derive(Marshaler)]` macro
+    /// dispatches recursively into the nested struct field at index `i`: it
+    /// calls `Marshaler::marshal_field_path(&self.field_i, rest, w)`, so the
+    /// path addresses a leaf field at arbitrary nesting depth. The single
+    /// element arm is matched FIRST, which guarantees `rest` is non-empty for
+    /// every deeper arm and lets a 1-element path `&[i]` marshal an unsplit
+    /// `Inner` leaf (e.g. at `split_level = 1`) through `marshal_field`.
+    ///
+    /// The default implementation only supports the single-element path
+    /// (delegating to [`Self::marshal_field`]); a deeper path returns `Err`
+    /// because a manual `Marshaler` implementation carries no nested struct
+    /// descriptors. Manual implementations therefore keep working unchanged
+    /// through this default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use oxyroot::{Marshaler, WBuffer};
+    ///
+    /// #[derive(Marshaler)]
+    /// struct Inner {
+    ///     x: i32,
+    /// }
+    ///
+    /// #[derive(Marshaler)]
+    /// struct Outer {
+    ///     id: i32,
+    ///     inner: Inner,
+    /// }
+    ///
+    /// let o = Outer { id: 7, inner: Inner { x: 9 } };
+    ///
+    /// // A 1-element path marshals the field exactly like `marshal_field`.
+    /// let mut w_path = WBuffer::new(0);
+    /// let n = o.marshal_field_path(&[1], &mut w_path).unwrap();
+    /// let mut w_field = WBuffer::new(0);
+    /// let n2 = o.marshal_field(1, &mut w_field).unwrap();
+    /// assert_eq!(n, n2);
+    /// assert_eq!(w_path.buffer(), w_field.buffer());
+    ///
+    /// // A deeper path descends into the nested struct field.
+    /// let mut w_deep = WBuffer::new(0);
+    /// let n3 = o.marshal_field_path(&[1, 0], &mut w_deep).unwrap();
+    /// let mut w_inner = WBuffer::new(0);
+    /// let n4 = Inner { x: 9 }.marshal_field(0, &mut w_inner).unwrap();
+    /// assert_eq!(n3, n4);
+    /// assert_eq!(w_deep.buffer(), w_inner.buffer());
+    ///
+    /// // An empty path returns Err.
+    /// assert!(o.marshal_field_path(&[], &mut WBuffer::new(0)).is_err());
+    /// ```
+    fn marshal_field_path(&self, path: &[usize], w: &mut WBuffer) -> Result<i64>
+    where
+        Self: Sized,
+    {
+        match path {
+            [index] => self.marshal_field(*index, w),
+            _ => Err(Error::Misc(format!(
+                "type '{}' does not support nested split field path {:?}",
+                Self::class_name(),
+                path
+            ))),
+        }
+    }
+
     fn kind() -> MarshallerKind
     where
         Self: Sized,

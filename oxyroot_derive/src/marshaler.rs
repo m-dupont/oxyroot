@@ -595,6 +595,15 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
     // generated for `marshal`, so concatenating `marshal_field(0..N)` is
     // byte-identical to `marshal`.
     let mut marshal_field_arms = Vec::new();
+    // One `match` arm per NESTED struct field for the generated
+    // `marshal_field_path` (Lot 7c-1 recursive split writing): a deeper path
+    // `[idx, rest @ ..]` dispatches recursively into the nested struct field
+    // at declaration index `idx`, calling its own generated
+    // `marshal_field_path` with the remaining path. The single-element
+    // `[index]` arm is emitted FIRST in the generated match (see below), so a
+    // 1-element path `&[idx]` marshals an unsplit nested-struct leaf through
+    // `marshal_field` and `rest` is guaranteed non-empty here.
+    let mut marshal_field_path_arms = Vec::new();
 
     for (field, fo) in syn_fields.iter().zip(field_opts.iter()) {
         let ident = field.ident.as_ref().expect("named field").clone();
@@ -741,6 +750,15 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 marshal_stmts.push(quote! {
                     oxyroot::WBuffer::write_struct_nested_member(w, &self.#ident)?;
                 });
+                // Recursive split-writing arm (Lot 7c-1): a deeper path
+                // `[idx, rest @ ..]` dispatches into the nested struct field
+                // and calls ITS generated `marshal_field_path` with `rest`.
+                let field_idx = marshal_field_arms.len();
+                marshal_field_path_arms.push(quote! {
+                    [#field_idx, rest @ ..] => {
+                        oxyroot::Marshaler::marshal_field_path(&self.#ident, rest, w)
+                    }
+                });
             }
             FieldKind::NestedArray(ty, n) => {
                 // `[Inner; N]` field (Lot 6b): one ARRAY `TStreamerObjectAny`
@@ -834,6 +852,28 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                         #class_name,
                         index,
                         #n_fields
+                    ))),
+                }
+            }
+
+            fn marshal_field_path(
+                &self,
+                path: &[usize],
+                w: &mut oxyroot::WBuffer,
+            ) -> oxyroot::MarshallerResult<i64> {
+                match path {
+                    // Single-element path FIRST (Lot 7c-1): marshals ANY
+                    // field — including an unsplit nested-struct leaf — via
+                    // the per-field `marshal_field`, and guarantees `rest`
+                    // is non-empty for the recursive arms below.
+                    [index] => self.marshal_field(*index, w),
+                    #(#marshal_field_path_arms,)*
+                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                        "{}: unsupported field path {:?} \
+                         (nested field paths must descend through a nested \
+                         struct field)",
+                        #class_name,
+                        path
                     ))),
                 }
             }
