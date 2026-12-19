@@ -98,6 +98,42 @@ impl Branch {
         }
     }
 
+    /// Borrow the [`TBranchElement`] backing this branch, or `None` for a
+    /// plain [`TBranch`] (Lot 7c-2 split `Vec<Inner>` writing): the split
+    /// writer reads a `kSTLMemberNode` column's ROOT `fID` (the element
+    /// field index) back through it when marshaling an entry.
+    pub(crate) fn tbranch_element(&self) -> Option<&TBranchElement> {
+        match self {
+            Branch::Element(be) => Some(be),
+            Branch::Base(_) => None,
+        }
+    }
+
+    /// Mutable access to the [`TBranchElement`] backing this branch, or
+    /// `None` for a plain [`TBranch`] (Lot 7c-2 split `Vec<Inner>` writing):
+    /// used to sync the ROOT `fMaximum` of a `kSTLNode` / `kSTLMemberNode`
+    /// column before it is serialized.
+    pub(crate) fn tbranch_element_mut(&mut self) -> Option<&mut TBranchElement> {
+        match self {
+            Branch::Element(be) => Some(be),
+            Branch::Base(_) => None,
+        }
+    }
+
+    /// The synthetic reference key this branch is serialized under when it
+    /// must be back-referenced (Lot 7c-2 split `Vec<Inner>` writing), `None`
+    /// for a plain [`TBranch`] or any branch that is not part of a split
+    /// `Vec<Inner>` hierarchy. `TBranch::marshal` / `WriterTree::marshal`
+    /// push such a branch under this key instead of its heap address, so the
+    /// bare 4-byte back-reference words of the `kSTLMemberNode` columns
+    /// resolve through the `WBuffer` reference table.
+    pub(crate) fn self_ref_key(&self) -> Option<crate::rbytes::wbuffer::RefKey> {
+        match self {
+            Branch::Element(be) => be.self_ref_key(),
+            Branch::Base(_) => None,
+        }
+    }
+
     pub fn name(&self) -> &str {
         let b: &TBranch = self.into();
         b.name()
@@ -217,7 +253,20 @@ impl Branch {
         );
         assert!(tbranch.reader().is_some());
 
-        if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 {
+        // A split parent / `kSTLNode` branch carries its own basket payload
+        // (the `kSTLNode` element-count column of a split `Vec<Inner>`, Lot
+        // 7c-2) AND its child branches (`fBranches`: the `kSTLMemberNode`
+        // columns, attached by the writer the same way ROOT
+        // `TBranchElement::Unroll` attaches them to the STL node). The zip
+        // path below is for the opposite case — a branch whose data lives
+        // ONLY in its children (an unsplit `kObjectNode` parent) — so a
+        // branch with its own baskets must decode its OWN payload, never the
+        // zipped children.
+        let has_own_baskets = !tbranch.basket_seek.is_empty()
+            || !tbranch.basket_bytes.is_empty()
+            || !tbranch.baskets.is_empty();
+
+        if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 && !has_own_baskets {
             Box::new(
                 ZiperBranches::<usize>::new(tbranch.branches(), tbranch.entries() as u32).map(
                     move |(_n, _chunk_size, buf)| {

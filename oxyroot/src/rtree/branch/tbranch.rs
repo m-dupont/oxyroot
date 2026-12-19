@@ -1334,13 +1334,24 @@ impl Marshaler for TBranch {
             // child branches to the parent before marshalling).
             let mut branches = WriterObjArray::new();
             for b in self.branches.iter() {
+                // Lot 7c-2 split `Vec<Inner>` writing: a branch carrying a
+                // synthetic reference key (the `kSTLNode` of a split
+                // `Vec<Inner>` hierarchy) is pushed under that key — a
+                // `RefKey::Id`, surviving the `attach_children` clones — so
+                // the `fBranchCount` back-reference words of the
+                // `kSTLMemberNode` columns (written BEFORE this array, inside
+                // the member branches' own `TBranchElement::marshal`) resolve
+                // through the `WBuffer` reference table. Every other branch
+                // keeps the `RefKey::Ptr` address key.
                 match b {
-                    Branch::Base(tb) => {
-                        branches.push(tb, RefKey::Ptr(std::ptr::addr_of!(*tb) as usize))
-                    }
-                    Branch::Element(te) => {
-                        branches.push(te, RefKey::Ptr(std::ptr::addr_of!(*te) as usize))
-                    }
+                    Branch::Base(tb) => match b.self_ref_key() {
+                        Some(key) => branches.push(tb, key),
+                        None => branches.push(tb, RefKey::Ptr(std::ptr::addr_of!(*tb) as usize)),
+                    },
+                    Branch::Element(te) => match b.self_ref_key() {
+                        Some(key) => branches.push(te, key),
+                        None => branches.push(te, RefKey::Ptr(std::ptr::addr_of!(*te) as usize)),
+                    },
                 }
             }
             w.write_object(&branches)?;
@@ -1352,6 +1363,10 @@ impl Marshaler for TBranch {
             // let tbranches = std::mem::take()
             for b in self.leaves.iter() {
                 trace!(";TBranch.marshal.do_leaf:{:?}", b);
+                // Lot 7c-2: every leaf — including the `kSTLNode` count leaf of
+                // a split `Vec<Inner>` — is serialized INLINE under its address
+                // key, so the branch carries its own leaves on disk and
+                // oxyroot's reader can project its baskets onto them.
                 leaves.push(b, RefKey::Ptr(std::ptr::addr_of!(*b) as usize));
             }
             w.write_object(&leaves)?;

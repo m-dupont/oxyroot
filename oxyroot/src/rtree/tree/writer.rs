@@ -122,8 +122,11 @@ impl<'a> WriterTree<'a> {
     /// `std::vector` ([`Vec<T>`]) of primitives or `std::string` (Lot 7b);
     /// a nested custom struct field (any depth, e.g. `Outer -> Mid -> Inner`)
     /// or a `[Inner; N]` fixed array of a nested struct is also supported
-    /// (Lot 7c-1). Any other field kind — a `Vec<Inner>` vector of nested
-    /// structs (Lot 7c-2) or a non-struct type — returns
+    /// (Lot 7c-1), as is a `std::vector<Inner>` of nested structs (Lot 7c-2:
+    /// split at `split_level >= 2` into a `kSTLNode` count branch plus one
+    /// `kSTLMemberNode` column per splittable element field, at any nesting
+    /// depth). A non-struct type or an element field that cannot split
+    /// (a nested struct, `[Sub; N]` or `Vec<T>` inside `Inner`) returns
     /// `Err(crate::Error::Format(_))` instead of panicking or silently
     /// downgrading.
     ///
@@ -139,6 +142,18 @@ impl<'a> WriterTree<'a> {
     /// 300` (`kSTL`), `fEntryOffsetLen = 1000`, child leaf `fLenType = 0` /
     /// `fType = 300`) and is read back by ROOT through `SetBranchAddress`
     /// (whole struct) or the `TTreeReader` / `TTreeReaderArray` columnar API.
+    ///
+    /// A `std::vector<Inner>` of nested structs splits at `split_level >= 2`
+    /// into a `kSTLNode` count branch (`fType = 4`, single count leaf
+    /// `"{name}_"`) plus one `kSTLMemberNode` column (`fType = 41`) per
+    /// splittable element field (primitive scalar, `[T; N]` or `String`; an
+    /// element field that cannot split makes the whole write return
+    /// `Err(crate::Error::Format(_))`). Every split branch and leaf carries
+    /// the element struct's ROOT `fMaximum` (the maximum vector length seen
+    /// across the entries), so `TBranchElement::GetMaximum()` and
+    /// `TLeafElement::GetMaximum()` both report it. At `split_level = 1` the
+    /// `Vec<Inner>` field stays a single unsplit leaf (one class-buffer frame
+    /// per entry).
     ///
     /// A nested custom struct field (`parent_level > 1`) splits into a
     /// `kObjectNode` sub-branch (`fType = 2`, `fStreamerType = 62` (`kAny`),
@@ -487,13 +502,18 @@ impl Marshaler for WriterTree<'_> {
                 // GetListOfLeaves` collects every leaf of the branch
                 // hierarchy; probe: 10 unique leaves for the nested struct
                 // tree). `collect_split_child_leaves` walks the whole
-                // hierarchy (placeholder included) and returns the leaves by
-                // the SAME address as the branches serialize them, so the
-                // `refs_p` reference table deduplicates them. An unsplit
-                // branch contributes its own leaves here.
+                // hierarchy (placeholder included) and returns the leaves with
+                // the SAME reference key the branches serialize them under, so
+                // the `refs_p` reference table deduplicates them: the
+                // `RefKey::Ptr` heap address of the leaf for every leaf in
+                // the hierarchy — including the `kSTLNode` count leaf of a
+                // split `Vec<Inner>` hierarchy (Lot 7c-2): the count leaf is
+                // serialized INLINE in its branch's own `fLeaves`, so it
+                // carries the same `RefKey::Ptr` address key as any other
+                // leaf. An unsplit branch contributes its own leaves here.
                 if matches!(b, WBranchOrSplit::Split(_)) {
-                    for (leaf, addr) in b.collect_split_child_leaves() {
-                        leaves.push(leaf, RefKey::Ptr(addr));
+                    for (leaf, key) in b.collect_split_child_leaves() {
+                        leaves.push(leaf, key);
                     }
                 } else {
                     for leaf in b.branch().tbranch().leaves.iter() {

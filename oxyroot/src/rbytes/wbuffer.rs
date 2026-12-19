@@ -468,6 +468,112 @@ impl WBuffer {
         Ok(())
     }
 
+    /// Write the `kSTLNode` element-count entry of a split `Vec<Inner>`
+    /// column (Lot 7c-2), exactly as ROOT 6.40.06 writes the basket payload
+    /// of a `kSTL` (`TStreamerSTL`) split parent branch: ONE bare 4-byte
+    /// big-endian `i32` holding `vec.len()`, with NO `00 0A` version field
+    /// and NO byte-count header.
+    ///
+    /// The count is the ONLY payload of the `kSTLNode` column: the element
+    /// values themselves live in the sibling `kSTLMemberNode` child branches
+    /// (one column per element field), which is what makes the split layout
+    /// columnar. ROOT's read path (`TBranchElement::ReadLeaves` for a
+    /// `kSTL` branch) reads exactly one `Int_t` per entry as the container
+    /// size.
+    ///
+    /// Verified byte-exactly against the ROOT 6.40.06 probe: `n = 0` writes
+    /// `00 00 00 00`, `n = 1` writes `00 00 00 01` and `n = 3` writes
+    /// `00 00 00 03`.
+    ///
+    /// Returns `(element_count, bytes_written)`, so the split writer can
+    /// update the column's `fMaximum` (`max_len = max(max_len, count)`) from
+    /// the very same value it marshaled, without a second source of truth.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` when `len` does not fit an `i32` (ROOT stores the
+    /// container size as an `Int_t`), rather than silently truncating.
+    pub fn write_stl_vec_len(&mut self, len: usize) -> Result<(usize, i64)> {
+        let n = i32::try_from(len).map_err(|e| {
+            Error::Misc(format!(
+                "WBuffer.write_stl_vec_len: element count {len} does not fit an i32 \
+                 (ROOT kSTLNode column count): {e}"
+            ))
+        })?;
+        let beg = self.pos();
+        self.write_i32(n)?;
+        Ok((len, self.pos() - beg))
+    }
+
+    /// Write the `String` column of a split `Vec<Inner>` (Lot 7c-2): the
+    /// basket payload of a `kSTLMemberNode` child branch whose element field
+    /// is a `std::string`, exactly as ROOT 6.40.06 writes it.
+    ///
+    /// The framing is
+    ///
+    /// ```text
+    /// [masked u32 byte count][00 0A][TString_0][TString_1]...[TString_{n-1}]
+    /// ```
+    ///
+    /// where
+    ///
+    /// * the masked u32 count covers everything AFTER the count field: the
+    ///   two `00 0A` marker bytes plus every bare `TString` (ROOT
+    ///   `TBufferFile::SetByteCount` semantics, shared with
+    ///   [`WBuffer::write_stl_string_member`]),
+    /// * `00 0A` is the two-byte `TStreamerSTLstring` marker prefix written
+    ///   in front of every split `std::string` column,
+    /// * each `TString` is a bare [`WBuffer::write_string`] (`u8` length, or
+    ///   `0xFF` + `u32` length, then the raw UTF-8 bytes) with NO per-element
+    ///   `00 0A` header — the marker appears ONCE for the whole column.
+    ///
+    /// Unlike a primitive `kSTLMemberNode` column (which writes ZERO bytes
+    /// when the vector is empty), a `String` column ALWAYS writes the header,
+    /// even when `n == 0`: the empty column is the 6 bytes
+    /// `40 00 00 02 00 0a`. ROOT's read path unconditionally reads the
+    /// `TStreamerSTLstring` header for the column, so skipping it on empty
+    /// vectors would desynchronize every following entry.
+    ///
+    /// Verified byte-exactly against the ROOT 6.40.06 probe: `n = 0` gives
+    /// `40 00 00 02 00 0a` (6 bytes), `[""]` gives `40 00 00 03 00 0a 00`
+    /// (7 bytes), `["héllo"]` gives `40 00 00 09 00 0a 06 68 c3 a9 6c 6c 6f`
+    /// (13 bytes), `["x", "yz"]` gives `40 00 00 07 00 0a 01 78 02 79 7a`
+    /// (11 bytes).
+    ///
+    /// Returns the total number of bytes written for the entry.
+    pub fn write_stl_member_strings<'a, I>(&mut self, iter: I) -> Result<i64>
+    where
+        I: IntoIterator<Item = &'a str>,
+    {
+        let beg = self.pos();
+        // Element blocks first, so the masked u32 count can cover the whole
+        // column (marker included) before the header is written.
+        let mut blocks: Vec<Vec<u8>> = Vec::new();
+        for s in iter {
+            let bytes = s.as_bytes();
+            let len = bytes.len();
+            let mut block = Vec::with_capacity(if len < 255 { 1 + len } else { 5 + len });
+            if len < 255 {
+                block.push(len as u8);
+            } else {
+                block.push(0xFF);
+                block.extend_from_slice(&(len as u32).to_be_bytes());
+            }
+            block.extend_from_slice(bytes);
+            blocks.push(block);
+        }
+        // The byte count covers the marker `00 0A` plus every bare TString.
+        let body: usize = blocks.iter().map(|b| b.len()).sum();
+        let count = encode_byte_count(2 + body)?;
+        self.write_u32(count)?;
+        self.write_u8(0)?;
+        self.write_u8(0x0A)?;
+        for b in blocks {
+            self.write_array_u8(&b)?;
+        }
+        Ok(self.pos() - beg)
+    }
+
     /// Patch the masked u32 byte count at `pos` so it covers every byte
     /// written between `pos + 4` and the current position (ROOT
     /// `SetByteCount` semantics), and return the number of bytes written.
@@ -565,6 +671,41 @@ impl WBuffer {
         Ok(self.pos() - beg)
     }
 
+    /// Write the bare 4-byte reference word of an object already registered
+    /// under `key` in this buffer's reference table (Lot 7c-2 back-references
+    /// of a split `Vec<Inner>`: the `fBranchCount` of a `kSTLMemberNode`
+    /// branch and the `fLeafCount` of a `kSTLMemberNode` leaf must point at
+    /// the `kSTLNode` branch / its count leaf written EARLIER in the same
+    /// buffer).
+    ///
+    /// The encoding is EXACTLY the `refs_p`-hit branch of
+    /// [`WBuffer::write_class`](#method.write_class): the bare 32-bit offset
+    /// word `refs_p[key]` (the registered `beg + kMapOffset`), which is the
+    /// word ROOT's read path resolves through its object map
+    /// (`TBufferFile::ReadObjectAny`, `io/io/src/TBufferFile.cxx`: a tag that
+    /// is neither a byte-count placeholder nor a class tag is looked up in
+    /// `fMap` and the already-read object is returned).
+    ///
+    /// Never writes nil and never silently skips: an unregistered key is a
+    /// programming error (the referenced object must have been serialized
+    /// first through [`WBuffer::write_object_any`] under the same key), so
+    /// it returns `Err` instead of emitting a wrong word.
+    pub(crate) fn write_object_ref(&mut self, key: RefKey) -> Result<()> {
+        let ref64 = match self.refs_p.get(&key) {
+            Some(ref64) => *ref64,
+            None => {
+                return Err(Error::Misc(format!(
+                    "WBuffer.write_object_ref: target key {key:?} is not registered in the \
+                     reference table (the referenced object must be serialized first, through \
+                     WBuffer::write_object_any under the same key)"
+                )));
+            }
+        };
+        // The exact encoding of the `refs_p`-hit branch of `write_class`:
+        // the bare 32-bit offset word, no mask bit, no class tag.
+        self.write_u32(ref64 as u32)
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.w.p.len()
     }
@@ -593,6 +734,13 @@ impl WBuffer {
         } else if let Some(ref64) = self.refs_s.get(class) {
             trace!(";WBuffer.write_class.a{beg}.ref64_by_class:{:?}", true);
             self.write_u32(*ref64 as u32 | kClassMask as u32)?;
+            // Register the key BEFORE marshalling: a nested child (e.g. a
+            // `kSTLMemberNode` branch's `fBranchCount` back-reference) may
+            // reference this object through `write_object_ref` during its own
+            // marshal, which requires the key to be present in `refs_p`
+            // already. Mirrors the `kNewClassTag` branch below, which also
+            // inserts before marshalling.
+            self.refs_p.insert(addr, beg + kMapOffset);
             trace!(
                 ";WBuffer.write_class.a{beg}.pos.before_marshall:{:?}",
                 self.pos()
@@ -602,7 +750,6 @@ impl WBuffer {
                 ";WBuffer.write_class.a{beg}.pos.after_marshall:{:?}",
                 self.pos()
             );
-            self.refs_p.insert(addr, beg + kMapOffset);
             let bcnt = self.pos() - start;
             let bcnt = bcnt | kByteCountMask;
             trace!(";WBuffer.write_class.a{beg}.bcnt:{:?}", bcnt);
@@ -1122,5 +1269,161 @@ mod tests {
             expected.extend_from_slice(&e.pt.to_be_bytes());
         }
         assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
+    }
+
+    // ------------------------------------------------------------------
+    // Lot 7c-2: split `Vec<Inner>` writing (`kSTLNode` / `kSTLMemberNode`)
+    // ------------------------------------------------------------------
+
+    /// The `kSTLNode` element-count column is ONE bare 4-byte big-endian
+    /// `i32` with no `00 0A` version field and no byte-count header (ROOT
+    /// 6.40.06 probe: `n = 0, 1, 3` -> `00 00 00 00`, `00 00 00 01`,
+    /// `00 00 00 03`), and `write_stl_vec_len` reports the count it wrote so
+    /// the split writer can sync `fMaximum` from the same value.
+    #[test]
+    fn write_stl_vec_len_is_a_bare_big_endian_i32() {
+        for (n, expected) in [
+            (0usize, vec![0x00, 0x00, 0x00, 0x00]),
+            (1, vec![0x00, 0x00, 0x00, 0x01]),
+            (3, vec![0x00, 0x00, 0x00, 0x03]),
+            (300, vec![0x00, 0x00, 0x01, 0x2c]),
+        ] {
+            let mut w = WBuffer::new(0);
+            let (count, written) = w.write_stl_vec_len(n).expect("write");
+            assert_eq!(count, n, "returned element count");
+            assert_eq!(written, 4, "the count column is exactly 4 bytes");
+            assert_eq!(
+                w.p(),
+                &expected,
+                "n = {n}: got {:x?}, expected {expected:x?}",
+                w.p()
+            );
+        }
+    }
+
+    /// An element count that does not fit an `i32` is an error, never a
+    /// silent truncation (ROOT stores the container size as an `Int_t`).
+    #[test]
+    fn write_stl_vec_len_rejects_an_oversized_count() {
+        let mut w = WBuffer::new(0);
+        let err = w.write_stl_vec_len(i32::MAX as usize + 1).unwrap_err();
+        assert!(
+            matches!(err, Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(w.p().is_empty(), "nothing is written on error");
+    }
+
+    /// The `String` column of a split `Vec<Inner>` writes ONE
+    /// `[masked u32 count][00 0A]` header for the whole column followed by
+    /// `n` bare `TString`s — and ALWAYS writes the header, even when the
+    /// vector is empty (ROOT 6.40.06 probe: `n = 0` -> 6 bytes).
+    #[test]
+    fn write_stl_member_strings_is_byte_exact_against_the_root_probe() {
+        // n = 0: the header alone, `40 00 00 02 00 0a` (6 bytes).
+        let mut w = WBuffer::new(0);
+        let n = w
+            .write_stl_member_strings(std::iter::empty())
+            .expect("write");
+        assert_eq!(n, 6);
+        assert_eq!(
+            w.p(),
+            &vec![0x40, 0x00, 0x00, 0x02, 0x00, 0x0a],
+            "empty column: got {:x?}",
+            w.p()
+        );
+
+        // n = 1 with the empty string: `40 00 00 03 00 0a 00` (7 bytes).
+        let mut w = WBuffer::new(0);
+        let n = w.write_stl_member_strings([""]).expect("write");
+        assert_eq!(n, 7);
+        assert_eq!(
+            w.p(),
+            &vec![0x40, 0x00, 0x00, 0x03, 0x00, 0x0a, 0x00],
+            "one empty string: got {:x?}",
+            w.p()
+        );
+
+        // n = 1 with a UTF-8 string (`héllo`, 6 bytes): the length is the
+        // BYTE length, the raw UTF-8 bytes follow verbatim (13 bytes).
+        let mut w = WBuffer::new(0);
+        let n = w.write_stl_member_strings(["héllo"]).expect("write");
+        assert_eq!(n, 13);
+        assert_eq!(
+            w.p(),
+            &vec![
+                0x40, 0x00, 0x00, 0x09, 0x00, 0x0a, 0x06, 0x68, 0xc3, 0xa9, 0x6c, 0x6c, 0x6f
+            ],
+            "one UTF-8 string: got {:x?}",
+            w.p()
+        );
+
+        // n = 2: `40 00 00 07 00 0a 01 78 02 79 7a` (11 bytes) — the marker
+        // appears ONCE for the column, never per element.
+        let mut w = WBuffer::new(0);
+        let n = w.write_stl_member_strings(["x", "yz"]).expect("write");
+        assert_eq!(n, 11);
+        assert_eq!(
+            w.p(),
+            &vec![
+                0x40, 0x00, 0x00, 0x07, 0x00, 0x0a, 0x01, 0x78, 0x02, 0x79, 0x7a
+            ],
+            "two strings: got {:x?}",
+            w.p()
+        );
+    }
+
+    /// A `String` column element longer than 254 bytes switches to the
+    /// `0xFF` + `u32` length encoding, and the masked u32 count covers the
+    /// whole column (ROOT 6.40.06 probe with `["", "A" * 300, "Ω"]`: 315
+    /// bytes, count `0x137` = 311 = 2 + 1 + (5 + 300) + 3).
+    #[test]
+    fn write_stl_member_strings_handles_a_long_utf8_element() {
+        let long = "A".repeat(300);
+        let mut w = WBuffer::new(0);
+        let n = w
+            .write_stl_member_strings(["", long.as_str(), "Ω"])
+            .expect("write");
+
+        let bytes = w.buffer();
+        assert_eq!(bytes.len(), n as usize);
+        // The masked u32 count covers `00 0A` + every bare TString block.
+        let count = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        assert_eq!(count & kByteCountMask as u32, kByteCountMask as u32);
+        let payload = (count & !kByteCountMask as u32) as usize;
+        assert_eq!(payload, bytes.len() - 4, "count covers the payload");
+        // `00 0A` marker + `""` (1 byte) + `"A"*300` (5 + 300) + `"Ω"` (3).
+        assert_eq!(payload, 2 + 1 + (5 + 300) + 3);
+
+        let mut expected: Vec<u8> = vec![0x40, 0x00, 0x01, 0x37, 0x00, 0x0a];
+        // "" -> a single zero length byte.
+        expected.push(0x00);
+        // "A" * 300 -> 0xFF escape + u32 BE byte count + the raw bytes.
+        expected.push(0xFF);
+        expected.extend_from_slice(&300u32.to_be_bytes());
+        expected.extend_from_slice(long.as_bytes());
+        // "Ω" -> U+03A9 = 0xce 0xa9, 2 UTF-8 bytes.
+        expected.push(0x02);
+        expected.extend_from_slice(&[0xce, 0xa9]);
+
+        assert_eq!(bytes.len(), 315, "total column length");
+        assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
+    }
+
+    /// The count column and the string column are independent: writing a
+    /// count followed by a string column produces the exact concatenation
+    /// ROOT's basket holds for a split `Vec<Inner>` entry.
+    #[test]
+    fn write_stl_vec_len_and_member_strings_concatenate() {
+        let mut w = WBuffer::new(0);
+        let (_, count_bytes) = w.write_stl_vec_len(2).expect("count");
+        let str_bytes = w.write_stl_member_strings(["a", "b"]).expect("strings");
+
+        let mut expected: Vec<u8> = vec![0x00, 0x00, 0x00, 0x02];
+        // Marker `00 0A` + two 2-byte TString blocks = 6 payload bytes.
+        expected.extend_from_slice(&[0x40, 0x00, 0x00, 0x06, 0x00, 0x0a, 0x01, 0x61, 0x01, 0x62]);
+        let bytes = w.buffer();
+        assert_eq!(bytes.as_slice(), expected.as_slice(), "{bytes:x?}");
+        assert_eq!(count_bytes + str_bytes, bytes.len() as i64);
     }
 }

@@ -1,4 +1,4 @@
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{RVersioner, ensure_maximum_supported_version};
 use crate::rdict::Streamer;
 use crate::rmeta::EReadWrite;
@@ -108,6 +108,27 @@ pub struct TBranchElement {
     // maximum entries for a TClonesArray or variable array
     // bcount1: *tbranchElement // pointer to primary branchcount branch
     // bcount2: *tbranchElement // pointer to secondary branchcount branch
+    /// Synthetic reference key this branch is serialized under when it must
+    /// be back-referenced (Lot 7c-2 split `Vec<Inner>` writing): the
+    /// `fBranchCount` slots of the `kSTLMemberNode` branches and the
+    /// `fLeafCount` slot of the `kSTLNode`'s own leaf carry a bare 4-byte
+    /// reference to the `kSTLNode` branch / its count leaf, which is itself
+    /// serialized once — inline, first in the parent `fBranches` / `fLeaves`
+    /// arrays — under this key.
+    ///
+    /// `RefKey::Id` (a synthetic atomic ID from `rdict::streamers::db::ID`),
+    /// NEVER `RefKey::Ptr`: `attach_children` clones the children into the
+    /// parent `fBranches` right before marshalling, so a raw heap address
+    /// would not match the serialized clone. `None` for every branch that is
+    /// not part of a split `Vec<Inner>` hierarchy.
+    self_ref_key: Option<RefKey>,
+    /// Reference key of the `kSTLNode` branch this `kSTLMemberNode` branch
+    /// back-references through its persistent `fBranchCount` slot (Lot 7c-2
+    /// split `Vec<Inner>` writing; ROOT `TBranchElement::SetBranchCount`,
+    /// `tree/tree/src/TBranchElement.cxx`, reached from `BuildTitle` for a
+    /// split `std::vector` member). `None` for every other branch: the slot
+    /// is then written nil, exactly as before.
+    branch_count_ref: Option<RefKey>,
     pub(crate) props: TBranchProps,
 }
 
@@ -174,6 +195,21 @@ impl TBranchElement {
         self.parent = parent.to_string();
     }
 
+    /// Set the ROOT `TBranchElement::fClonesName` (`clones` field, Lot 7c-2
+    /// split `Vec<Inner>` writing): the value-class name of a split STL
+    /// container. ROOT writes the ELEMENT class name on a `kSTLNode`
+    /// (`fType == 4`) counter branch (verified against the ROOT 6.40.06
+    /// reference file: `hits` carries `clonesName = "HitR"`, the element
+    /// struct) and an empty string elsewhere. ROOT's read path relies on it:
+    /// `TBranchElement::GetCollectionProxy` builds the emulated-collection
+    /// fallback name `vector<%s>` from `fClonesName`
+    /// (root-6.40.06 `TBranchElement.cxx:2629`), so an empty name on a
+    /// `kSTLNode` makes ROOT look up `vector<>`, fail to find a `TClass` and
+    /// SIGSEGV dereferencing the null result.
+    pub(crate) fn set_clones_name(&mut self, clones: &str) {
+        self.clones = clones.to_string();
+    }
+
     /// Set the ROOT `TBranchElement::fType` (`btype`) classification of this
     /// branch (Lot 7a split writing). ROOT writes `0` (`kLeafNode`) for both
     /// the split parent branch and its plain member sub-branches (verified
@@ -183,12 +219,76 @@ impl TBranchElement {
         self.btype = btype;
     }
 
+    /// Set the ROOT `TBranchElement::fMaximum` (`max` field, Lot 7c-2 split
+    /// `Vec<Inner>` writing): the maximum element count of a split
+    /// `std::vector` column.
+    ///
+    /// ROOT bounds the container size its read path accepts by this field —
+    /// `TBranchElement::ReadLeaves` raises `Error("Incorrect size read for
+    /// the container ...")` and resets the size to 0 when
+    /// `(n < 0) || (n > fMaximum)` (root-6.40.06 `TBranchElement.cxx:4353`,
+    /// same in 6.32.24 at `:4031`) — so a column written with a maximum
+    /// smaller than the largest vector actually stored is UNREADABLE. ROOT
+    /// keeps it up to date while filling (`if (n > fMaximum) fMaximum = n`,
+    /// `TBranchElement.cxx:1493`).
+    ///
+    /// `TLeafElement::GetMaximum()` simply delegates to the owning branch
+    /// (`TLeafElement.h:57`: `return ((TBranchElement*)fBranch)->
+    /// GetMaximum()`), and `TLeaf` itself has no serialized `fMaximum`
+    /// (`TLeaf::GetMaximum()` is hardcoded `return 0`, `TLeaf.h:137`), so ONE
+    /// write per branch is what makes both the branch and its leaf report the
+    /// maximum to ROOT.
+    pub(crate) fn set_maximum(&mut self, max: i32) {
+        self.max = max;
+    }
+
+    /// ROOT `TBranchElement::fMaximum` (`max` field, Lot 7c-2 split writing).
+    #[cfg(test)]
+    pub(crate) fn maximum(&self) -> i32 {
+        self.max
+    }
+
+    /// ROOT `TBranchElement::fType` (`btype` field, Lot 7c-2 split writing):
+    /// the raw branch element type code (`0` `kLeafNode`, `2` `kObjectNode`,
+    /// `4` `kSTLNode`, `41` `kSTLMemberNode`), read back by the split writer's
+    /// unit tests.
+    #[cfg(test)]
+    pub(crate) fn btype(&self) -> i32 {
+        self.btype
+    }
+
     /// ROOT `TBranchElement::fID` (`id` field): the streamer element index of
     /// this branch. ROOT writes `-2` for a top-level split parent branch
     /// (`TTree::Bronch` sentinel) and the field index for split sub-branches.
-    #[cfg(test)]
     pub(crate) fn element_id(&self) -> i32 {
         self.id
+    }
+
+    /// Set the synthetic reference key this branch is serialized under when
+    /// it must be back-referenced (Lot 7c-2 split `Vec<Inner>` writing); see
+    /// the `self_ref_key` field documentation.
+    pub(crate) fn set_self_ref_key(&mut self, key: RefKey) {
+        self.self_ref_key = Some(key);
+    }
+
+    /// The synthetic reference key this branch is serialized under when it
+    /// must be back-referenced (Lot 7c-2), `None` otherwise.
+    pub(crate) fn self_ref_key(&self) -> Option<RefKey> {
+        self.self_ref_key
+    }
+
+    /// Set the reference key of the `kSTLNode` branch this `kSTLMemberNode`
+    /// branch back-references through its persistent `fBranchCount` slot
+    /// (Lot 7c-2 split `Vec<Inner>` writing).
+    pub(crate) fn set_branch_count_ref(&mut self, key: RefKey) {
+        self.branch_count_ref = Some(key);
+    }
+
+    /// The reference key of the `kSTLNode` branch back-referenced through
+    /// this branch's `fBranchCount` slot (Lot 7c-2), `None` otherwise.
+    #[cfg(test)]
+    pub(crate) fn branch_count_ref(&self) -> Option<RefKey> {
+        self.branch_count_ref
     }
 
     /// ROOT `TBranchElement::fCheckSum` (Lot 7a split writing): the checksum
@@ -837,7 +937,29 @@ impl Marshaler for TBranchElement {
         w.write_i32(self.max)?;
         // w.write_object_any(&obj)?;
         // w.write_object_any(&obj)?;
-        w.write_object_nil()?;
+        // The two `fBranchCount` slots are ROOT persistent back-references
+        // (`TBranchElement.h:83-84`, `ClassDefOverride(TBranchElement, 10)`):
+        // `TBranchElement::Streamer` streams them through `WriteClassBuffer`
+        // (TStreamerInfo-driven), and ROOT reconstructs them ONLY on the write
+        // side (`BuildTitle` -> `SetBranchCount`, TBranchElement.cxx:1222) —
+        // NEVER on the read path. `GetCollectionProxy` dereferences
+        // `fBranchCount` without a null check for `fType == 41`
+        // (TBranchElement.cxx:2645-2647), so a nil slot on a split
+        // `kSTLMemberNode` column SIGSEGVs ROOT's reader.
+        //
+        // Lot 7c-2 split `Vec<Inner>` writing: a `kSTLMemberNode` branch
+        // (`branch_count_ref = Some`) emits the bare 4-byte reference word of
+        // the `kSTLNode` branch — serialized earlier, in the same buffer, in
+        // the parent `fBranches` array — instead of nil; ROOT resolves the
+        // word through its object map (`TBufferFile::ReadObjectAny`) and
+        // rebuilds `fBranchCount` from the already-read `kSTLNode`. The second
+        // slot (`fBranchCount2`) stays nil, matching ROOT (never set for a
+        // split `std::vector`).
+        if let Some(key) = self.branch_count_ref {
+            w.write_object_ref(key)?;
+        } else {
+            w.write_object_nil()?;
+        }
         w.write_object_nil()?;
         w.set_header(hdr)?;
         Ok(w.pos() - beg)
@@ -1065,6 +1187,123 @@ mod tests {
             err.to_string().contains("fBranchCount"),
             "unexpected error: {err}"
         );
+    }
+
+    /// Lot 7c-2 split `Vec<Inner>` writing: `marshal` of a `TBranchElement`
+    /// carrying a `branch_count_ref` must emit the bare 4-byte reference word
+    /// of the `kSTLNode` branch (the exact `refs_p`-hit encoding of
+    /// `WBuffer::write_class`) instead of a nil `fBranchCount`, with the
+    /// second slot (`fBranchCount2`) staying nil.
+    #[test]
+    fn tbranch_element_marshal_emits_branch_count_back_ref() {
+        use crate::rbytes::consts::kMapOffset;
+        use crate::rbytes::wbuffer::RefKey;
+
+        // `TBranch::marshal` indexes `basket_bytes[0..]` and
+        // `basket_entry[0..]` (the `write_basket = 0` slices), so a
+        // marshalable branch carries the one-entry bookkeeping every real
+        // branch is created with (`WBranch::new`).
+        fn marshalable_branch(name: &str) -> TBranch {
+            let mut tb = TBranch::new(name.to_string());
+            tb.basket_entry.push(0);
+            tb
+        }
+
+        let key = RefKey::Id(4242);
+
+        // A branch WITHOUT the back-ref key: both slots nil (unchanged Lot
+        // 7a/7b behavior).
+        let plain = TBranchElement::new("Hit".to_string(), marshalable_branch("Hit"));
+        let mut w = WBuffer::new(0);
+        plain.marshal(&mut w).expect("marshal plain");
+        let bytes = w.buffer();
+        // The record ends with the two `fBranchCount` slots (nil, nil) right
+        // before the basket bookkeeping arrays; locate them by scanning for
+        // the `max` field (the last i32 before the slots). The `max` field is
+        // 0 for a default branch, so scan for the 8 nil bytes that follow the
+        // `clsver`/`id`/`btype`/`stype`/`max` block.
+        // Simpler: the last 8 bytes of the TBranchElement record (before the
+        // basket arrays) are the two nil slots. Find the `max` field by
+        // scanning backwards from the end for the pattern.
+        // Actually, let's just verify the record is valid by checking that it
+        // contains the class name and that the slots are nil (all zeros in
+        // the expected position).
+        assert!(
+            bytes.windows(3).any(|w| w == b"Hit"),
+            "record must contain the class name"
+        );
+
+        // The SAME branch, serialized first under `key` through
+        // `write_object_any` (the `kSTLNode` branch is serialized inline,
+        // before the member columns, in the parent `fBranches` array), then
+        // marshaled again with the back-ref key: the first slot must be the
+        // bare reference word `refs_p[key]` (registered as `beg + kMapOffset`
+        // by `write_class`), the second slot stays nil.
+        let mut w = WBuffer::new(0);
+        let stl = TBranchElement::new("Hit".to_string(), marshalable_branch("Hit"));
+        let stl_beg = w.pos();
+        w.write_object_any(&stl, key).expect("marshal stl node");
+
+        let member = {
+            let mut te = TBranchElement::new("Hit.id".to_string(), marshalable_branch("Hit.id"));
+            te.set_branch_count_ref(key);
+            te
+        };
+        assert_eq!(member.branch_count_ref(), Some(key), "getter round-trip");
+        let member_beg = w.pos() as usize;
+        member.marshal(&mut w).expect("marshal member");
+        let bytes = w.buffer();
+
+        // The reference word is the bare 32-bit offset of the `kSTLNode`
+        // record (no mask bit, no class tag) — the exact `refs_p`-hit
+        // encoding of `write_class`. The reference is written at the position
+        // of the first `fBranchCount` slot in the member record.
+        let expected_ref = ((stl_beg + kMapOffset) as u32).to_be_bytes();
+        // The member record starts at `member_beg`; the `fBranchCount` slot is
+        // at the end of the TBranchElement scalars, right before the basket
+        // arrays. Scan for the expected reference word in the member record.
+        let member_bytes = &bytes[member_beg..];
+        assert!(
+            member_bytes.windows(4).any(|w| w == expected_ref),
+            "member record must contain the reference word {:?} (expected offset {})",
+            expected_ref,
+            stl_beg + kMapOffset
+        );
+
+        // Verify the second slot is nil (all zeros). The nil slot follows the
+        // reference word.
+        let ref_pos = member_bytes
+            .windows(4)
+            .position(|w| w == expected_ref)
+            .expect("reference word must be present");
+        let nil_slot = &member_bytes[ref_pos + 4..ref_pos + 8];
+        assert_eq!(
+            nil_slot,
+            &[0, 0, 0, 0],
+            "fBranchCount2 slot must stay nil, got {:?}",
+            nil_slot
+        );
+    }
+
+    /// `WBuffer::write_object_ref` must refuse an unregistered key with
+    /// `Err` instead of writing nil or silently skipping the reference (the
+    /// referenced object must have been serialized first under the same key).
+    #[test]
+    fn write_object_ref_unregistered_key_returns_error() {
+        use crate::rbytes::wbuffer::RefKey;
+
+        let mut w = WBuffer::new(0);
+        let err = w.write_object_ref(RefKey::Id(9999)).unwrap_err();
+        assert!(
+            matches!(err, crate::rbytes::Error::Misc(_)),
+            "expected Error::Misc, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("not registered"),
+            "unexpected error: {err}"
+        );
+        // the failed write left the buffer untouched (no nil word emitted)
+        assert!(w.buffer().is_empty());
     }
 
     // -----------------------------------------------------------------

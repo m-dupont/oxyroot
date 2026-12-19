@@ -33,7 +33,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `T*` (variable-length C array) | `Slice<T>` | — |
 | `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
 | Custom struct (`splitlevel = 0`) | `Branch::get_basket(closure)` | `#[derive(Marshaler)]` (incl. nested structs, `[Inner; N]`, `Vec<Inner>`) |
-| Custom struct, split (columnar, `splitlevel >= 1`) | `tree.branch("child")` (per-field leaf branches) | `WriterTree::new_branch_with_split` (primitives, `[T; N]`, `String`, 1D `Vec<T>`, nested custom structs incl. `[Inner; N]` arrays) |
+| Custom struct, split (columnar, `splitlevel >= 1`) | `tree.branch("child")` (per-field leaf branches) | `WriterTree::new_branch_with_split` (primitives, `[T; N]`, `String`, 1D `Vec<T>`, nested custom structs incl. `[Inner; N]` arrays, `Vec<Inner>` split into `kSTLNode` + `kSTLMemberNode` at `splitlevel >= 2`) |
 
 ### Compression (`Compression` / `RootFile::set_compression`)
 

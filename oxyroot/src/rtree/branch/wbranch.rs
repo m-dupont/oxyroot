@@ -1,4 +1,4 @@
-use crate::rbytes::wbuffer::WBuffer;
+use crate::rbytes::wbuffer::{RefKey, WBuffer};
 use crate::rbytes::{MarshallerKind, RVersioner};
 use crate::rdict::streamers::make_all_streamer_infos_for_marshaler_type;
 use crate::rdict::streamers::make_streamer_for_marshaler_type;
@@ -115,6 +115,15 @@ pub struct WBranch<'a> {
 impl WBranch<'_> {
     pub fn branch(&self) -> &Branch {
         &self.branch
+    }
+
+    /// Mutable access to the [`TBranchElement`] backing this branch, or
+    /// `None` when it is a plain [`TBranch`] (Lot 7c-2 split `Vec<Inner>`
+    /// writing): every split child of a custom struct is a `TBranchElement`,
+    /// so the split writer syncs the ROOT `fMaximum` of a `kSTLNode` /
+    /// `kSTLMemberNode` column through this accessor.
+    pub(crate) fn branch_mut_element(&mut self) -> Option<&mut TBranchElement> {
+        self.branch.tbranch_element_mut()
     }
 }
 
@@ -381,6 +390,94 @@ impl<'a> WBranch<'a> {
 
         self.basket.as_mut().unwrap().update(sz_old as i64)?;
         self.finish_split_field_write(n, split, file, seek_pdir)
+    }
+
+    /// Write the `kSTLNode` element-count entry of a split `Vec<Inner>`
+    /// column (Lot 7c-2): the bare big-endian `i32` element count of this
+    /// entry, through the same split-child basket machinery as
+    /// [`write_split_field_path`](#method.write_split_field_path).
+    ///
+    /// `count` is the element count the caller already marshaled for its
+    /// `fMaximum` bookkeeping, so the value written and the maximum tracked
+    /// come from a single source of truth.
+    pub(crate) fn write_split_stl_len(
+        &mut self,
+        count: usize,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32> {
+        if self.basket.is_none() {
+            let key = self.split_child_basket_key(split, file, seek_pdir);
+            let offset_len = self.branch.tbranch().entry_offset_len;
+            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
+        }
+
+        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
+        let (_n_elems, written) = self
+            .basket
+            .as_mut()
+            .unwrap()
+            .wbuf
+            .write_stl_vec_len(count)
+            .map_err(crate::riofs::Error::Rbytes)?;
+
+        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+        self.finish_split_field_write(written as i32, split, file, seek_pdir)
+    }
+
+    /// Write one `kSTLMemberNode` column entry of a split `Vec<Inner>`
+    /// column (Lot 7c-2): the values of a single element field across the
+    /// WHOLE entry's vector, marshaled by
+    /// [`Marshaler::marshal_vec_element_field`](crate::Marshaler::marshal_vec_element_field).
+    ///
+    /// A primitive or `[T; N]`-of-primitives column writes ZERO bytes when the
+    /// vector is empty; a `String` column always writes its
+    /// `TStreamerSTLstring` header. Either way the entry offset is recorded
+    /// and the entry counters bumped, so a 0-byte entry stays readable through
+    /// the basket offset table (`entry_offset_len = 1000` on every split
+    /// column).
+    pub(crate) fn write_split_stl_member<T>(
+        &mut self,
+        vec_path: &[usize],
+        item: &T,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32>
+    where
+        T: Marshaler + Sized,
+    {
+        if self.basket.is_none() {
+            let key = self.split_child_basket_key(split, file, seek_pdir);
+            let offset_len = self.branch.tbranch().entry_offset_len;
+            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
+        }
+
+        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
+        let n = item
+            .marshal_vec_element_field(
+                vec_path,
+                self.split_member_idx(),
+                &mut self.basket.as_mut().unwrap().wbuf,
+            )
+            .map_err(crate::riofs::Error::Rbytes)? as i32;
+
+        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+        self.finish_split_field_write(n, split, file, seek_pdir)
+    }
+
+    /// The element-struct field index of a `kSTLMemberNode` column, read from
+    /// the branch's own ROOT `fID` (Lot 7c-2): the split writer sets it to
+    /// the 0-based field index of the element field inside the element
+    /// struct, which is exactly the index
+    /// [`Marshaler::marshal_slice_field`](crate::Marshaler::marshal_slice_field)
+    /// expects.
+    fn split_member_idx(&self) -> usize {
+        self.branch
+            .tbranch_element()
+            .map(|el| el.element_id())
+            .unwrap_or(0) as usize
     }
 
     /// Post-write bookkeeping of [`write_split_field_path`]: entry counters,
@@ -700,7 +797,7 @@ impl<'a> WBranchOrSplit<'a> {
     /// writing): the `TTree::fLeaves` array must carry every child leaf at the
     /// same address as the child branch's own `fLeaves` entry, so ROOT's
     /// reference table deduplicates them. Unsplit branches contribute nothing.
-    pub(crate) fn collect_split_child_leaves(&self) -> Vec<(&Leaf, usize)> {
+    pub(crate) fn collect_split_child_leaves(&self) -> Vec<(&Leaf, RefKey)> {
         match self {
             WBranchOrSplit::Unsplit(_) => Vec::new(),
             WBranchOrSplit::Split(ws) => ws.child_leaf_addresses(),
@@ -789,7 +886,7 @@ impl Debug for WSplitBranch<'_> {
     }
 }
 
-impl WSplitBranch<'_> {
+impl<'a> WSplitBranch<'a> {
     pub(crate) fn branch(&self) -> &Branch {
         &self.branch
     }
@@ -800,36 +897,50 @@ impl WSplitBranch<'_> {
         &self.children
     }
 
-    /// The child leaves of the parent with the `RefKey::Ptr` addresses used
-    /// when serializing the child branches themselves, so the `TTree::fLeaves`
+    /// Mutable access to the split children (Lot 7c-2): used by the unit tests
+    /// to drive the `max_len` bookkeeping and the `fMaximum` sync of a
+    /// `SplitChild::StlVec` without writing an entry. The returned slice keeps
+    /// the writer's item lifetime `'a` (mutable references are invariant, so
+    /// the lifetime must be named explicitly rather than elided).
+    #[cfg(test)]
+    pub(crate) fn children_mut(&mut self) -> &mut [SplitChild<'a>] {
+        &mut self.children
+    }
+
+    /// The child leaves of the parent with the `RefKey` used when
+    /// serializing the child branches themselves, so the `TTree::fLeaves`
     /// array and each child `TBranchElement::fLeaves` share the same reference
-    /// keys and ROOT's reference table deduplicates them. The addresses are
-    /// the ones of the leaf objects attached in the parent `fBranches`
+    /// keys and ROOT's reference table deduplicates them. The keys are the
+    /// ones of the leaf objects attached in the parent `fBranches`
     /// ([`attach_children`](#method.attach_children)), the same objects the
-    /// child branches serialize in their own `fLeaves`.
+    /// child branches serialize in their own `fLeaves`: the `RefKey::Ptr`
+    /// heap address of the leaf for every leaf, including the `kSTLNode`
+    /// count leaf of a split `Vec<Inner>` hierarchy (Lot 7c-2: the count
+    /// leaf is serialized INLINE in its branch's own `fLeaves`, so it
+    /// carries the same `RefKey::Ptr` address key as any other leaf).
     ///
     /// Lot 7c-1: the walk is RECURSIVE through the `kObjectNode` groups —
     /// every terminal leaf branch of the hierarchy contributes one entry
     /// (a `kObjectNode` carries no leaf of its own and is NOT part of
     /// `TTree::fLeaves`, ROOT 6.40.06 probe: `tree->GetListOfLeaves()`).
-    pub(crate) fn child_leaf_addresses(&self) -> Vec<(&Leaf, usize)> {
+    pub(crate) fn child_leaf_addresses(&self) -> Vec<(&Leaf, RefKey)> {
         collect_branch_leaves(&self.branch, true)
     }
 }
 
 /// Recursively collect the leaves of a split branch hierarchy for the
-/// `TTree::fLeaves` array, with the `RefKey::Ptr` addresses used when
-/// serializing each branch: the placeholder leaf of a top-level split parent
+/// `TTree::fLeaves` array, with the `RefKey` used when serializing each
+/// branch: the placeholder leaf of a top-level split parent
 /// (`with_placeholder = true`, the parent is the tree entry) and every
 /// terminal leaf branch. A `kObjectNode` sub-branch (`fType = 2`) carries no
 /// leaf of its own and contributes nothing (ROOT `TTree::GetListOfLeaves`
 /// walks the branch hierarchy and collects every leaf; the probe confirms
 /// the `kObjectNode` itself is not in the tree leaf list).
-fn collect_branch_leaves(branch: &Branch, with_placeholder: bool) -> Vec<(&Leaf, usize)> {
+fn collect_branch_leaves(branch: &Branch, with_placeholder: bool) -> Vec<(&Leaf, RefKey)> {
     let mut out = Vec::new();
     if with_placeholder {
         for leaf in branch.tbranch().leaves.iter() {
-            out.push((leaf, leaf_ptr(leaf)));
+            out.push((leaf, leaf_key(leaf)));
         }
     }
     for child in branch.branches() {
@@ -838,7 +949,7 @@ fn collect_branch_leaves(branch: &Branch, with_placeholder: bool) -> Vec<(&Leaf,
         // and only contributes its recursive children (ROOT
         // `TTree::GetListOfLeaves` walks the whole hierarchy).
         for leaf in child.tbranch().leaves.iter() {
-            out.push((leaf, leaf_ptr(leaf)));
+            out.push((leaf, leaf_key(leaf)));
         }
         out.extend(collect_branch_leaves(child, false));
     }
@@ -884,8 +995,11 @@ fn split_child_name(dot_prefix: &str, f: &crate::rbytes::StructField) -> String 
 ///   (`fStreamerType = 82` `kOffsetL + kAny`, `fSplitLevel = 0`, leaf
 ///   `fLen = N` / `fLeafType = 82`), never split (probe);
 /// * a `String`, 1D `Vec<T>` (primitive elements) or `[T; N]`-primitive field
-///   is a leaf child (Lot 7a/7b); a nested field whose struct carries a
-///   `Vec<Inner>` at any depth is rejected with `Err` (Lot 7c-2).
+///   is a leaf child (Lot 7a/7b); a `Vec<Inner>` field is split into a
+///   `kSTLNode` + `kSTLMemberNode` hierarchy when the remaining split level
+///   is `>= 2` and kept a single unsplit leaf at level 1 (Lot 7c-2). A
+///   `Vec<Inner>` whose ELEMENT struct carries a field ROOT cannot split is
+///   rejected with `Err`.
 ///
 /// The `children` vector is filled in field order; `path` is the FULL field
 /// path of the fields relative to the TOP struct item (a `kObjectNode`
@@ -908,14 +1022,72 @@ fn build_split_children<'a>(
         let child_name = split_child_name(dot_prefix, f);
         if let Some(nested) = &f.nested {
             if f.vec.is_some() {
-                // Unreachable from the derive (a `Vec<Inner>` field carries
-                // no `nested` descriptor), defensive against manual
-                // descriptors: Lot 7c-2 territory.
-                return Err(crate::Error::Format(format!(
-                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a \
-                     std::vector of nested structs, which split writing does not support yet",
-                    f.name, class_name
-                )));
+                // `Vec<Inner>` field (Lot 7c-2): the derive sets BOTH the
+                // `vec` collection descriptor and the `nested` struct
+                // descriptor on such a field (the streamer builder dispatches
+                // on the `vec` arm, so the `TStreamerSTL` `vector<Inner>`
+                // element wins).
+                //
+                // The depth rule (ROOT 6.40.06 probe): at a REMAINING split
+                // level of 1 the vector stays a SINGLE unsplit leaf (the whole
+                // `std::vector<Inner>` is one class-buffer frame per entry,
+                // marshaled through `marshal_field_path` ->
+                // `write_struct_vec_nested_member`); at a remaining level of
+                // 2 or more it splits into a `kSTLNode` count branch plus one
+                // `kSTLMemberNode` column branch per splittable element field.
+                if parent_level > 1 {
+                    build_stl_vec_child(
+                        &StlVecNames {
+                            stl_name: &child_name,
+                            // A top-level field: the path is just its index.
+                            path: vec![idx],
+                        },
+                        idx,
+                        nested,
+                        &SplitCtx {
+                            class_name,
+                            chksum,
+                            clsver,
+                            child_level,
+                            dot_prefix,
+                        },
+                        tree,
+                        children,
+                        parent_level,
+                    )?;
+                } else {
+                    // Remaining split level <= 1: single unsplit leaf.
+                    let stype = match field_streamer_type(streamer, idx) {
+                        Some(stype) => stype,
+                        None => {
+                            return Err(crate::Error::Format(format!(
+                                "WriterTree::new_branch_with_split: field '{}' of struct '{}' \
+                                 has no resolvable streamer element type",
+                                f.name, class_name
+                            )));
+                        }
+                    };
+                    let child = build_leaf_child(
+                        &child_name,
+                        f,
+                        SplitLeafCtx { idx, streamer },
+                        stype,
+                        class_name,
+                        &SplitCtx {
+                            class_name,
+                            chksum,
+                            clsver,
+                            child_level,
+                            dot_prefix,
+                        },
+                        tree,
+                    )?;
+                    children.push(SplitChild::Leaf {
+                        path: vec![idx],
+                        child: Box::new(child),
+                    });
+                }
+                continue;
             }
             if f.array_len.is_some() {
                 // `[Inner; N]` fixed array of a nested struct: the derive
@@ -961,8 +1133,10 @@ fn build_split_children<'a>(
                 });
                 continue;
             }
-            // Nested struct field: validate its own fields recursively first
-            // (a `Vec<Inner>` at any depth is rejected, Lot 7c-2).
+            // Nested struct field: validate its own fields recursively first.
+            // A `Vec<Inner>` field is split (Lot 7c-2), so what this rejects
+            // is a `Vec<Inner>` whose ELEMENT struct carries a field ROOT
+            // cannot split inside a `kSTLMemberNode` column.
             validate_nested_fields(nested.fields, nested.class_name)?;
             if parent_level > 1 {
                 // Nested struct field of a struct split at level > 1: split
@@ -1054,7 +1228,9 @@ fn build_split_children<'a>(
 /// class version, the `kObjectNode`'s own element class as `fParentName` —
 /// ROOT reference: `mid.mid_id` parentname=Mid7c, elided `mid.inner.*`
 /// parentname=Mid7c); a `[Inner; N]` field is a single unsplit leaf child. A
-/// `Vec<Inner>` field at any depth is rejected with `Err` (Lot 7c-2).
+/// `Vec<Inner>` field is split into a `kSTLNode` + `kSTLMemberNode` hierarchy
+/// at this depth (Lot 7c-2), with its full path relative to the TOP struct
+/// item; an ELEMENT field ROOT cannot split is rejected with `Err`.
 ///
 /// `base_path` is the FULL field path of the unrolled struct relative to the
 /// TOP struct item (the `kObjectNode`'s own field index): every leaf child
@@ -1081,14 +1257,38 @@ fn unroll_group_fields<'a>(
         path.push(idx);
         if let Some(nested) = &f.nested {
             if f.vec.is_some() {
-                // Unreachable from the derive (a `Vec<Inner>` field carries
-                // no `nested` descriptor), defensive against manual
-                // descriptors: Lot 7c-2 territory.
-                return Err(crate::Error::Format(format!(
-                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a \
-                     std::vector of nested structs, which split writing does not support yet",
-                    f.name, class_name
-                )));
+                // `Vec<Inner>` field of a struct unrolled inside a
+                // `kObjectNode` (Lot 7c-2). The derive sets BOTH the `vec`
+                // collection descriptor and the `nested` struct descriptor on
+                // such a field, so this arm IS reachable (the streamer
+                // builder dispatches on the `vec` arm).
+                //
+                // The Ground Truth probe splits a `Vec<Inner>` reached through
+                // a nested struct exactly like a top-level one: a `kSTLNode`
+                // count branch (`mid.sub_hits`, `evt_dot.mid.sub_hits`) plus
+                // one `kSTLMemberNode` column per splittable element field.
+                build_stl_vec_child(
+                    &StlVecNames {
+                        stl_name: &child_name,
+                        // The FULL path of the `Vec<Inner>` relative to the
+                        // TOP struct item is `path` itself (already built as
+                        // `base_path ++ [idx]` by the group unrolling).
+                        path: path.clone(),
+                    },
+                    idx,
+                    nested,
+                    &level_ctx,
+                    tree,
+                    children,
+                    // Inside a `kObjectNode` the unroll runs with
+                    // `child_level = 0`, but a split `std::vector` still needs
+                    // a non-zero level to trigger the `kSTLNode` hierarchy:
+                    // ROOT splits it whenever the field is reached through a
+                    // branch built at splitlevel > 1. The `kSTLNode` carries
+                    // `parent_level - 1` like every other split child.
+                    2,
+                )?;
+                continue;
             }
             if f.array_len.is_some() {
                 // `[Inner; N]` fixed array: single unsplit leaf child
@@ -1181,27 +1381,387 @@ fn unroll_group_fields<'a>(
     Ok(())
 }
 
+/// Naming metadata of a split `Vec<Inner>` hierarchy (Lot 7c-2): the branch
+/// name of the `kSTLNode`, the leaf name ROOT gives it (`"<name>_"`) and the
+/// full field path of the `Vec<Inner>` relative to the TOP struct item.
+struct StlVecNames<'b> {
+    /// Branch name of the `kSTLNode` (`"<stl>"`, dot-prefixed under a
+    /// trailing-dot parent: `evt_dot.hits`, `mid.sub_hits`).
+    stl_name: &'b str,
+    /// FULL field path of the `Vec<Inner>` relative to the TOP struct item.
+    path: Vec<usize>,
+}
+
+/// Build the split `std::vector<Inner>` hierarchy of a `Vec<Inner>` field
+/// (Lot 7c-2): a `kSTLNode` count branch (`TBranchElement` `fType = 4`,
+/// `fStreamerType = 300`, `fSplitLevel = parent_level - 1`,
+/// `fEntryOffsetLen = 1000`, one leaf `"<name>_"`) plus one `kSTLMemberNode`
+/// column branch (`fType = 41`, `fSplitLevel = 0`) per splittable element
+/// field of `Inner`.
+///
+/// ROOT 6.40.06 wire metadata (probe-verified, see the Lot 7c-2 ground
+/// truth):
+///
+/// - `kSTLNode`: `fClassName` / `fParentName` / `fCheckSum` / `fClassVersion`
+///   are the ENCLOSING struct's, `fID` the 0-based field index in the
+///   enclosing struct, `title` `"<name>_"`, one `TLeafElement` named and
+///   titled `"<name>_"` with `fLen = 1`, `fLenType = 0`, `fType = 300` and
+///   `fMaximum` = the largest `vec.len()` seen. Its basket payload is the bare
+///   big-endian `i32` element count of each entry.
+/// - `kSTLMemberNode`: `fClassName` / `fParentName` / `fCheckSum` /
+///   `fClassVersion` are the ELEMENT struct's (`Inner`), `fID` the 0-based
+///   field index in `Inner`, `fStreamerType` the `TStreamerElement::GetType()`
+///   of that element field, branch name `"<stl>.<field>"` (with the `[N]`
+///   suffix for a `[T; N]` field), leaf name `"<stl>.<field>"` WITHOUT the
+///   `[N]` and leaf title `"<field>[<stl>_]"`, `fLen` 1 (or `N`), `fLenType`
+///   the element size (0 for a `String`), and the SAME `fMaximum` as the
+///   owning `kSTLNode`.
+fn build_stl_vec_child<'a>(
+    names: &StlVecNames<'_>,
+    idx: usize,
+    nested: &crate::rbytes::NestedStructInfo,
+    ctx: &SplitCtx<'_>,
+    tree: &mut WriterTree<'a>,
+    children: &mut Vec<SplitChild<'a>>,
+    parent_level: i32,
+) -> crate::Result<()> {
+    let child_name = names.stl_name;
+    let class_name = ctx.class_name;
+    let chksum = ctx.chksum;
+    let clsver = ctx.clsver;
+
+    // Validate the element struct's fields FIRST: only the kinds ROOT splits
+    // inside a `kSTLMemberNode` column are supported.
+    validate_stl_element_fields(nested)?;
+
+    // The element struct's own `TStreamerInfo` records (the top-level
+    // registration already collected every nested level, this is idempotent);
+    // the columns carry the ELEMENT class's checksum / class version.
+    let inner_infos =
+        crate::rdict::streamers::make_struct_streamer_infos(nested.class_name, nested.fields)
+            .map_err(|e| crate::Error::Format(e.to_string()))?;
+    for si in &inner_infos.1 {
+        tree.add_streamer(si.clone());
+    }
+    let inner_streamer = inner_infos.0.clone();
+    let (inner_chksum, inner_clsver) = (inner_streamer.chksum(), inner_streamer.clsver());
+
+    // Lot 7c-2 split `Vec<Inner>` back-references: ROOT's `fBranchCount`
+    // (`TBranchElement.h:83`) and `fLeafCount` (`TLeaf.h:80`) are PERSISTENT
+    // fields, streamed by `TBranchElement::Streamer` / `TLeaf::Streamer` and
+    // reconstructed by ROOT ONLY on the write side (`BuildTitle` ->
+    // `SetBranchCount` / `SetLeafCount`, TBranchElement.cxx:1222, :5603) —
+    // never on the read path. `TBranchElement::GetCollectionProxy`
+    // dereferences `fBranchCount` without a null check for `fType == 41`
+    // (TBranchElement.cxx:2645-2647), so a nil slot on a `kSTLMemberNode`
+    // column SIGSEGVs ROOT's reader. The two synthetic keys below register
+    // the `kSTLNode` branch and its count leaf under clone-safe
+    // `RefKey::Id`s (a raw heap address would not survive the
+    // `attach_children` clones) so the back-reference words emitted by the
+    // member columns resolve through the `WBuffer` reference table.
+    let branch_id =
+        crate::rdict::streamers::db::ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let stl_branch_key = RefKey::Id(branch_id);
+
+    // --- the `kSTLNode` count branch ---------------------------------------
+    // ROOT names the STL node's own leaf `"<name>_"` (the trailing underscore
+    // disambiguates the count leaf from the member column leaves).
+    let stl_leaf_name = format!("{child_name}_");
+    let mut ctbranch = TBranch::new(child_name.to_string());
+    ctbranch.iobits = tree.iobits();
+    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
+    ctbranch.basket_entry.push(0);
+    // ROOT `Unroll` propagation: a split child of a split parent carries
+    // `parent_level - 1` (probe: `hits` sl = 98 at parent 99).
+    ctbranch.split_level = parent_level - 1;
+    ctbranch.entry_offset_len = 1000;
+    ctbranch.named.title = format!("{child_name}_");
+    // The STL node's own leaf: `fLen = 1`, `fLenType = 0`, `fID` = the field
+    // index in the enclosing struct, `fType = 300` (`kSTL`).
+    let mut stl_leaf = Leaf::Element(LeafElement::new(
+        TLeaf::default()
+            .with_name(stl_leaf_name.clone())
+            .with_title(stl_leaf_name.clone())
+            .with_len(1)
+            .with_etype(0),
+    ));
+    match &mut stl_leaf {
+        Leaf::Element(le) => {
+            le.set_id(idx as i32);
+            le.set_ltype(300);
+        }
+        _ => {
+            return Err(crate::Error::Format(format!(
+                "WriterTree::new_branch_with_split: internal error building the \
+                 kSTLNode leaf of '{}'",
+                child_name
+            )));
+        }
+    }
+    // The count leaf is serialized INLINE in this branch's own `fLeaves`
+    // (Lot 7c-2): ROOT reconstructs a split `std::vector`'s counter leaf from
+    // the branch itself on the read path, and oxyroot's reader needs the leaf
+    // present there to project the count baskets. The member columns'
+    // `fLeafCount` slots stay nil (ROOT `TLeaf::GetLeafCounter` rebuilds them
+    // from the tree's leaf list).
+    ctbranch.leaves.push(stl_leaf);
+
+    let mut cbranch = TBranchElement::new(class_name.to_string(), ctbranch);
+    cbranch.set_branch_element_type(4); // kSTLNode
+    cbranch.set_split_streamer_meta(idx as i32, 300); // kSTL
+    cbranch.set_parent_class_name(class_name);
+    cbranch.set_class_metadata(chksum, clsver);
+    // Lot 7c-2 ROOT `fClonesName` parity: ROOT writes the ELEMENT struct class
+    // name on a `kSTLNode` counter branch (ROOT 6.40.06 reference file: the
+    // `hits` counter branch carries `clonesName = "HitR"`). ROOT's read path
+    // builds the emulated-collection fallback `vector<%s>` from `fClonesName`
+    // (`TBranchElement::GetCollectionProxy`, root-6.40.06
+    // `TBranchElement.cxx:2629`); an empty name makes ROOT look up `vector<>`,
+    // find no `TClass`, and SIGSEGV dereferencing the null pointer. The member
+    // columns (`kSTLMemberNode`) keep the empty string ROOT writes there.
+    cbranch.set_clones_name(nested.class_name);
+    // The `kSTLNode` branch itself is serialized inline under `stl_branch_key`
+    // (first entry of the parent `fBranches`); every member column's
+    // `fBranchCount` slot back-references it through that key.
+    cbranch.set_self_ref_key(stl_branch_key);
+    let count_branch = WBranch::new_split_child(Branch::Element(cbranch));
+
+    // --- the `kSTLMemberNode` column branches ------------------------------
+    let mut members: Vec<(usize, WBranch<'a>)> = Vec::with_capacity(nested.fields.len());
+    for (m_idx, mf) in nested.fields.iter().enumerate() {
+        if !is_splittable_stl_element_field(mf) {
+            continue;
+        }
+        let stype = match field_streamer_type(&inner_streamer, m_idx) {
+            Some(stype) => stype,
+            None => {
+                return Err(crate::Error::Format(format!(
+                    "WriterTree::new_branch_with_split: element field '{}' of struct '{}' \
+                     has no resolvable streamer element type",
+                    mf.name, nested.class_name
+                )));
+            }
+        };
+        // Branch name `"<stl>.<field>"` WITH the `[N]` suffix for a `[T; N]`
+        // field (probe: `hits.pos[2]`); leaf name WITHOUT it (ROOT strips the
+        // array dimension from the leaf name and keeps the bare field name in
+        // the title: `pos[hits_]`). `mf.name` is the bare field name, so the
+        // `[N]` suffix goes on the BRANCH name only.
+        let member_branch_name = match mf.array_len {
+            Some(n) => format!("{child_name}.{}[{}]", mf.name, n),
+            None => format!("{child_name}.{}", mf.name),
+        };
+        let bare_leaf_name = format!("{child_name}.{}", mf.name);
+        let member = build_stl_member_branch(
+            &StlMemberNames {
+                branch_name: &member_branch_name,
+                leaf_name: &bare_leaf_name,
+                stl_leaf_name: &stl_leaf_name,
+            },
+            m_idx,
+            mf,
+            stype,
+            &StlMemberCtx {
+                inner_class: nested.class_name,
+                inner_chksum,
+                inner_clsver: inner_clsver as i16,
+                stl_branch_key,
+            },
+            tree,
+        )?;
+        members.push((m_idx, member));
+    }
+
+    children.push(SplitChild::StlVec {
+        // The FULL field path of the `Vec<Inner>` relative to the TOP struct
+        // item (the enclosing structs' field indices when reached through a
+        // `kObjectNode`, then this field's own index).
+        path: names.path.clone(),
+        count_branch: Box::new(count_branch),
+        members,
+        max_len: 0,
+    });
+    Ok(())
+}
+
+/// Per-column metadata threaded through [`build_stl_member_branch`] (Lot
+/// 7c-2): the element struct's ROOT class name, checksum and class version,
+/// shared by every `kSTLMemberNode` column of one split `Vec<Inner>`.
+struct StlMemberCtx<'b> {
+    /// ROOT class name of the element struct (`Inner`).
+    inner_class: &'b str,
+    /// `fCheckSum` of the element struct's `TStreamerInfo`.
+    inner_chksum: u32,
+    /// `fClassVersion` of the element struct's `TStreamerInfo`.
+    inner_clsver: i16,
+    /// Synthetic reference key of the owning `kSTLNode` branch (Lot 7c-2):
+    /// every `kSTLMemberNode` column back-references it through its
+    /// persistent `fBranchCount` slot.
+    stl_branch_key: RefKey,
+}
+
+/// Naming metadata of ONE `kSTLMemberNode` column of a split `Vec<Inner>`
+/// (Lot 7c-2): the branch name (`"<stl>.<field>"`, WITH the `[N]` suffix for
+/// a `[T; N]` field), the leaf name (the SAME name WITHOUT the `[N]`) and the
+/// owning `kSTLNode`'s leaf name (`"<stl>_"`, which the leaf title brackets).
+struct StlMemberNames<'b> {
+    /// Branch name of the column.
+    branch_name: &'b str,
+    /// Leaf name of the column (no `[N]` suffix).
+    leaf_name: &'b str,
+    /// Leaf name of the owning `kSTLNode` (`"<stl>_"`).
+    stl_leaf_name: &'b str,
+}
+
+/// Build ONE `kSTLMemberNode` column branch of a split `Vec<Inner>`
+/// (Lot 7c-2): `fType = 41`, `fSplitLevel = 0`, the ELEMENT struct's class
+/// metadata, branch name `"<stl>.<field>"` and leaf name / title
+/// `"<stl>.<bare>"` / `"<field>[<stl>_]"`.
+fn build_stl_member_branch<'a>(
+    mnames: &StlMemberNames<'_>,
+    m_idx: usize,
+    mf: &crate::rbytes::StructField,
+    stype: i32,
+    mctx: &StlMemberCtx<'_>,
+    tree: &mut WriterTree<'_>,
+) -> crate::Result<WBranch<'a>> {
+    let member_branch_name = mnames.branch_name;
+    let mut ctbranch = TBranch::new(member_branch_name.to_string());
+    ctbranch.iobits = tree.iobits();
+    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
+    ctbranch.basket_entry.push(0);
+    // A member column is a leaf of the element struct: `fSplitLevel = 0`.
+    ctbranch.split_level = 0;
+    // Variable-length column: ROOT keeps `fEntryOffsetLen = 1000` so the
+    // basket carries an offset table (a `String` column can write a
+    // multi-byte header even for an empty vector, and a primitive column can
+    // write ZERO bytes for one).
+    ctbranch.entry_offset_len = 1000;
+    ctbranch.named.title = member_branch_name.to_string();
+
+    let len = match mf.array_len {
+        Some(n) => n as i32,
+        None => 1,
+    };
+    let is_string = mf.root_type == "string" || mf.root_type == "std::string";
+    // The leaf title `"<field>[<stl>_]"` (Ground Truth: `det[hits_]`,
+    // `pos[hits_]`, `tag[evt_dot.mid.sub_hits_]`) — the bare field name
+    // WITHOUT the `[N]` suffix, plus the STL node's leaf name in brackets.
+    let leaf_title = format!("{}[{}]", mf.name, mnames.stl_leaf_name);
+    let tleaf = TLeaf::default()
+        .with_name(mnames.leaf_name.to_string())
+        .with_title(leaf_title)
+        .with_len(len)
+        .with_etype(if is_string {
+            0
+        } else {
+            field_element_size(mf.root_type)
+        });
+    let mut leaf = Leaf::Element(LeafElement::new(tleaf));
+    match &mut leaf {
+        Leaf::Element(le) => {
+            le.set_id(m_idx as i32);
+            le.set_ltype(stype);
+        }
+        _ => {
+            return Err(crate::Error::Format(format!(
+                "WriterTree::new_branch_with_split: internal error building the \
+                 kSTLMemberNode leaf of '{}'",
+                member_branch_name
+            )));
+        }
+    }
+    // The member column's `fLeafCount` slot stays nil (Lot 7c-2): ROOT's
+    // `TLeaf::GetLeafCounter` rebuilds the counter leaf from the tree's leaf
+    // list on the read path (`TLeaf.cxx:248`), so nothing has to be persisted
+    // here — and a nil slot keeps oxyroot's reader from chasing a
+    // back-reference word it cannot resolve.
+    ctbranch.leaves.push(leaf);
+
+    let mut cbranch = TBranchElement::new(mctx.inner_class.to_string(), ctbranch);
+    cbranch.set_branch_element_type(41); // kSTLMemberNode
+    cbranch.set_split_streamer_meta(m_idx as i32, stype);
+    cbranch.set_parent_class_name(mctx.inner_class);
+    cbranch.set_class_metadata(mctx.inner_chksum, mctx.inner_clsver);
+    // Lot 7c-2 split `Vec<Inner>` back-reference: the persistent
+    // `fBranchCount` slot of a `kSTLMemberNode` branch points at the
+    // `kSTLNode` branch (ROOT `TBranchElement::SetBranchCount`,
+    // TBranchElement.cxx:5603, reached from `BuildTitle` :1222), serialized
+    // earlier under the clone-safe synthetic key; `TBranchElement::marshal`
+    // emits the bare 4-byte reference word instead of nil.
+    cbranch.set_branch_count_ref(mctx.stl_branch_key);
+
+    Ok(WBranch::new_split_child(Branch::Element(cbranch)))
+}
+
+/// Whether an element field of a split `Vec<Inner>` can be written as a
+/// `kSTLMemberNode` column (Lot 7c-2): a primitive scalar, a `[T; N]` of
+/// primitives or a `String`. ROOT writes any other element kind (a nested
+/// struct, a `[Sub; N]` array or a `Vec<T>`) as an opaque object inside the
+/// member node, which oxyroot does not emit yet.
+fn is_splittable_stl_element_field(f: &crate::rbytes::StructField) -> bool {
+    if f.vec.is_some() || f.nested.is_some() {
+        return false;
+    }
+    if f.root_type == "string" || f.root_type == "std::string" {
+        return true;
+    }
+    match f.array_len {
+        // A `[T; N]` of primitives is splittable; a `[Sub; N]` of structs is
+        // not (it would carry a `nested` descriptor, filtered above).
+        Some(_) => crate::rdict::streamers::basic_type_info(f.root_type).is_some(),
+        None => crate::rdict::streamers::basic_type_info(f.root_type).is_some(),
+    }
+}
+
+/// Validate the element struct of a split `Vec<Inner>` (Lot 7c-2): every
+/// field must be a primitive scalar, a `[T; N]` of primitives or a `String`.
+/// A nested struct, a `[Sub; N]` array of structs or a `Vec<T>` inside
+/// `Inner` is rejected with `Err(crate::Error::Format(_))` rather than
+/// emitting unverified wire bytes.
+fn validate_stl_element_fields(nested: &crate::rbytes::NestedStructInfo) -> crate::Result<()> {
+    for f in nested.fields {
+        if !is_splittable_stl_element_field(f) {
+            return Err(crate::Error::Format(format!(
+                "WriterTree::new_branch_with_split: field '{}' of element struct '{}' is a \
+                 std::vector, a nested struct or a fixed array of nested structs, which split \
+                 `Vec<Inner>` writing does not support (only primitive scalars, [T; N] of \
+                 primitives and std::string element fields are supported)",
+                f.name, nested.class_name
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Recursively validate the fields of a nested struct type reachable from a
 /// split branch: every field must be a supported leaf kind (primitive
 /// scalar, `String`, 1D `Vec<T>`-primitive, `[T; N]`-primitive) or a nested
-/// struct / `[Inner; N]` field (validated recursively). A `Vec<Inner>`
-/// field — at any depth — is rejected with `Err(crate::Error::Format(_))`
-/// (Lot 7c-2 territory).
+/// struct / `[Inner; N]` field (validated recursively).
+///
+/// A `Vec<Inner>` field (Lot 7c-2) is NO LONGER rejected here: the split
+/// writer builds a `kSTLNode` + `kSTLMemberNode` hierarchy for it at a
+/// remaining split level `>= 2` and keeps it a single unsplit leaf at level
+/// 1. What this validator still rejects is a `Vec<Inner>` whose ELEMENT
+///    struct carries a field ROOT cannot split inside a `kSTLMemberNode`
+///    column (a nested struct, a `[Sub; N]` of structs or a `Vec<T>`),
+///    checked by [`validate_stl_element_fields`] when the hierarchy is
+///    built.
 fn validate_nested_fields(
     fields: &[crate::rbytes::StructField],
     class_name: &str,
 ) -> crate::Result<()> {
     for f in fields {
         if f.vec.is_some() {
-            let inner_class =
-                f.vec.as_ref().and_then(|ve| ve.inner_class_name).is_some() || f.nested.is_some();
-            if inner_class {
-                return Err(crate::Error::Format(format!(
-                    "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a \
-                     std::vector of nested structs, which split writing does not support yet",
-                    f.name, class_name
-                )));
-            }
+            // A `Vec<T>` of primitives / `std::string` is a plain variable-length
+            // leaf child (Lot 7b); a `Vec<Inner>` of nested structs carries BOTH
+            // the `vec` and the `nested` descriptor and is split by
+            // `build_stl_vec_child` (Lot 7c-2). Either way there is nothing to
+            // recurse into from here: a primitive `Vec<T>` has no nested
+            // descriptor, and a `Vec<Inner>`'s element fields are validated by
+            // `validate_stl_element_fields` at build time.
             continue;
         }
         if let Some(nested) = &f.nested {
@@ -1299,7 +1859,8 @@ fn build_kobject_node<'a>(
     // Unroll the nested struct's fields into the `kObjectNode`'s children
     // (elided model: deeper nested structs unroll directly, see
     // `unroll_group_fields`). The fields are validated recursively first (a
-    // `Vec<Inner>` at any depth is rejected, Lot 7c-2). The unroll names the
+    // `Vec<Inner>` at any depth is split into a `kSTLNode` + `kSTLMemberNode`
+    // hierarchy by `unroll_group_fields`, Lot 7c-2). The unroll names the
     // sub-branches relative to the `kObjectNode`'s OWN name (`child_name`),
     // so ROOT's dot-prefixed full-path convention (`evt_dot.primary.det`) is
     // reproduced at every depth.
@@ -1542,35 +2103,39 @@ impl<'a> WSplitBranch<'a> {
             }
         };
 
-        // Split-struct validation (Lot 7b/7c-1): every field must be a
+        // Split-struct validation (Lot 7b/7c-1/7c-2): every field must be a
         // primitive scalar, a 1D fixed-size array of primitives, a
-        // `std::string`, a 1D `std::vector` of primitives / `std::string`,
-        // a nested custom struct (Lot 7c-1: split into a `kObjectNode`
+        // `std::string`, a 1D `std::vector` of primitives / `std::string`, a
+        // nested custom struct (Lot 7c-1: split into a `kObjectNode`
         // sub-hierarchy when the remaining split level exceeds 1, single
-        // unsplit leaf otherwise) or a `[Inner; N]` fixed array of a nested
-        // struct (single unsplit leaf at any split level). `Vec<Inner>`
-        // vectors of nested structs are still rejected (Lot 7c-2).
+        // unsplit leaf otherwise), a `[Inner; N]` fixed array of a nested
+        // struct (single unsplit leaf at any split level) or a `Vec<Inner>`
+        // of nested structs (Lot 7c-2: split into a `kSTLNode` +
+        // `kSTLMemberNode` hierarchy at a remaining level `>= 2`, single
+        // unsplit leaf at level 1).
+        //
+        // A `Vec<Inner>` element struct whose own fields ROOT cannot split
+        // inside a member node (nested struct, `[Sub; N]` of structs, `Vec<T>`)
+        // is rejected by `validate_stl_element_fields` when the hierarchy is
+        // built, NOT here, so this loop only rejects the genuinely
+        // unsupported shapes.
         for f in fields {
             if let Some(ve) = &f.vec {
-                // A 1D `Vec<T>` split child is only supported when the
-                // element type is a primitive or `std::string` (`ve.ctype`
-                // 61 `kObject` marks a `string` element): a vector of nested
-                // structs would need per-element object framing.
-                if ve.inner_class_name.is_some() {
-                    return Err(crate::Error::Format(format!(
-                        "WriterTree::new_branch_with_split: field '{}' of struct '{}' is a \
-                         std::vector of nested structs, which split writing does not support yet",
-                        f.name,
-                        U::class_name()
-                    )));
-                }
-                // A `Vec<T>` field is never a nested-struct field: guard
-                // against malformed manual descriptors.
-                if f.nested.is_some() {
+                // A 1D `Vec<T>` of primitives / `std::string` is a plain
+                // variable-length leaf child (Lot 7b). A `Vec<Inner>` of
+                // nested structs carries BOTH the `vec` collection descriptor
+                // and the `nested` struct descriptor (the derive emits both;
+                // the streamer builder dispatches on the `vec` arm) and is
+                // split by `build_stl_vec_child` (Lot 7c-2).
+                let is_vec_of_nested_structs = ve.inner_class_name.is_some() && f.nested.is_some();
+                if !is_vec_of_nested_structs && f.nested.is_some() {
+                    // A `Vec<T>` field with a `nested` descriptor but WITHOUT
+                    // `inner_class_name` is a malformed manual descriptor
+                    // (no element class to split into columns): reject it.
                     return Err(crate::Error::Format(format!(
                         "WriterTree::new_branch_with_split: field '{}' of struct '{}' carries \
-                         both a vector and a nested struct descriptor, which split writing \
-                         does not support",
+                         both a vector and a nested struct descriptor without an element class \
+                         name, which split writing does not support",
                         f.name,
                         U::class_name()
                     )));
@@ -1781,17 +2346,34 @@ fn split_child_branch(child: &SplitChild<'_>) -> Branch {
             b.set_branches(attached);
             b
         }
+        // A split `Vec<Inner>` (Lot 7c-2) yields ONE branch too: the
+        // `kSTLNode` count branch, with every `kSTLMemberNode` column attached
+        // into its OWN `fBranches` (ROOT `TBranchElement::Unroll` does the
+        // same for a split `std::vector`, so the members are sub-branches of
+        // the STL node and NOT siblings in the parent's `fBranches`).
+        SplitChild::StlVec {
+            count_branch,
+            members,
+            ..
+        } => {
+            let mut b = count_branch.branch().clone();
+            let attached: Vec<Branch> = members.iter().map(|(_, m)| m.branch().clone()).collect();
+            b.set_branches(attached);
+            b
+        }
     }
 }
 
 impl SplitChild<'_> {
     /// The serialized `Branch` of this child (a leaf branch writer for a
-    /// `Leaf` child, the `kObjectNode` branch itself for a `Group`).
+    /// `Leaf` child, the `kObjectNode` branch itself for a `Group`, the
+    /// `kSTLNode` count branch for a `StlVec`).
     #[cfg(test)]
     pub(crate) fn branch(&self) -> &Branch {
         match self {
             SplitChild::Leaf { child, .. } => child.branch(),
             SplitChild::Group { branch, .. } => branch,
+            SplitChild::StlVec { count_branch, .. } => count_branch.branch(),
         }
     }
 }
@@ -1850,6 +2432,17 @@ fn leaf_ptr(leaf: &Leaf) -> usize {
     std::ptr::from_ref(leaf) as usize
 }
 
+/// The `RefKey` a leaf is serialized under when building the `TTree::fLeaves`
+/// array and the `TBranch::fLeaves` arrays: the raw address key, matching the
+/// `RefKey::Ptr` `TBranch::marshal` and `WriterTree::marshal` use. Both walk
+/// the SAME post-`attach_children` clone objects, so the addresses agree and
+/// the `refs_p` reference table deduplicates the tree-level entries against
+/// the branch-level ones (Lot 7c-2: the `kSTLNode` count leaf is serialized
+/// inline in the kSTLNode's own `fLeaves`, no synthetic key needed).
+fn leaf_key(leaf: &Leaf) -> RefKey {
+    RefKey::Ptr(leaf_ptr(leaf))
+}
+
 // ---------------------------------------------------------------------------
 // Lot 7c-1: recursive split children (nested custom structs and
 // `[Inner; N]` fixed arrays)
@@ -1887,6 +2480,45 @@ pub(crate) enum SplitChild<'a> {
         /// a deep hierarchy would otherwise make the `Group` variant much
         /// larger than the `Leaf` variant).
         children: Box<[SplitChild<'a>]>,
+    },
+    /// Split `std::vector<Inner>` column hierarchy (Lot 7c-2): a ROOT
+    /// `kSTL` (`TStreamerSTL`) split parent branch (`TBranchElement`
+    /// `fType = 4`, `fStreamerType = 300`, `fSplitLevel = parent_level - 1`)
+    /// whose basket payload is the bare big-endian `i32` element count of
+    /// each entry, plus one `kSTLMemberNode` (`fType = 41`) child branch per
+    /// splittable element field, each carrying that field's values across the
+    /// whole entry's vector.
+    ///
+    /// This is the only `SplitChild` variant owning MORE THAN ONE branch:
+    /// [`split_child_branch`] attaches every member `Branch` into the
+    /// `kSTLNode`'s own `fBranches`, so the variant still yields exactly one
+    /// `Branch` to the parent's `fBranches` (ROOT's `TBranchElement::Unroll`
+    /// does the same for a split `std::vector`).
+    ///
+    /// Only emitted when the remaining split level is `>= 2`; at
+    /// `split_level = 1` a `Vec<Inner>` stays a single unsplit leaf
+    /// ([`SplitChild::Leaf`], marshaled through
+    /// `Marshaler::marshal_field_path` -> `write_struct_vec_nested_member`).
+    StlVec {
+        /// Full 0-based field path of the `Vec<Inner>` field, relative to the
+        /// TOP-level struct item (same convention as
+        /// [`SplitChild::Leaf::path`]): addressed by
+        /// `Marshaler::marshal_vec_len` / `marshal_vec_element_field`.
+        path: Vec<usize>,
+        /// The `kSTLNode` branch writer (its own basket holds the element
+        /// counts; boxed: `WBranch` is large).
+        count_branch: Box<WBranch<'a>>,
+        /// The `kSTLMemberNode` column writers, one per splittable element
+        /// field, in the element struct's declaration order. Each entry is
+        /// `(field index inside the element struct, branch writer)`.
+        members: Vec<(usize, WBranch<'a>)>,
+        /// Maximum `vec.len()` seen across every entry so far, propagated to
+        /// the ROOT `fMaximum` of the `kSTLNode` AND of every
+        /// `kSTLMemberNode` on flush (ROOT `TBranchElement::fMaximum` bounds
+        /// the container size its reader accepts:
+        /// `if ((n < 0) || (n > fMaximum)) Error(...)`). `0` when the vector
+        /// was never non-empty.
+        max_len: i32,
     },
 }
 
@@ -1966,19 +2598,48 @@ impl std::fmt::Debug for SplitChild<'_> {
                 .field("branch", branch)
                 .field("children", children)
                 .finish(),
+            SplitChild::StlVec {
+                path,
+                count_branch,
+                members,
+                max_len,
+            } => f
+                .debug_struct("SplitChild::StlVec")
+                .field("path", path)
+                .field("count_branch", count_branch)
+                .field("members", members)
+                .field("max_len", max_len)
+                .finish(),
         }
     }
 }
 
 impl<'a> SplitChild<'a> {
     /// Flush the baskets of this child at tree close (a `Group` recurses
-    /// into its children).
+    /// into its children, a `StlVec` flushes its count branch and every
+    /// member column after syncing the ROOT `fMaximum`).
     fn flush_child(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         match self {
             SplitChild::Leaf { child, .. } => child.flush_split_child(file),
             SplitChild::Group { children, .. } => {
                 for c in children.iter_mut() {
                     c.flush_child(file)?;
+                }
+                Ok(())
+            }
+            SplitChild::StlVec {
+                count_branch,
+                members,
+                max_len,
+                ..
+            } => {
+                sync_stl_max_len(count_branch, *max_len)?;
+                for (_, m) in members.iter_mut() {
+                    sync_stl_max_len(m, *max_len)?;
+                }
+                count_branch.flush_split_child(file)?;
+                for (_, m) in members.iter_mut() {
+                    m.flush_split_child(file)?;
                 }
                 Ok(())
             }
@@ -1993,7 +2654,36 @@ impl<'a> SplitChild<'a> {
             SplitChild::Group { children, .. } => {
                 children.first().map(|c| c.entries()).unwrap_or(0)
             }
+            // The `kSTLNode` count branch and every member column are filled
+            // once per entry, so they all carry the same entry count.
+            SplitChild::StlVec { count_branch, .. } => count_branch.branch().tbranch().entries,
         }
+    }
+}
+
+/// Propagate the maximum element count of a split `Vec<Inner>` column to the
+/// ROOT `fMaximum` of its `TBranchElement` (Lot 7c-2).
+///
+/// ROOT bounds the container size its read path accepts by `fMaximum`
+/// (`TBranchElement::ReadLeaves`: `if ((n < 0) || (n > fMaximum)) Error(...)`
+/// in root-6.40.06 `TBranchElement.cxx:4353`), and
+/// `TLeafElement::GetMaximum()` simply delegates to the owning branch
+/// (`TLeafElement.h:57`), so ONE write per branch covers both the branch and
+/// its leaf: `TLeaf` itself has no serialized `fMaximum` and
+/// `TLeaf::GetMaximum()` is hardcoded `return 0` (`TLeaf.h:137`).
+fn sync_stl_max_len(branch: &mut WBranch<'_>, max_len: i32) -> crate::riofs::Result<()> {
+    match branch.branch_mut_element() {
+        Some(el) => {
+            el.set_maximum(max_len);
+            Ok(())
+        }
+        None => Err(crate::riofs::Error::Rbytes(crate::rbytes::Error::Misc(
+            format!(
+                "WBranch: split Vec<Inner> column '{}' is not a TBranchElement, \
+                 cannot sync its ROOT fMaximum",
+                branch.branch().name()
+            ),
+        ))),
     }
 }
 
@@ -2038,6 +2728,42 @@ where
             let mut total = 0i32;
             for c in children.iter_mut() {
                 let n = write_split_child(0, c, item, &full_path, split, file, seek_pdir)?;
+                total += n;
+            }
+            Ok(total)
+        }
+        SplitChild::StlVec {
+            path,
+            count_branch,
+            members,
+            max_len,
+        } => {
+            // The `path` is the FULL field path of the `Vec<Inner>` field
+            // relative to the TOP struct item (the same convention as
+            // `SplitChild::Leaf::path`), so the count and the columns are
+            // marshaled through it directly instead of the growing `base`.
+            let (count, _) = item
+                .marshal_vec_len(path, &mut WBuffer::new(0))
+                .map_err(crate::riofs::Error::Rbytes)?;
+            // ROOT keeps `fMaximum` up to date while filling
+            // (`TBranchElement.cxx:1493`); the columns are synced on flush.
+            *max_len = (*max_len).max(i32::try_from(count).unwrap_or(i32::MAX));
+
+            let mut total = 0i32;
+            // 1. The `kSTLNode` element-count column: a bare big-endian `i32`
+            //    per entry, through the SAME split-child basket machinery as a
+            //    leaf child (`entry_offset_len = 1000`, so the basket keeps an
+            //    offset table; the count column always writes 4 bytes).
+            {
+                let n = count_branch.write_split_stl_len(count, split, file, seek_pdir)?;
+                total += n;
+            }
+            // 2. Every `kSTLMemberNode` column, in element field order. A
+            //    primitive column writes ZERO bytes when the vector is empty;
+            //    `write_split_stl_member` records the entry offset and bumps
+            //    the entry counters either way, so the basket stays readable.
+            for (_, m) in members.iter_mut() {
+                let n = m.write_split_stl_member(path, item, split, file, seek_pdir)?;
                 total += n;
             }
             Ok(total)
@@ -2360,13 +3086,20 @@ mod tests {
             .expect("nested struct field must be accepted at split_level 99");
     }
 
-    /// A `Vec<Inner>` (vector of nested structs) field must still be rejected
-    /// with `Err(crate::Error::Format(_))` at every depth and every
-    /// `split_level` (Lot 7c-2 territory), never a panic nor a silent
-    /// downgrade.
+    /// Lot 7c-2: a `Vec<Inner>` field is ACCEPTED at every `split_level` —
+    /// kept a single unsplit leaf at `split_level = 1`, split into a
+    /// `kSTLNode` + `kSTLMemberNode` hierarchy at `split_level >= 2` — and at
+    /// depth too (a nested struct whose own field is a `Vec<Inner>`), never a
+    /// panic nor a silent downgrade.
+    ///
+    /// This REPLACES the pre-Lot-7c-2 assertion that such a field was
+    /// rejected: the rejection is now scoped to an element struct whose own
+    /// fields ROOT cannot split inside a member node (see
+    /// `split_stl_vec_rejects_an_unsplittable_element_field` below), which is
+    /// the strict subset of the old behaviour that still holds.
     #[test]
     #[cfg(feature = "derive")]
-    fn split_validation_rejects_vec_of_nested_structs() {
+    fn split_validation_accepts_vec_of_nested_structs() {
         #[derive(Marshaler)]
         #[oxyroot(class_name = "InnerNV")]
         struct InnerNV {
@@ -2382,17 +3115,12 @@ mod tests {
 
         for split_level in [1, 2, 99] {
             let mut tree = WriterTree::new("t");
-            let err = tree
-                .new_branch_with_split("evt", std::iter::empty::<WithNestedVec>(), split_level)
-                .expect_err("vectors of nested structs must be rejected");
-            assert!(
-                matches!(err, crate::Error::Format(_)),
-                "expected crate::Error::Format, got {err:?}"
-            );
+            tree.new_branch_with_split("evt", std::iter::empty::<WithNestedVec>(), split_level)
+                .unwrap_or_else(|e| panic!("split_level {split_level}: {e:?}"));
         }
 
-        // Rejected at depth too: a nested struct whose own field is a
-        // `Vec<Inner>` (the rejection must propagate through the recursion).
+        // Accepted at depth too: a nested struct whose own field is a
+        // `Vec<Inner>`.
         #[derive(Marshaler)]
         #[oxyroot(class_name = "DeepVecHolder")]
         struct DeepVecHolder {
@@ -2401,14 +3129,130 @@ mod tests {
 
         for split_level in [1, 2, 99] {
             let mut tree = WriterTree::new("t");
+            tree.new_branch_with_split("evt", std::iter::empty::<DeepVecHolder>(), split_level)
+                .unwrap_or_else(|e| panic!("split_level {split_level}: {e:?}"));
+        }
+    }
+
+    /// Lot 7c-2: an element struct of a split `Vec<Inner>` whose own field
+    /// ROOT cannot write inside a `kSTLMemberNode` column (a nested struct, a
+    /// `[Sub; N]` of structs or a `Vec<T>`) must still be rejected with
+    /// `Err(crate::Error::Format(_))`, never a panic nor unverified wire
+    /// bytes.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_stl_vec_rejects_an_unsplittable_element_field() {
+        // (a) a nested struct inside `Inner`.
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "SubSub")]
+        struct SubSub {
+            y: i32,
+        }
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "InnerWithNested")]
+        struct InnerWithNested {
+            sub: SubSub,
+        }
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "HolderA")]
+        struct HolderA {
+            id: i32,
+            inners: Vec<InnerWithNested>,
+        }
+        for split_level in [2, 99] {
+            let mut tree = WriterTree::new("t");
             let err = tree
-                .new_branch_with_split("evt", std::iter::empty::<DeepVecHolder>(), split_level)
-                .expect_err("nested Vec<Inner> must be rejected at every depth");
+                .new_branch_with_split("evt", std::iter::empty::<HolderA>(), split_level)
+                .expect_err("a nested struct inside Inner must be rejected");
             assert!(
                 matches!(err, crate::Error::Format(_)),
                 "expected crate::Error::Format, got {err:?}"
             );
         }
+
+        // (b) a `Vec<T>` inside `Inner`.
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "InnerWithVec")]
+        struct InnerWithVec {
+            xs: Vec<i32>,
+        }
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "HolderB")]
+        struct HolderB {
+            id: i32,
+            inners: Vec<InnerWithVec>,
+        }
+        for split_level in [2, 99] {
+            let mut tree = WriterTree::new("t");
+            let err = tree
+                .new_branch_with_split("evt", std::iter::empty::<HolderB>(), split_level)
+                .expect_err("a Vec<T> inside Inner must be rejected");
+            assert!(
+                matches!(err, crate::Error::Format(_)),
+                "expected crate::Error::Format, got {err:?}"
+            );
+        }
+
+        // (c) a `[Sub; N]` inside `Inner`.
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "InnerWithArr")]
+        struct InnerWithArr {
+            subs: [SubSub; 2],
+        }
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "HolderC")]
+        struct HolderC {
+            id: i32,
+            inners: Vec<InnerWithArr>,
+        }
+        for split_level in [2, 99] {
+            let mut tree = WriterTree::new("t");
+            let err = tree
+                .new_branch_with_split("evt", std::iter::empty::<HolderC>(), split_level)
+                .expect_err("a [Sub; N] inside Inner must be rejected");
+            assert!(
+                matches!(err, crate::Error::Format(_)),
+                "expected crate::Error::Format, got {err:?}"
+            );
+        }
+    }
+
+    /// Lot 7c-2 depth rule at `split_level = 1`: a top-level `Vec<Inner>`
+    /// stays a SINGLE unsplit leaf (`fType = 0`, `fStreamerType = 300`,
+    /// `fSplitLevel = 0`) — no `kSTLNode`, no member columns.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_vec_stays_unsplit_at_level_one() {
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "HitS1")]
+        struct HitS1 {
+            det: i32,
+        }
+        #[derive(Marshaler)]
+        #[oxyroot(class_name = "EvtS1")]
+        struct EvtS1 {
+            id: i32,
+            hits: Vec<HitS1>,
+        }
+
+        let (tree, split) = make_probe_split::<EvtS1>("evt_s1", 1);
+        // Field 1 is `hits`: a single `SplitChild::Leaf`, never a `StlVec`.
+        assert_eq!(split.children().len(), 2, "id + hits");
+        match &split.children()[1] {
+            SplitChild::Leaf { path, child } => {
+                assert_eq!(path, &vec![1], "the leaf addresses field 1");
+                let te = match child.branch() {
+                    Branch::Element(te) => te,
+                    other => panic!("expected a TBranchElement, got {other:?}"),
+                };
+                assert_eq!(te.btype(), 0, "kLeafNode");
+                assert_eq!(te.streamer_type(), 300, "kSTL streamer type");
+                assert_eq!(te.branch.split_level, 0, "an unsplit leaf carries 0");
+            }
+            other => panic!("split_level = 1 must keep Vec<Inner> unsplit, got {other:?}"),
+        }
+        drop(tree);
+        drop(split);
     }
 
     /// An unsupported scalar field type must still be rejected. `root_type`
@@ -2815,6 +3659,391 @@ mod tests {
             .expect("streamer infos")
     }
 
+    // -----------------------------------------------------------------------
+    // Lot 7c-2: split `Vec<Inner>` (`kSTLNode` + `kSTLMemberNode`) metadata
+    // -----------------------------------------------------------------------
+
+    /// The element struct of the Lot 7c-2 probe: a primitive scalar, a
+    /// `float[2]` and a `std::string`. Field indices: `0 = det`, `1 = edep`,
+    /// `2 = pos`, `3 = tag`.
+    #[derive(Marshaler)]
+    #[cfg(feature = "derive")]
+    #[oxyroot(class_name = "Hit7c2")]
+    struct Hit7c2 {
+        det: i32,
+        edep: f32,
+        pos: [f32; 2],
+        tag: String,
+    }
+
+    /// The nested holder of the Lot 7c-2 probe (`Mid` equivalent).
+    #[derive(Marshaler)]
+    #[cfg(feature = "derive")]
+    #[oxyroot(class_name = "Mid7c2")]
+    struct Mid7c2 {
+        mid_id: i32,
+        sub_hits: Vec<Hit7c2>,
+    }
+
+    /// The top-level struct of the Lot 7c-2 probe (`VecEvt` equivalent).
+    #[derive(Marshaler)]
+    #[cfg(feature = "derive")]
+    #[oxyroot(class_name = "VecEvt7c2")]
+    struct VecEvt7c2 {
+        id: i32,
+        hits: Vec<Hit7c2>,
+        mid: Mid7c2,
+    }
+
+    /// A `Vec<Inner>` at `split_level >= 2` splits into a `kSTLNode` count
+    /// branch (`fType = 4`) plus one `kSTLMemberNode` column (`fType = 41`)
+    /// per splittable element field, with the exact ROOT 6.40.06 metadata of
+    /// the Lot 7c-2 ground truth: names, titles, `fID`, `fStreamerType`,
+    /// `fSplitLevel`, `fEntryOffsetLen` and the element class's checksum.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_stl_vec_hierarchy_matches_the_ground_truth() {
+        let (tree, mut split) = make_probe_split::<VecEvt7c2>("evt_s99", 99);
+        split.attach_children();
+
+        let all = probe_streamers::<VecEvt7c2>();
+        let hit = all.iter().find(|s| s.name() == "Hit7c2").expect("Hit7c2");
+        let mid = all.iter().find(|s| s.name() == "Mid7c2").expect("Mid7c2");
+
+        // Field 1 is `hits`: a `SplitChild::StlVec` with 4 member columns.
+        let stl = match &split.children()[1] {
+            SplitChild::StlVec {
+                path,
+                count_branch,
+                members,
+                max_len,
+            } => (path, count_branch, members, *max_len),
+            other => panic!("field 'hits' must split into a StlVec, got {other:?}"),
+        };
+        let (path, count_branch, members, max_len) = stl;
+        assert_eq!(path, &vec![1], "the StlVec addresses field 1");
+        assert_eq!(max_len, 0, "max_len starts at 0 (no entry written yet)");
+
+        // --- the `kSTLNode` count branch ----------------------------------
+        let te = match count_branch.branch() {
+            Branch::Element(te) => te,
+            other => panic!("the kSTLNode must be a TBranchElement, got {other:?}"),
+        };
+        assert_eq!(te.name(), "hits", "kSTLNode name");
+        assert_eq!(te.branch.named.title, "hits_", "kSTLNode title");
+        assert_eq!(te.btype(), 4, "kSTLNode fType = 4");
+        assert_eq!(te.streamer_type(), 300, "kSTLNode fStreamerType = 300");
+        assert_eq!(te.element_id(), 1, "kSTLNode fID = field index");
+        assert_eq!(te.branch.split_level, 98, "kSTLNode fSplitLevel = 98");
+        assert_eq!(te.branch.entry_offset_len, 1000, "kSTLNode fEntryOffsetLen");
+        assert_eq!(
+            te.class_name(),
+            "VecEvt7c2",
+            "the kSTLNode carries the ENCLOSING struct"
+        );
+        assert_eq!(te.parent_name(), "VecEvt7c2", "kSTLNode fParentName");
+        // The `kSTLNode` carries the ENCLOSING struct's checksum (ROOT
+        // `Unroll`: the STL node belongs to the struct owning the field),
+        // while the member columns carry the ELEMENT struct's.
+        let vec_evt = all
+            .iter()
+            .find(|s| s.name() == "VecEvt7c2")
+            .expect("VecEvt7c2");
+        assert_eq!(
+            te.chksum(),
+            vec_evt.chksum() as i32,
+            "kSTLNode fCheckSum = the enclosing struct"
+        );
+        assert_eq!(
+            te.clsver(),
+            vec_evt.clsver() as i16,
+            "kSTLNode fClassVersion = the enclosing struct"
+        );
+        // One leaf `<name>_`, len 1, lentype 0, ltype 300.
+        assert_eq!(te.branch.leaves.len(), 1, "the kSTLNode owns one leaf");
+        let leaf = &te.branch.leaves[0];
+        assert_eq!(leaf.name(), "hits_", "kSTLNode leaf name");
+        assert_eq!(leaf.title(), "hits_", "kSTLNode leaf title");
+        assert_eq!(leaf.len(), 1, "kSTLNode leaf fLen = 1");
+        assert_eq!(leaf.etype(), 0, "kSTLNode leaf fLenType = 0");
+        if let Leaf::Element(le) = leaf {
+            assert_eq!(le.ltype(), 300, "kSTLNode leaf fType = 300");
+            assert_eq!(le.id(), 1, "kSTLNode leaf fID = field index");
+        } else {
+            panic!("the kSTLNode leaf must be a TLeafElement");
+        }
+
+        // --- the `kSTLMemberNode` columns ---------------------------------
+        // (field index, branch name, branch title, fStreamerType, leaf name,
+        //  leaf title, leaf len, leaf len type)
+        let expected: Vec<(usize, &str, i32, &str, &str, i32, i32)> = vec![
+            (0, "hits.det", 3, "hits.det", "det[hits_]", 1, 4),
+            (1, "hits.edep", 5, "hits.edep", "edep[hits_]", 1, 4),
+            // `[T; N]`: the branch name carries `[N]`, the leaf name does NOT.
+            (2, "hits.pos[2]", 25, "hits.pos", "pos[hits_]", 2, 4),
+            (3, "hits.tag", 300, "hits.tag", "tag[hits_]", 1, 0),
+        ];
+        assert_eq!(
+            members.len(),
+            expected.len(),
+            "one column per splittable element field"
+        );
+        for (m, exp) in members.iter().zip(expected.iter()) {
+            let (idx, branch_name, stype, leaf_name, leaf_title, leaf_len, leaf_lentype) = *exp;
+            let (m_idx, mbranch) = m;
+            assert_eq!(*m_idx, idx, "column field index");
+            let te = match mbranch.branch() {
+                Branch::Element(te) => te,
+                other => panic!("a member column must be a TBranchElement, got {other:?}"),
+            };
+            assert_eq!(te.name(), branch_name, "column name");
+            assert_eq!(te.btype(), 41, "column {} fType = 41", branch_name);
+            assert_eq!(
+                te.streamer_type(),
+                stype,
+                "column {} fStreamerType",
+                branch_name
+            );
+            assert_eq!(te.element_id(), idx as i32, "column {} fID", branch_name);
+            assert_eq!(
+                te.branch.split_level, 0,
+                "column {} fSplitLevel = 0",
+                branch_name
+            );
+            assert_eq!(
+                te.branch.entry_offset_len, 1000,
+                "column {} fEntryOffsetLen",
+                branch_name
+            );
+            assert_eq!(
+                te.class_name(),
+                "Hit7c2",
+                "column {} carries the ELEMENT struct",
+                branch_name
+            );
+            assert_eq!(
+                te.parent_name(),
+                "Hit7c2",
+                "column {} fParentName = the element struct",
+                branch_name
+            );
+            assert_eq!(
+                te.chksum(),
+                hit.chksum() as i32,
+                "column {} fCheckSum = the ELEMENT struct",
+                branch_name
+            );
+            assert_eq!(
+                te.branch.leaves.len(),
+                1,
+                "column {} owns one leaf",
+                branch_name
+            );
+            let leaf = &te.branch.leaves[0];
+            assert_eq!(leaf.name(), leaf_name, "column {} leaf name", branch_name);
+            assert_eq!(
+                leaf.title(),
+                leaf_title,
+                "column {} leaf title",
+                branch_name
+            );
+            assert_eq!(leaf.len(), leaf_len, "column {} leaf fLen", branch_name);
+            assert_eq!(
+                leaf.etype(),
+                leaf_lentype,
+                "column {} leaf fLenType",
+                branch_name
+            );
+            if let Leaf::Element(le) = leaf {
+                assert_eq!(le.ltype(), stype, "column {} leaf fType", branch_name);
+                assert_eq!(le.id(), idx as i32, "column {} leaf fID", branch_name);
+            } else {
+                panic!("column {} leaf must be a TLeafElement", branch_name);
+            }
+        }
+
+        // The `mid.sub_hits` field (index 2 of `VecEvt7c2`) splits too, as a
+        // `kObjectNode` group holding its own `StlVec`.
+        let group = match &split.children()[2] {
+            SplitChild::Group { children, .. } => children,
+            other => panic!("field 'mid' must split into a kObjectNode group, got {other:?}"),
+        };
+        // Inside the `kObjectNode`: `mid_id` (a leaf) + `sub_hits` (a StlVec).
+        assert_eq!(group.len(), 2, "mid_id + sub_hits");
+        match &group[1] {
+            SplitChild::StlVec {
+                path,
+                count_branch,
+                members,
+                ..
+            } => {
+                assert_eq!(path, &vec![2, 1], "the nested StlVec path is mid.sub_hits");
+                let te = match count_branch.branch() {
+                    Branch::Element(te) => te,
+                    other => panic!("expected a TBranchElement, got {other:?}"),
+                };
+                assert_eq!(te.name(), "mid.sub_hits", "nested kSTLNode name");
+                assert_eq!(
+                    te.branch.named.title, "mid.sub_hits_",
+                    "nested kSTLNode title"
+                );
+                assert_eq!(te.btype(), 4, "nested kSTLNode fType = 4");
+                assert_eq!(te.element_id(), 1, "nested kSTLNode fID");
+                assert_eq!(
+                    te.class_name(),
+                    "Mid7c2",
+                    "the nested kSTLNode carries Mid7c2"
+                );
+                assert_eq!(members.len(), 4, "4 member columns");
+                // The first column is `mid.sub_hits.det`, titled `det[...]`.
+                let (_, mbranch) = &members[0];
+                let te = match mbranch.branch() {
+                    Branch::Element(te) => te,
+                    other => panic!("expected a TBranchElement, got {other:?}"),
+                };
+                assert_eq!(te.name(), "mid.sub_hits.det", "nested column name");
+                assert_eq!(te.btype(), 41, "nested column fType = 41");
+                let leaf = &te.branch.leaves[0];
+                assert_eq!(
+                    leaf.title(),
+                    "det[mid.sub_hits_]",
+                    "nested column leaf title"
+                );
+                assert_eq!(leaf.etype(), 4, "nested column leaf fLenType");
+            }
+            other => panic!("mid.sub_hits must be a StlVec, got {other:?}"),
+        }
+        let _ = mid;
+
+        // `TTree::fLeaves`: the top placeholder, then per field the STL leaf
+        // immediately followed by its member leaves (the ground-truth order).
+        let names: Vec<&str> = split
+            .child_leaf_addresses()
+            .iter()
+            .map(|(l, _)| l.name())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "evt_s99",          // top-level placeholder
+                "id",               // primitive leaf
+                "hits_",            // kSTLNode leaf
+                "hits.det",         // member leaf
+                "hits.edep",        // member leaf
+                "hits.pos",         // member leaf (NO `[2]`)
+                "hits.tag",         // member leaf
+                "mid.mid_id",       // elided Mid leaf
+                "mid.sub_hits_",    // nested kSTLNode leaf
+                "mid.sub_hits.det", // nested member leaf
+                "mid.sub_hits.edep",
+                "mid.sub_hits.pos",
+                "mid.sub_hits.tag",
+            ],
+            "fLeaves order: the STL leaf then its member leaves"
+        );
+
+        drop(tree);
+        drop(split);
+    }
+
+    /// Lot 7c-2 trailing-dot naming: a parent named `"evt_dot."` produces
+    /// dotted child names, and a `Vec<Inner>` inside it keeps the dot-prefixed
+    /// STL / member naming (`evt_dot.hits`, leaf `evt_dot.hits_`, column
+    /// `evt_dot.hits.det` titled `det[evt_dot.hits_]`).
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_stl_vec_honours_the_trailing_dot_naming() {
+        let (tree, mut split) = make_probe_split::<VecEvt7c2>("evt_dot.", 99);
+        split.attach_children();
+
+        let stl = match &split.children()[1] {
+            SplitChild::StlVec {
+                count_branch,
+                members,
+                ..
+            } => (count_branch, members),
+            other => panic!("field 'hits' must split into a StlVec, got {other:?}"),
+        };
+        let te = match stl.0.branch() {
+            Branch::Element(te) => te,
+            other => panic!("expected a TBranchElement, got {other:?}"),
+        };
+        assert_eq!(te.name(), "evt_dot.hits", "dotted kSTLNode name");
+        assert_eq!(
+            te.branch.named.title, "evt_dot.hits_",
+            "dotted kSTLNode title"
+        );
+        assert_eq!(
+            te.branch.leaves[0].name(),
+            "evt_dot.hits_",
+            "dotted kSTLNode leaf"
+        );
+
+        let (_, mbranch) = &stl.1[3];
+        let te = match mbranch.branch() {
+            Branch::Element(te) => te,
+            other => panic!("expected a TBranchElement, got {other:?}"),
+        };
+        assert_eq!(te.name(), "evt_dot.hits.tag", "dotted column name");
+        let leaf = &te.branch.leaves[0];
+        assert_eq!(leaf.name(), "evt_dot.hits.tag", "dotted column leaf name");
+        assert_eq!(
+            leaf.title(),
+            "tag[evt_dot.hits_]",
+            "dotted column leaf title (bare field name, no [N])"
+        );
+
+        drop(tree);
+        drop(split);
+    }
+
+    /// Lot 7c-2 `fMaximum` propagation: the maximum element count is synced to
+    /// the `fMaximum` of the `kSTLNode` AND of every `kSTLMemberNode` branch
+    /// on flush (ROOT bounds the container size its reader accepts by
+    /// `fMaximum`, and `TLeafElement::GetMaximum()` delegates to the branch).
+    #[test]
+    #[cfg(feature = "derive")]
+    fn split_stl_vec_syncs_the_maximum_on_flush() {
+        let (tree, mut split) = make_probe_split::<VecEvt7c2>("evt_s99", 99);
+
+        // Simulate the writer's `max_len` bookkeeping (the largest `vec.len()`
+        // seen across the entries), then flush: every branch of the hierarchy
+        // must report it through `set_maximum`.
+        const MAX: i32 = 7;
+        if let SplitChild::StlVec {
+            count_branch,
+            members,
+            max_len,
+            ..
+        } = &mut split.children_mut()[1]
+        {
+            *max_len = MAX;
+            sync_stl_max_len(count_branch, MAX).expect("sync the kSTLNode maximum");
+            for (_, m) in members.iter_mut() {
+                sync_stl_max_len(m, MAX).expect("sync the member column maximum");
+            }
+        } else {
+            panic!("field 'hits' must split into a StlVec");
+        }
+
+        let stl_branch = split.children()[1].branch().clone();
+        let te = match &stl_branch {
+            Branch::Element(te) => te,
+            other => panic!("expected a TBranchElement, got {other:?}"),
+        };
+        assert_eq!(te.maximum(), MAX, "the kSTLNode fMaximum is synced");
+        for child in stl_branch.branches() {
+            let te = match child {
+                Branch::Element(te) => te,
+                other => panic!("expected a TBranchElement, got {other:?}"),
+            };
+            assert_eq!(te.maximum(), MAX, "column {} fMaximum is synced", te.name());
+        }
+
+        drop(tree);
+        drop(split);
+    }
+
     /// Assert the exact probe metadata of a leaf `TBranchElement` child.
     /// `leaf` is `(name, stype, eol, fID, leaf_len, leaf_lentype, leaf_ltype,
     /// chksum, clsver, spl)`: `spl` is the expected `fSplitLevel` —
@@ -3165,10 +4394,18 @@ mod tests {
             ],
             "fLeaves = top placeholder + terminal leaves only"
         );
-        // The addresses must match the leaf objects the child branches
-        // serialize in their own `fLeaves` (RefKey::Ptr dedup).
-        for (leaf, addr) in leaves.iter() {
-            assert_eq!(*addr, leaf_ptr(leaf), "leaf address is its own RefKey::Ptr");
+        // The reference keys must match the leaf objects the child branches
+        // serialize in their own `fLeaves` (every leaf carries its own
+        // `RefKey::Ptr` address key; the Lot 7c-2 `kSTLNode` count leaf is
+        // serialized inline in its branch's own `fLeaves` and carries a
+        // `RefKey::Ptr` key like any other leaf).
+        for (leaf, key) in leaves.iter() {
+            match key {
+                crate::rbytes::wbuffer::RefKey::Ptr(addr) => {
+                    assert_eq!(*addr, leaf_ptr(leaf), "leaf address is its own RefKey::Ptr");
+                }
+                other => panic!("non-Split-Vec<Inner> leaf must carry a Ptr key, got {other:?}"),
+            }
         }
 
         drop(split);

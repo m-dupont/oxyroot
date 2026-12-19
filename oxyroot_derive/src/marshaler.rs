@@ -604,6 +604,22 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
     // 1-element path `&[idx]` marshals an unsplit nested-struct leaf through
     // `marshal_field` and `rest` is guaranteed non-empty here.
     let mut marshal_field_path_arms = Vec::new();
+    // One `match` arm per `Vec<Inner>` field for the generated
+    // `marshal_vec_len` (Lot 7c-2 split `Vec<Inner>` writing): the `kSTLNode`
+    // column payload is the bare big-endian `i32` element count of the
+    // field. Emitted FIRST, before the recursive nested-struct arms, so a
+    // 1-element path `&[idx]` addresses the `Vec<Inner>` field itself.
+    let mut marshal_vec_len_arms = Vec::new();
+    // One `match` arm per `Vec<Inner>` field for the generated
+    // `marshal_vec_element_field` (Lot 7c-2): a 1-element path delegates the
+    // column to the ELEMENT type's own generated `marshal_slice_field`.
+    let mut marshal_vec_elem_arms = Vec::new();
+    // One `match` arm per splittable element field for the generated
+    // `marshal_slice_field` (Lot 7c-2): the columnar payload of one `Inner`
+    // field across a whole entry's vector. Only primitive scalars,
+    // `[T; N]` of primitives and `String` fields are splittable; every other
+    // kind falls through to the `Err` catch-all.
+    let mut marshal_slice_field_arms = Vec::new();
 
     for (field, fo) in syn_fields.iter().zip(field_opts.iter()) {
         let ident = field.ident.as_ref().expect("named field").clone();
@@ -637,7 +653,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
             }
         };
 
-        match info {
+        match &info {
             FieldKind::Scalar(root_type) => {
                 field_descs.push(quote! {
                     oxyroot::StructField {
@@ -689,7 +705,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 // 1D `Vec<T>` member: the ROOT 6.40.06 in-struct vector
                 // framing (`WBuffer::write_stl_vec_*`), NOT the standalone
                 // `Vec<T>::marshal` format (bare i32 count + elements).
-                let s = type_to_string(&ty);
+                let s = type_to_string(ty);
                 let elem = vec_elem(&s).expect("elem validated by analyze_field_type");
                 let vec_meta = vec_meta_tokens(elem);
                 // `root_type` is unused for a Vec field (the streamer
@@ -771,7 +787,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 // and the field descriptors are leaked once into `&'static`
                 // descriptors (bounded, intentional one-time leak: the
                 // `TStreamerInfo` records are generated once per branch).
-                let nested = nested_info_tokens(&ty, &root_name);
+                let nested = nested_info_tokens(ty, &root_name);
                 field_descs.push(quote! {
                     oxyroot::StructField {
                         name: #root_name,
@@ -798,8 +814,8 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 // ROOT class name is resolved at runtime (honouring
                 // `#[oxyroot(class_name)]`) and the descriptors are leaked
                 // once into `&'static` (bounded, intentional one-time leak).
-                let vec_meta = vec_meta_custom_tokens(&ty);
-                let nested = nested_info_tokens(&ty, &root_name);
+                let vec_meta = vec_meta_custom_tokens(ty);
+                let nested = nested_info_tokens(ty, &root_name);
                 field_descs.push(quote! {
                     oxyroot::StructField {
                         name: #root_name,
@@ -828,6 +844,113 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 Ok(w.pos() - beg)
             }
         });
+
+        let is_nested_field = matches!(info, FieldKind::Nested(_));
+        // Lot 7c-2 split `Vec<Inner>` arms.
+        //
+        // `marshal_vec_len` / `marshal_vec_element_field` arms: ONLY this
+        // struct's own `Vec<Inner>` field contributes a 1-element path arm
+        // (`[#idx]`), and every nested struct field contributes a recursive
+        // `[idx, rest @ ..]` arm. The single-element arms are emitted FIRST
+        // in the generated match, so a deeper path always lands on a
+        // recursive arm and `rest` is guaranteed non-empty.
+        //
+        // `marshal_slice_field` arms: ONLY the element-field kinds ROOT can
+        // split inside a `kSTLMemberNode` column contribute an arm — a
+        // primitive scalar, a `[T; N]` of primitives and a `String`. A
+        // nested struct, `[Inner; N]` or `Vec<T>` element field is NOT
+        // splittable (ROOT writes such an element as an opaque object), so it
+        // falls through to the `Err` catch-all below rather than emitting
+        // unverified wire bytes.
+        if let FieldKind::VecNested(inner_ty) = &info {
+            let field_idx = idx;
+            marshal_vec_len_arms.push(quote! {
+                [#field_idx] => {
+                    let (count, written) = w.write_stl_vec_len(self.#ident.len())?;
+                    Ok((count, written))
+                }
+            });
+            marshal_vec_elem_arms.push(quote! {
+                [#field_idx] => {
+                    <#inner_ty as oxyroot::Marshaler>::marshal_slice_field(
+                        &self.#ident,
+                        elem_idx,
+                        w,
+                    )
+                }
+            });
+        }
+        if is_nested_field {
+            let field_idx = idx;
+            marshal_vec_len_arms.push(quote! {
+                [#field_idx, rest @ ..] => {
+                    oxyroot::Marshaler::marshal_vec_len(&self.#ident, rest, w)
+                }
+            });
+            marshal_vec_elem_arms.push(quote! {
+                [#field_idx, rest @ ..] => {
+                    oxyroot::Marshaler::marshal_vec_element_field(&self.#ident, rest, elem_idx, w)
+                }
+            });
+        }
+        match &info {
+            // A primitive scalar column: `n` concatenated big-endian values,
+            // and ZERO bytes when the vector is empty (ROOT writes no header
+            // for a primitive `kSTLMemberNode` column). `slice` holds the
+            // `Inner` elements, so field `#field_idx` of each element is
+            // marshaled through the element's own `marshal_field`.
+            FieldKind::Scalar(_) => {
+                let field_idx = idx;
+                marshal_slice_field_arms.push(quote! {
+                    #field_idx => {
+                        let mut total: i64 = 0;
+                        for item in slice {
+                            total += oxyroot::Marshaler::marshal_field(
+                                item,
+                                #field_idx,
+                                w,
+                            )?;
+                        }
+                        Ok(total)
+                    }
+                });
+            }
+            // A `[T; N]` of primitives column: `n` concatenated `N`-element
+            // blocks, ZERO bytes when empty (same rule as a scalar column).
+            // The element's `marshal_field(#field_idx)` already writes the
+            // whole fixed-size array, so the column is its concatenation.
+            FieldKind::Array(_, _) => {
+                let field_idx = idx;
+                marshal_slice_field_arms.push(quote! {
+                    #field_idx => {
+                        let mut total: i64 = 0;
+                        for item in slice {
+                            total += oxyroot::Marshaler::marshal_field(
+                                item,
+                                #field_idx,
+                                w,
+                            )?;
+                        }
+                        Ok(total)
+                    }
+                });
+            }
+            // A `String` column: ONE `TStreamerSTLstring` header for the
+            // whole column plus `n` bare `TString`s, ALWAYS written (even for
+            // an empty vector), because ROOT's read path unconditionally
+            // reads the header for the column.
+            FieldKind::String => {
+                let field_idx = idx;
+                marshal_slice_field_arms.push(quote! {
+                    #field_idx => {
+                        w.write_stl_member_strings(
+                            slice.iter().map(|item| item.#ident.as_str()),
+                        )
+                    }
+                });
+            }
+            _ => {}
+        }
     }
 
     let n_fields = marshal_field_arms.len();
@@ -883,6 +1006,81 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                     fields: vec![
                         #(#field_descs),*
                     ],
+                }
+            }
+
+            /// Lot 7c-2: the `kSTLNode` element-count column of a split
+            /// `Vec<Inner>` field, addressed by a 0-based declaration index
+            /// path. A single-element path writes this struct's own
+            /// `Vec<Inner>` field count; a deeper path descends recursively
+            /// into a nested struct field (the single-element arms are matched
+            /// FIRST, so `rest` is non-empty for every deeper arm).
+            fn marshal_vec_len(
+                &self,
+                path: &[usize],
+                w: &mut oxyroot::WBuffer,
+            ) -> oxyroot::MarshallerResult<(usize, i64)> {
+                match path {
+                    #(#marshal_vec_len_arms,)*
+                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                        "{}: unsupported split Vec<Inner> length path {:?} \
+                         (paths must address a `Vec<Inner>` field, at top level or \
+                         through a nested struct field)",
+                        #class_name,
+                        path
+                    ))),
+                }
+            }
+
+            /// Lot 7c-2: one columnar `kSTLMemberNode` field of a split
+            /// `Vec<Inner>`. `vec_path` addresses the `Vec<Inner>` field (with
+            /// the same recursion rules as
+            /// [`marshal_vec_len`](oxyroot::Marshaler::marshal_vec_len)) and
+            /// `elem_idx` is the 0-based declaration index of the ELEMENT
+            /// field whose column is written; a single-element path delegates
+            /// to the element type's `marshal_slice_field`.
+            fn marshal_vec_element_field(
+                &self,
+                vec_path: &[usize],
+                elem_idx: usize,
+                w: &mut oxyroot::WBuffer,
+            ) -> oxyroot::MarshallerResult<i64> {
+                match vec_path {
+                    #(#marshal_vec_elem_arms,)*
+                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                        "{}: unsupported split Vec<Inner> element path \
+                         {:?}[{}] (paths must address a `Vec<Inner>` field, at \
+                         top level or through a nested struct field)",
+                        #class_name,
+                        vec_path,
+                        elem_idx
+                    ))),
+                }
+            }
+
+            /// Lot 7c-2: the `kSTLMemberNode` column of ONE element field of
+            /// this element type, across a whole entry's vector. Only the
+            /// kinds ROOT splits inside a member node contribute an arm —
+            /// primitive scalars and `[T; N]` of primitives write their
+            /// concatenated values (ZERO bytes for an empty vector), and
+            /// `String` writes one `TStreamerSTLstring` header plus the
+            /// `n` bare `TString`s (always, even for an empty vector). Any
+            /// other element field kind (nested struct, `[Inner; N]`,
+            /// `Vec<T>`) is rejected rather than emitting unverified bytes.
+            fn marshal_slice_field(
+                slice: &[Self],
+                field_idx: usize,
+                w: &mut oxyroot::WBuffer,
+            ) -> oxyroot::MarshallerResult<i64> {
+                match field_idx {
+                    #(#marshal_slice_field_arms,)*
+                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                        "{}: field #{} is not splittable as a `kSTLMemberNode` \
+                         column (only primitive scalars, `[T; N]` of primitives and \
+                         `String` element fields are supported)",
+                        #class_name,
+                        field_idx
+                    ))),
                 }
             }
 

@@ -316,6 +316,111 @@ pub trait Marshaler {
         }
     }
 
+    /// Marshal the `kSTLNode` element-count entry of a split `Vec<Inner>`
+    /// field addressed by `path` into `w` (Lot 7c-2 split `Vec<Inner>`
+    /// writing).
+    ///
+    /// A `kSTLNode` (`TBranchElement` `fType = 4`, `fStreamerType = 300`
+    /// `kSTL`) is the split parent of a `std::vector<Inner>` column: its
+    /// basket payload is ONE bare 4-byte big-endian `i32` holding the
+    /// element count of the entry (no `00 0A` version field, no byte-count
+    /// header — see [`WBuffer::write_stl_vec_len`]). The element values
+    /// themselves are written column-wise by
+    /// [`marshal_vec_element_field`](#tymethod.marshal_vec_element_field).
+    ///
+    /// A single-element path `&[i]` addresses the `Vec<Inner>` field declared
+    /// at index `i` of this type. For a deeper path `&[i, rest @ ..]`, the
+    /// `#[derive(Marshaler)]` macro dispatches recursively into the nested
+    /// struct field at index `i` (the same convention as
+    /// [`marshal_field_path`](#tymethod.marshal_field_path)), so a `Vec<Inner>`
+    /// reached through nested custom structs is addressable at any depth.
+    ///
+    /// Returns `(element_count, bytes_written)`. The split writer updates the
+    /// column's ROOT `fMaximum` from the returned count
+    /// (`max_len = max(max_len, count)`), so the count is never derived from a
+    /// second source of truth.
+    ///
+    /// The default implementation returns `Err` (the type does not support
+    /// split `Vec<Inner>` marshaling); manual `Marshaler` implementations keep
+    /// working unchanged through this default.
+    fn marshal_vec_len(&self, path: &[usize], _w: &mut WBuffer) -> Result<(usize, i64)>
+    where
+        Self: Sized,
+    {
+        Err(Error::Misc(format!(
+            "type '{}' does not support split Vec<Inner> length path {:?}",
+            Self::class_name(),
+            path
+        )))
+    }
+
+    /// Marshal ONE columnar `kSTLMemberNode` field (`elem_idx` inside each
+    /// element of the `Vec<Inner>` addressed by `vec_path`) into `w`
+    /// (Lot 7c-2 split `Vec<Inner>` writing).
+    ///
+    /// A `kSTLMemberNode` (`TBranchElement` `fType = 41`) is one column of
+    /// the split `std::vector<Inner>` hierarchy: its basket payload holds the
+    /// values of a single element field across the WHOLE entry's vector. The
+    /// framing depends on the element field kind:
+    ///
+    /// * a primitive scalar or a `[T; N]` of primitives writes ZERO bytes when
+    ///   the vector is empty, otherwise the `n` concatenated
+    ///   [`marshal_field`](#tymethod.marshal_field) payloads with NO header;
+    /// * a `String` field ALWAYS writes the `TStreamerSTLstring` header plus
+    ///   the `n` bare `TString`s, even when the vector is empty (see
+    ///   [`WBuffer::write_stl_member_strings`]).
+    ///
+    /// `vec_path` addresses the `Vec<Inner>` field (with the same recursion
+    /// rules as [`marshal_vec_len`](#tymethod.marshal_vec_len)); `elem_idx`
+    /// is the 0-based index of the element field INSIDE `Inner` whose column
+    /// is being written.
+    ///
+    /// Returns the total number of bytes written for this entry. The default
+    /// implementation returns `Err`; manual `Marshaler` implementations keep
+    /// working unchanged through this default.
+    fn marshal_vec_element_field(
+        &self,
+        vec_path: &[usize],
+        elem_idx: usize,
+        _w: &mut WBuffer,
+    ) -> Result<i64>
+    where
+        Self: Sized,
+    {
+        Err(Error::Misc(format!(
+            "type '{}' does not support split Vec<Inner> element path {:?}[{}]",
+            Self::class_name(),
+            vec_path,
+            elem_idx
+        )))
+    }
+
+    /// Marshal `field_idx` for a slice of `Self` as a `kSTLMemberNode` column
+    /// entry into `w` (Lot 7c-2 split `Vec<Inner>` writing).
+    ///
+    /// Unlike [`marshal_vec_len`](#tymethod.marshal_vec_len) and
+    /// [`marshal_vec_element_field`](#tymethod.marshal_vec_element_field),
+    /// which are methods on the OUTER struct owning the `Vec<Inner>` field,
+    /// this is an associated function on the ELEMENT type `Inner` itself:
+    /// `slice` is the whole entry's vector of elements and `field_idx` is the
+    /// 0-based declaration index of the element field whose column is written.
+    ///
+    /// The `#[derive(Marshaler)]` macro generates an override for every
+    /// derivable element field kind (primitive scalar, `[T; N]` of primitives
+    /// and `String`); the default returns `Err` so manual `Marshaler`
+    /// implementations keep working unchanged.
+    fn marshal_slice_field(slice: &[Self], field_idx: usize, _w: &mut WBuffer) -> Result<i64>
+    where
+        Self: Sized,
+    {
+        let _ = slice;
+        Err(Error::Misc(format!(
+            "type '{}' does not support split Vec<Inner> slice field {}",
+            Self::class_name(),
+            field_idx
+        )))
+    }
+
     fn kind() -> MarshallerKind
     where
         Self: Sized,
