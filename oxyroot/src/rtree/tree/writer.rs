@@ -113,31 +113,48 @@ impl<'a> WriterTree<'a> {
             .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
     }
 
-    /// Add a new branch to the tree, writing a flat custom struct as a split
-    /// columnar `TBranchElement` hierarchy (Lot 7a split writing).
+    /// Add a new branch to the tree, writing a custom struct as a split
+    /// columnar `TBranchElement` hierarchy (Lot 7a/7c split writing).
     ///
-    /// `T` must be a flat `#[derive(Marshaler)]` custom struct: every field is
-    /// a primitive scalar (`i8..u64`, `f32`, `f64`, `bool`), a 1D fixed-size
+    /// `T` must be a `#[derive(Marshaler)]` custom struct: every field is a
+    /// primitive scalar (`i8..u64`, `f32`, `f64`, `bool`), a 1D fixed-size
     /// array `[T; N]` of primitives, a `std::string` ([`String`]) or a 1D
-    /// `std::vector` ([`Vec<T>`]) of primitives or `std::string` (Lot 7b).
-    /// Any other field kind (nested structs, `Vec<Inner>`, `[Inner; N]`) — or
-    /// a non-struct type — returns `Err(crate::Error::Format(_))` instead of
-    /// panicking or silently downgrading.
+    /// `std::vector` ([`Vec<T>`]) of primitives or `std::string` (Lot 7b);
+    /// a nested custom struct field (any depth, e.g. `Outer -> Mid -> Inner`)
+    /// or a `[Inner; N]` fixed array of a nested struct is also supported
+    /// (Lot 7c-1). Any other field kind — a `Vec<Inner>` vector of nested
+    /// structs (Lot 7c-2) or a non-struct type — returns
+    /// `Err(crate::Error::Format(_))` instead of panicking or silently
+    /// downgrading.
     ///
     /// The emitted file matches ROOT's own split writing exactly (verified
-    /// against the ROOT 6.40.06 probe of a split struct): a parent
-    /// `TBranchElement` (`fID = -2`, `fType = 0`, `fStreamerType = -1`,
-    /// `fSplitLevel = splitlevel`, `fEntryOffsetLen = 1000`, `fWriteBasket =
-    /// 0`, one placeholder parent leaf) holding one child `TBranchElement` +
-    /// `TLeafElement` per field (`fID = field index`, `fStreamerType` =
-    /// `TStreamerElement::GetType()`, independent baskets). A `std::string` or
-    /// `std::vector` child carries the `TStreamerSTL` / `TStreamerSTLstring`
-    /// framing (`fStreamerType = 300` (`kSTL`), `fEntryOffsetLen = 1000`,
-    /// child leaf `fLenType = 0` / `fType = 300`) and is read back by ROOT
-    /// through `SetBranchAddress` (whole struct) or the `TTreeReader` /
-    /// `TTreeReaderArray` columnar API. The child branch names follow ROOT's
-    /// `Unroll` convention: bare field names (`"evt"` -> `"id"`, `"pos[3]"`)
-    /// for a parent without a trailing dot, `evt_dot.id` for a parent named
+    /// against the ROOT 6.40.06 probe of a split struct and the ROOT-written
+    /// reference `rootwrite.root`): a parent `TBranchElement` (`fID = -2`,
+    /// `fType = 0`, `fStreamerType = -1`, `fSplitLevel = splitlevel`,
+    /// `fEntryOffsetLen = 1000`, `fWriteBasket = 0`, one placeholder parent
+    /// leaf) holding one child `TBranchElement` + `TLeafElement` per field
+    /// (`fID = field index`, `fStreamerType` = `TStreamerElement::GetType()`,
+    /// independent baskets). A `std::string` or `std::vector` child carries
+    /// the `TStreamerSTL` / `TStreamerSTLstring` framing (`fStreamerType =
+    /// 300` (`kSTL`), `fEntryOffsetLen = 1000`, child leaf `fLenType = 0` /
+    /// `fType = 300`) and is read back by ROOT through `SetBranchAddress`
+    /// (whole struct) or the `TTreeReader` / `TTreeReaderArray` columnar API.
+    ///
+    /// A nested custom struct field (`parent_level > 1`) splits into a
+    /// `kObjectNode` sub-branch (`fType = 2`, `fStreamerType = 62` (`kAny`),
+    /// `fSplitLevel = parent_level - 1`, `fEntryOffsetLen = 1000`, no leaf of
+    /// its own) carrying the PARENT struct's class name/checksum (ROOT
+    /// `Unroll` elides the nested class); inside the node EVERY field is a
+    /// leaf child with `fSplitLevel = 0` and deeper nested structs are
+    /// ELIDED into the same children (dot-joined names `mid.inner.det`, the
+    /// nested class's own `TStreamerInfo` checksum, the node's own element
+    /// class as `fParentName`). At `split_level = 1` a nested struct field
+    /// stays a single unsplit leaf carrying the whole struct as one
+    /// class-buffer frame per entry. `[Inner; N]` is ALWAYS a single unsplit
+    /// leaf (`fStreamerType = 82`, leaf `fLen = N`), never split (ROOT
+    /// `CannotSplit`). The child branch names follow ROOT's `Unroll`
+    /// convention: bare field names (`"evt"` -> `"id"`, `"pos[3]"`) for a
+    /// parent without a trailing dot, `evt_dot.id` for a parent named
     /// `"evt_dot."`.
     ///
     /// # Examples
@@ -464,18 +481,24 @@ impl Marshaler for WriterTree<'_> {
         {
             let mut leaves = WriterObjArray::new();
             for b in self.tree.branches.iter() {
-                for leaf in b.branch().tbranch().leaves.iter() {
-                    leaves.push(leaf, RefKey::Ptr(std::ptr::from_ref(leaf) as usize));
-                }
-                // Lot 7a split writing: a split parent branch carries its data
-                // in its child sub-branches, whose `TLeafElement`s are also
-                // part of the tree's `fLeaves` array (ROOT `TTree::GetListOfLeaves`
-                // collects every leaf of the hierarchy). Collect them by the
-                // SAME address as the child branches use when marshalling
-                // their own `fLeaves` (the live child leaves), so ROOT's
-                // reference table deduplicates them.
-                for (leaf, addr) in b.collect_split_child_leaves() {
-                    leaves.push(leaf, RefKey::Ptr(addr));
+                // Lot 7a/7c-1 split writing: a split parent branch's leaves
+                // (its placeholder) AND every child leaf of the hierarchy are
+                // part of the tree's `fLeaves` array (ROOT `TTree::
+                // GetListOfLeaves` collects every leaf of the branch
+                // hierarchy; probe: 10 unique leaves for the nested struct
+                // tree). `collect_split_child_leaves` walks the whole
+                // hierarchy (placeholder included) and returns the leaves by
+                // the SAME address as the branches serialize them, so the
+                // `refs_p` reference table deduplicates them. An unsplit
+                // branch contributes its own leaves here.
+                if matches!(b, WBranchOrSplit::Split(_)) {
+                    for (leaf, addr) in b.collect_split_child_leaves() {
+                        leaves.push(leaf, RefKey::Ptr(addr));
+                    }
+                } else {
+                    for leaf in b.branch().tbranch().leaves.iter() {
+                        leaves.push(leaf, RefKey::Ptr(std::ptr::from_ref(leaf) as usize));
+                    }
                 }
             }
 
