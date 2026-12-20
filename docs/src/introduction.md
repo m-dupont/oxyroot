@@ -9,7 +9,7 @@ It draws inspiration from:
 
 ## What You Can Do Today
 
-- **Read & write `TTree`s** using strongly typed Rust iterators, `#[derive(ReadFromTree, WriteToTree)]`, and `#[derive(Marshaler)]` for unsplit custom C++-style structs (`TBranchElement`).
+- **Read & write `TTree`s** using strongly typed Rust iterators, `#[derive(ReadFromTree, WriteToTree)]`, and `#[derive(Marshaler)]` for custom C++-style structs (`TBranchElement`, split columnar by default at `split_level = 99` or unsplit).
 - **Read Geant4 (`G4AnalysisManager` / `g4tools`) `.root` files** directly — column-wise & row-wise ntuples, `TH1D` histograms, and subdirectories ([Reading Geant4 Files](geant4.md)).
 - **Read & write `TH1D` histograms** with uniform or variable binning (`TAxis`), weighted errors (`sumw2`), alphanumeric bin labels, and underflow/overflow bins.
 - **Read & write compressed payloads** across uncompressed (`0`), zlib (`1`/`101..=109`), LZMA (`201..=209`), LZ4 (`401..=409`), and ZSTD (`501..=509`).

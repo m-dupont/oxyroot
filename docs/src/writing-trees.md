@@ -118,8 +118,8 @@ struct Hit {
 let mut file = RootFile::create("/tmp/split.root")?;
 let mut tree = WriterTree::new("T");
 let hits: Vec<Hit> = vec![Hit { id: 1, energy: 2.5, pos: [1.0, 2.0, 3.0] }];
-// `split_level >= 1` enables split writing; `<= 0` delegates to the
-// unsplit `new_branch` behaviour.
+// `split_level >= 1` enables split writing (`new_branch` defaults to 99);
+// `<= 0` forces the unsplit `TBranchElement` layout.
 tree.new_branch_with_split("hits", hits, 1)?;
 tree.write(&mut file)?;
 file.close()?;
