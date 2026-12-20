@@ -1,0 +1,858 @@
+use crate::rbytes::{Marshaler, Unmarshaler};
+use crate::rdict::streamers::make_streamer_for_marshaler_type;
+use crate::rdict::streamers::make_struct_streamer_info;
+use crate::rdict::streamers::make_struct_streamer_infos;
+use crate::rdict::streamers::streamer_types::StreamerSTL;
+use crate::rdict::streamers::tests_struct::{field, nested_field, vec_field};
+use crate::rdict::{Streamer, StreamerElement, StreamerInfo};
+use crate::rmeta::{ESTLType, Enum, EnumNamed};
+use crate::root::traits::{Named, Object};
+
+/// `make_streamer_for_marshaler_type::<Vec<String>>()` must succeed (no
+/// panic) and produce a `TStreamerSTL` with `vtype = STLvector` and
+/// `ctype = EnumNamed::Object` (61), matching what ROOT 6.32.24 writes
+/// for `vector<string>` members (fSTLtype = 1, fCtype = 61, observed in
+/// ROOT-written files such as tests/stl_containers/stl_containers.root).
+/// Extract the single `Streamer::Stl` element of a `StreamerInfo` produced
+/// by `make_streamer_for_marshaler_type` for a `Vec<T>` branch.
+pub(crate) fn single_stl(si: &StreamerInfo) -> (&StreamerSTL, &Streamer) {
+    assert_eq!(si.elems.list.len(), 1, "one streamer element expected");
+    match &si.elems.list[0] {
+        Streamer::Stl(stl) => (stl, &si.elems.list[0]),
+        other => panic!("expected Streamer::Stl, got class {}", other.class()),
+    }
+}
+
+/// Assert that `vtype` is `ESTLType::STLvector` (ROOT `kSTLvector = 1`).
+/// `ESTLType` derives neither `PartialEq` nor `ToPrimitive`, so the
+/// variant is matched directly.
+pub(crate) fn assert_vtype_is_stl_vector(vtype: &ESTLType) {
+    assert!(
+        matches!(vtype, ESTLType::STLvector),
+        "vtype must be ESTLType::STLvector (ROOT kSTLvector = 1), got {:?}",
+        vtype
+    );
+}
+
+#[test]
+fn make_streamer_for_vec_string_matches_root_6_32_24() {
+    let si = make_streamer_for_marshaler_type::<Vec<String>>().unwrap();
+    assert_eq!(si.name(), "vector<string>");
+    let (stl, _) = single_stl(&si);
+    assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
+    assert_eq!(
+        stl.ctype,
+        Enum::Named(EnumNamed::Object),
+        "vector<string> ctype must be kObject (61) as written by ROOT"
+    );
+    // `make_streamer_for_marshaler_type` names the streamer element
+    // `"This"` (the marker `TFile::ReadStreamerInfo` uses to recognise an
+    // STL record) and sets its `ename` (the C++ type name ROOT stores in
+    // `TStreamerElement::fTypeName`) to the container class name, which
+    // is what ROOT writes for a `vector<string>` member
+    // (`fTypeName = "vector<string>"`).
+    assert_eq!(stl.element.name(), "This");
+    assert_eq!(
+        stl.element.title(),
+        "<string> Used to call the proper TStreamerInfo case"
+    );
+    assert_eq!(stl.element.ename, "vector<string>");
+}
+
+/// `make_streamer_for_marshaler_type::<Vec<bool>>()` must succeed (no
+/// panic) and produce a `TStreamerSTL` with `vtype = STLvector` and
+/// `ctype = EnumNamed::Bool` (18), matching ROOT 6.32.24's
+/// `TStreamerSTL` proxy constructor (`fCtype = proxy.GetType()` for the
+/// basic type bool).
+#[test]
+fn make_streamer_for_vec_bool_matches_root_6_32_24() {
+    let si = make_streamer_for_marshaler_type::<Vec<bool>>().unwrap();
+    assert_eq!(si.name(), "vector<bool>");
+    let (stl, _) = single_stl(&si);
+    assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
+    assert_eq!(
+        stl.ctype,
+        Enum::Named(EnumNamed::Bool),
+        "vector<bool> ctype must be kBool (18) as written by ROOT"
+    );
+    assert_eq!(stl.element.name(), "This");
+    assert_eq!(
+        stl.element.title(),
+        "<Bool_t> Used to call the proper TStreamerInfo case"
+    );
+    assert_eq!(stl.element.ename, "vector<bool>");
+}
+
+/// `make_streamer_for_marshaler_type` must succeed (no panic) for nested
+/// `Vec<Vec<T>>` and produce a `TStreamerSTL` with `vtype = STLvector`
+/// and `ctype = EnumNamed::Object` (61), matching ROOT 6.32.24: the
+/// `vector<vector<int> >` StreamerInfo observed in
+/// tests/stl_containers/stl_containers.root carries one TStreamerSTL
+/// element with fSTLtype = 1 (kSTLvector) and fCtype = 61 (kObject),
+/// because the collection proxy's value class (`vector<int>`) is a
+/// non-pointer class (TStreamerElement.cxx proxy constructor).
+#[test]
+fn make_streamer_for_nested_vec_matches_root_6_32_24() {
+    // Vec<Vec<i32>>: element class_name "vector<int32_t>" must resolve
+    // to Object (61) instead of panicking in EnumNamed::from_string.
+    let si = make_streamer_for_marshaler_type::<Vec<Vec<i32>>>().unwrap();
+    assert_eq!(si.name(), "vector<vector<int32_t>>");
+    let (stl, _) = single_stl(&si);
+    assert_vtype_is_stl_vector(&stl.vtype); // ROOT::kSTLvector = 1
+    assert_eq!(
+        stl.ctype,
+        Enum::Named(EnumNamed::Object),
+        "vector<vector<int32_t>> ctype must be kObject (61) as written by ROOT"
+    );
+    assert_eq!(stl.element.name(), "This");
+    assert_eq!(
+        stl.element.title(),
+        "<vector<int32_t>> Used to call the proper TStreamerInfo case"
+    );
+    assert_eq!(stl.element.ename, "vector<vector<int32_t>>");
+
+    // Vec<Vec<f64>>
+    let si = make_streamer_for_marshaler_type::<Vec<Vec<f64>>>().unwrap();
+    assert_eq!(si.name(), "vector<vector<double>>");
+    let (stl, _) = single_stl(&si);
+    assert_vtype_is_stl_vector(&stl.vtype);
+    assert_eq!(
+        stl.ctype,
+        Enum::Named(EnumNamed::Object),
+        "vector<vector<double>> ctype must be kObject (61) as written by ROOT"
+    );
+
+    // Vec<Vec<String>>
+    let si = make_streamer_for_marshaler_type::<Vec<Vec<String>>>().unwrap();
+    assert_eq!(si.name(), "vector<vector<string>>");
+    let (stl, _) = single_stl(&si);
+    assert_vtype_is_stl_vector(&stl.vtype);
+    assert_eq!(
+        stl.ctype,
+        Enum::Named(EnumNamed::Object),
+        "vector<vector<string>> ctype must be kObject (61) as written by ROOT"
+    );
+}
+
+/// STL collection-proxy `TStreamerInfo` records must carry
+/// `fClassVersion = 6`, the class version ROOT reports for
+/// `vector<int>` / `vector<string>` proxies (verified with
+/// `TClass::GetClass("vector<int>")->GetClassVersion() == 6` in both
+/// ROOT 6.32.24 and ROOT 6.40.06, on `libstdc++` and `libc++`). A
+/// record with the `Default`-derived `clsver = 0` is rejected by
+/// `TFile::ReadStreamerInfo` with `illegal uid=-2`.
+#[test]
+fn make_streamer_for_vec_carries_clsver_6() {
+    for si in [
+        make_streamer_for_marshaler_type::<Vec<i32>>().unwrap(),
+        make_streamer_for_marshaler_type::<Vec<String>>().unwrap(),
+        make_streamer_for_marshaler_type::<Vec<Vec<i32>>>().unwrap(),
+    ] {
+        assert_eq!(
+            si.clsver(),
+            6,
+            "{} StreamerInfo clsver must be 6 (ROOT proxy class version), got {}",
+            si.name(),
+            si.clsver()
+        );
+    }
+}
+
+/// The `clsver = 6` change must not perturb the ROOT-computed
+/// `fCheckSum`: `vector<int>` = 9976712 and `vector<string>` = 269382332
+/// (measured with `TClass::GetCheckSum()` in the ROOT 6.32.24 REPL),
+/// bit-for-bit identical to `compute_streamer_info_checksum`.
+#[test]
+fn make_streamer_for_vec_checksum_parity_with_clsver_6() {
+    use crate::rdict::checksum::compute_streamer_info_checksum;
+
+    let vi = make_streamer_for_marshaler_type::<Vec<i32>>().unwrap();
+    assert_eq!(vi.clsver(), 6);
+    assert_eq!(vi.chksum(), 9976712);
+    assert_eq!(
+        compute_streamer_info_checksum("vector<int>", &vi.elems.list),
+        9976712
+    );
+
+    let vs = make_streamer_for_marshaler_type::<Vec<String>>().unwrap();
+    assert_eq!(vs.clsver(), 6);
+    assert_eq!(vs.chksum(), 269382332);
+    assert_eq!(
+        compute_streamer_info_checksum("vector<string>", &vs.elems.list),
+        269382332
+    );
+}
+
+#[test]
+fn make_struct_streamer_info_matches_root_6_40_06() {
+    let fields = vec![
+        field("b", "bool", None),
+        field("i", "int", None),
+        field("f", "float", None),
+        field("d", "double", None),
+        field("arr", "float", Some(4)),
+    ];
+    let si = make_struct_streamer_info("MyData", &fields).unwrap();
+
+    assert_eq!(si.name(), "MyData");
+    // ROOT reports class version 1 for a foreign struct built by its
+    // dictionary (TClass::GetClass("MyData")->GetClassVersion() == 1).
+    assert_eq!(si.clsver(), 1);
+    assert_eq!(si.elems.list.len(), 5, "one element per field");
+
+    // (name, fType, fTypeName, fSize) as recorded on file by ROOT 6.40.06.
+    let expected = [
+        ("b", 18, "bool", 1),     // kBool
+        ("i", 3, "int", 4),       // kInt
+        ("f", 5, "float", 4),     // kFloat
+        ("d", 8, "double", 8),    // kDouble
+        ("arr", 25, "float", 16), // kOffsetL + kFloat, full member length
+    ];
+    for (s, (ename, etype, ename_ty, esize)) in si.elems.list.iter().zip(expected.iter()) {
+        let el = s.element();
+        assert_eq!(el.name(), *ename, "element name");
+        assert_eq!(el.etype().to_i32(), *etype, "element {} fType", ename);
+        assert_eq!(el.esize, *esize, "element {} fSize", ename);
+        assert_eq!(el.ename, *ename_ty, "element {} fTypeName", ename);
+    }
+
+    // Scalar fields: no array metadata.
+    let scalar = si.elems.list[0].element();
+    assert_eq!(scalar.arr_dim, 0);
+    assert_eq!(scalar.arr_len, 0);
+    assert_eq!(scalar.max_idx, [0; 5]);
+
+    // Array field: kOffsetL-based fType, fArrayDim = 1, fArrayLength = 4,
+    // fMaxIndex = [4, 0, 0, 0, 0], fSize = 4 * 4 = 16.
+    let arr = si.elems.list[4].element();
+    assert_eq!(arr.etype(), &Enum::Int(25));
+    assert_eq!(arr.arr_dim, 1);
+    assert_eq!(arr.arr_len, 4);
+    assert_eq!(arr.max_idx, [4, 0, 0, 0, 0]);
+    assert_eq!(arr.esize, 16);
+}
+
+/// Every supported primitive field type must map to the ROOT ctype and
+/// element size ROOT writes for the corresponding C++ member.
+#[test]
+fn make_struct_streamer_info_all_primitive_types() {
+    let fields = vec![
+        field("f_b", "bool", None),
+        field("f_i8", "int8_t", None),
+        field("f_u8", "uint8_t", None),
+        field("f_i16", "int16_t", None),
+        field("f_u16", "uint16_t", None),
+        field("f_i32", "int", None),
+        field("f_u32", "unsigned int", None),
+        field("f_i64", "int64_t", None),
+        field("f_u64", "uint64_t", None),
+        field("f_f32", "float", None),
+        field("f_f64", "double", None),
+    ];
+    let si = make_struct_streamer_info("AllPrims", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), fields.len());
+
+    // (fType, fSize) per ROOT TDataType codes.
+    let expected: [(&str, i32, i32); 11] = [
+        ("f_b", 18, 1),   // bool
+        ("f_i8", 1, 1),   // int8_t
+        ("f_u8", 11, 1),  // uint8_t
+        ("f_i16", 2, 2),  // int16_t
+        ("f_u16", 12, 2), // uint16_t
+        ("f_i32", 3, 4),  // int
+        ("f_u32", 13, 4), // unsigned int
+        ("f_i64", 16, 8), // int64_t
+        ("f_u64", 17, 8), // uint64_t
+        ("f_f32", 5, 4),  // float
+        ("f_f64", 8, 8),  // double
+    ];
+    for (s, (ename, etype, esize)) in si.elems.list.iter().zip(expected.iter()) {
+        let el = s.element();
+        assert_eq!(el.name(), *ename, "element name");
+        assert_eq!(el.etype().to_i32(), *etype, "fType of {}", ename);
+        assert_eq!(el.esize, *esize, "fSize of {}", ename);
+        assert_eq!(el.arr_dim, 0);
+    }
+}
+
+/// A `u16[3]` array field must carry `fType = kOffsetL (20) + kUShort
+/// (12) = 32`, `fSize = 3 * 2 = 6`, `fArrayDim = 1`, `fArrayLength = 3`,
+/// `fMaxIndex = [3, 0, 0, 0, 0]`.
+#[test]
+fn make_struct_streamer_info_array_field_u16() {
+    let fields = vec![field("a", "uint16_t", Some(3))];
+    let si = make_struct_streamer_info("ArrU16", &fields).unwrap();
+    let el = si.elems.list[0].element();
+    assert_eq!(el.etype(), &Enum::Int(32));
+    assert_eq!(el.esize, 6);
+    assert_eq!(el.arr_dim, 1);
+    assert_eq!(el.arr_len, 3);
+    assert_eq!(el.max_idx, [3, 0, 0, 0, 0]);
+    assert_eq!(el.ename, "uint16_t");
+}
+
+/// The checksum of the reference struct must be bit-for-bit equal to the
+/// ROOT-computed value (1374275442, measured with `TClass::GetCheckSum()`
+/// in the ROOT 6.40.06 REPL), for both the `MyData` spelling and the
+/// custom-name spelling (the checksum folds the class name, so it must
+/// change when the class name changes).
+#[test]
+fn make_struct_streamer_info_checksum_parity_with_root() {
+    use crate::rdict::checksum::compute_streamer_info_checksum;
+
+    let fields = vec![
+        field("b", "bool", None),
+        field("i", "int", None),
+        field("f", "float", None),
+        field("d", "double", None),
+        field("arr", "float", Some(4)),
+    ];
+    let si = make_struct_streamer_info("MyData", &fields).unwrap();
+    assert_eq!(si.chksum(), 1374275442);
+    assert_eq!(
+        compute_streamer_info_checksum("MyData", &si.elems.list),
+        1374275442
+    );
+
+    // Same field layout, different class name: the checksum must follow
+    // the class name exactly (ROOT folds the name first).
+    let si2 = make_struct_streamer_info("CustomName", &fields).unwrap();
+    assert_ne!(
+        si2.chksum(),
+        1374275442,
+        "class name must fold into the checksum"
+    );
+    assert_eq!(
+        compute_streamer_info_checksum("CustomName", &si2.elems.list),
+        si2.chksum()
+    );
+}
+
+// ------------------------------------------------------------------
+// Flat custom struct with a std::string member (Lot 5b2)
+// ------------------------------------------------------------------
+
+/// A `String` field must produce one `TStreamerSTLstring` element with
+/// exactly the metadata ROOT 6.40.06 writes for a `std::string` data
+/// member (decoded from the on-file streamer info of a ROOT-written
+/// `SplitStlEvt` struct: element `fType = 300` (`kSTL`), `fTypeName =
+/// "string"`, `fSize = 32` (`sizeof(std::string)`), `fArrayDim = 0`,
+/// `fArrayLength = 0`, `fMaxIndex = [0; 5]`, title `""`; wrapped
+/// `TStreamerSTL` `fSTLtype = fCtype = 365` (`kSTLstring`)).
+#[test]
+fn make_struct_streamer_info_string_field_matches_root_6_40_06() {
+    let fields = vec![field("label", "string", None)];
+    let si = make_struct_streamer_info("SData", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), 1);
+
+    match &si.elems.list[0] {
+        Streamer::STLstring(stlstring) => {
+            let el = stlstring.streamer_stl.element();
+            assert_eq!(el.name(), "label");
+            assert_eq!(
+                el.etype().to_i32(),
+                300,
+                "element fType must be kSTL (300), as ROOT writes it"
+            );
+            assert_eq!(el.esize, 32, "fSize must be sizeof(std::string) = 32");
+            assert_eq!(el.ename, "string", "fTypeName must be 'string'");
+            assert_eq!(el.arr_dim, 0);
+            assert_eq!(el.arr_len, 0);
+            assert_eq!(el.max_idx, [0; 5]);
+
+            let stl = &stlstring.streamer_stl;
+            assert!(
+                matches!(stl.vtype, ESTLType::STLstdstring),
+                "vtype must be STLstdstring (365), got {:?}",
+                stl.vtype
+            );
+            assert_eq!(
+                stl.ctype,
+                Enum::Named(EnumNamed::STLstring),
+                "ctype must be kSTLstring (365)"
+            );
+        }
+        other => panic!("expected Streamer::STLstring, got {}", other.class()),
+    }
+}
+
+/// The checksum of a mixed struct with a `std::string` member must be
+/// bit-for-bit equal to the ROOT 6.40.06 value (3422124623, measured
+/// with `TClass::GetCheckSum()` on the ROOT-written `SData` struct
+/// `int32_t id; std::string label; double weight;`), for both the
+/// `string` and the `std::string` element type-name spellings (the
+/// checksum normalization maps both to `string`).
+#[test]
+fn make_struct_streamer_info_string_checksum_parity_with_root() {
+    use crate::rdict::checksum::compute_streamer_info_checksum;
+
+    let fields = vec![
+        field("id", "int", None),
+        field("label", "string", None),
+        field("weight", "double", None),
+    ];
+    let si = make_struct_streamer_info("SData", &fields).unwrap();
+    assert_eq!(
+        si.chksum(),
+        3422124623,
+        "SData checksum must match the ROOT 6.40.06 value"
+    );
+    assert_eq!(
+        compute_streamer_info_checksum("SData", &si.elems.list),
+        3422124623
+    );
+
+    // A `std::string`-spelled field type name folds identically.
+    let fields_std = vec![
+        field("id", "int", None),
+        field("label", "std::string", None),
+        field("weight", "double", None),
+    ];
+    let si_std = make_struct_streamer_info("SData", &fields_std).unwrap();
+    assert_eq!(
+        si_std.chksum(),
+        3422124623,
+        "std::string spelling must fold to the same checksum"
+    );
+}
+
+// ------------------------------------------------------------------
+// Flat custom struct with 1D std::vector members (Lot 5b3)
+// ------------------------------------------------------------------
+
+/// A `Vec<T>` field must produce one `TStreamerSTL` element with exactly
+/// the metadata ROOT 6.40.06 writes for a `std::vector<T>` data member
+/// (decoded from the on-file streamer info of the ROOT-written `ProbeAll`
+/// probe struct): element `fType = 300` (`kSTL`), `fSize = 24`
+/// (`sizeof(std::vector<T>)`) — except 40 for `vector<bool>` —
+/// `fTypeName = "vector<canonical>"`, `fArrayDim = 0`,
+/// `fArrayLength = 0`, `fMaxIndex = [0; 5]`, title `""`; `fSTLtype = 1`
+/// (`kSTLvector`) and `fCtype` = the element `TDataType` code (61 for
+/// `string`).
+#[test]
+fn make_struct_streamer_info_vec_field_matches_root_6_40_06() {
+    // int32_t member: vector<int>, fCtype 3 (kInt), fSize 24.
+    let fields = vec![vec_field("v_i32", "int", 3, 4)];
+    let si = make_struct_streamer_info("VecI32", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), 1);
+    match &si.elems.list[0] {
+        Streamer::Stl(stl) => {
+            let el = stl.element();
+            assert_eq!(el.name(), "v_i32");
+            assert_eq!(
+                el.etype().to_i32(),
+                300,
+                "element fType must be kSTL (300), not kStreamer (500)"
+            );
+            assert_eq!(el.esize, 24, "fSize must be sizeof(std::vector<T>) = 24");
+            assert_eq!(el.ename, "vector<int>", "fTypeName must be 'vector<int>'");
+            assert_eq!(el.arr_dim, 0);
+            assert_eq!(el.arr_len, 0);
+            assert_eq!(el.max_idx, [0; 5]);
+            assert_eq!(el.title(), "", "title must be empty");
+            assert!(
+                matches!(stl.vtype, ESTLType::STLvector),
+                "vtype must be STLvector (1), got {:?}",
+                stl.vtype
+            );
+            assert_eq!(
+                stl.ctype,
+                Enum::Named(EnumNamed::Int),
+                "fCtype must be kInt (3)"
+            );
+        }
+        other => panic!("expected Streamer::Stl, got {}", other.class()),
+    }
+
+    // string member: vector<string>, fCtype 61 (kObject).
+    let fields = vec![vec_field("v_str", "string", 61, 24)];
+    let si = make_struct_streamer_info("VecStr", &fields).unwrap();
+    match &si.elems.list[0] {
+        Streamer::Stl(stl) => {
+            assert_eq!(stl.element().ename, "vector<string>");
+            assert_eq!(stl.element().esize, 24);
+            assert_eq!(
+                stl.ctype,
+                Enum::Named(EnumNamed::Object),
+                "vector<string> fCtype must be kObject (61)"
+            );
+        }
+        other => panic!("expected Streamer::Stl, got {}", other.class()),
+    }
+
+    // bool member: vector<bool>, fSize 40 (bitset-backed
+    // sizeof(std::vector<bool>)), fCtype 18 (kBool).
+    let fields = vec![vec_field("v_bool", "bool", 18, 1)];
+    let si = make_struct_streamer_info("VecBool", &fields).unwrap();
+    match &si.elems.list[0] {
+        Streamer::Stl(stl) => {
+            assert_eq!(stl.element().ename, "vector<bool>");
+            assert_eq!(
+                stl.element().esize,
+                40,
+                "fSize must be sizeof(std::vector<bool>) = 40"
+            );
+            assert_eq!(
+                stl.ctype,
+                Enum::Named(EnumNamed::Bool),
+                "fCtype must be kBool (18)"
+            );
+        }
+        other => panic!("expected Streamer::Stl, got {}", other.class()),
+    }
+}
+
+/// Every supported `Vec<T>` element type must map to the exact canonical
+/// ROOT `fTypeName` spelling and `fCtype` ROOT 6.40.06 writes (decoded
+/// from the `ProbeAll` probe struct on this linuxx8664gcc platform, where
+/// `int64_t` = `long`): `vector<signed char>` (1),
+/// `vector<unsigned char>` (11), `vector<short>` (2),
+/// `vector<unsigned short>` (12), `vector<int>` (3),
+/// `vector<unsigned int>` (13), `vector<long>` (4),
+/// `vector<unsigned long>` (14), `vector<float>` (5),
+/// `vector<double>` (8), `vector<bool>` (18) and `vector<string>` (61).
+#[test]
+fn make_struct_streamer_info_vec_all_element_types() {
+    let fields = vec![
+        vec_field("v_b", "bool", 18, 1),
+        vec_field("v_i8", "signed char", 1, 1),
+        vec_field("v_u8", "unsigned char", 11, 1),
+        vec_field("v_i16", "short", 2, 2),
+        vec_field("v_u16", "unsigned short", 12, 2),
+        vec_field("v_i32", "int", 3, 4),
+        vec_field("v_u32", "unsigned int", 13, 4),
+        vec_field("v_i64", "long", 4, 8),
+        vec_field("v_u64", "unsigned long", 14, 8),
+        vec_field("v_f32", "float", 5, 4),
+        vec_field("v_f64", "double", 8, 8),
+        vec_field("v_str", "string", 61, 24),
+    ];
+    let si = make_struct_streamer_info("AllVecs", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), fields.len());
+
+    let expected: [(&str, &str, i32, i32); 12] = [
+        ("v_b", "vector<bool>", 18, 40),
+        ("v_i8", "vector<signed char>", 1, 24),
+        ("v_u8", "vector<unsigned char>", 11, 24),
+        ("v_i16", "vector<short>", 2, 24),
+        ("v_u16", "vector<unsigned short>", 12, 24),
+        ("v_i32", "vector<int>", 3, 24),
+        ("v_u32", "vector<unsigned int>", 13, 24),
+        ("v_i64", "vector<long>", 4, 24),
+        ("v_u64", "vector<unsigned long>", 14, 24),
+        ("v_f32", "vector<float>", 5, 24),
+        ("v_f64", "vector<double>", 8, 24),
+        ("v_str", "vector<string>", 61, 24),
+    ];
+    for (s, (ename, ename_ty, ctype, esize)) in si.elems.list.iter().zip(expected.iter()) {
+        match s {
+            Streamer::Stl(stl) => {
+                let el = stl.element();
+                assert_eq!(el.name(), *ename, "element name");
+                assert_eq!(
+                    el.etype().to_i32(),
+                    300,
+                    "fType of {ename} must be kSTL (300)"
+                );
+                assert_eq!(el.ename, *ename_ty, "fTypeName of {}", ename);
+                assert_eq!(el.esize, *esize, "fSize of {}", ename);
+                assert_eq!(stl.ctype.to_i32(), *ctype, "fCtype of {}", ename);
+                assert!(
+                    matches!(stl.vtype, ESTLType::STLvector),
+                    "vtype of {ename} must be STLvector"
+                );
+            }
+            other => panic!("expected Streamer::Stl for {ename}, got {}", other.class()),
+        }
+    }
+}
+
+/// The checksum of the `ProbeAll` probe struct must be bit-for-bit equal
+/// to the ROOT 6.40.06 value (1864811920, measured with
+/// `TClass::GetCheckSum()` on the ROOT-written file), for the exact 23-
+/// member probe layout (`int id` + 22 `std::vector<T>` members, see
+/// `/tmp/lot5b3_probe/probe_write.C`). The canonical `vector<...>`
+/// spellings above are exactly what the checksum folds, including the
+/// `vector<Long64_t>` / `vector<ULong64_t>` spellings of the explicit
+/// `long long` members (which canonicalize differently from the
+/// `int64_t` = `long` spelling on this platform).
+#[test]
+fn make_struct_streamer_info_vec_checksum_parity_with_root() {
+    use crate::rdict::checksum::compute_streamer_info_checksum;
+
+    // The exact `ProbeAll` probe layout: `int id` plus one
+    // `std::vector<T>` member per element type, in declaration order.
+    // The `root_type` spellings are the canonical on-file `fTypeName`
+    // values of the probe dump (verified in Step 1).
+    let fields = vec![
+        field("id", "int", None),
+        vec_field("v_i8", "char", 1, 1),
+        vec_field("v_i8s", "signed char", 1, 1),
+        vec_field("v_u8", "unsigned char", 11, 1),
+        vec_field("v_i16", "short", 2, 2),
+        vec_field("v_u16", "unsigned short", 12, 2),
+        vec_field("v_i32", "int", 3, 4),
+        vec_field("v_u32", "unsigned int", 13, 4),
+        vec_field("v_i64", "long", 4, 8),
+        vec_field("v_u64", "unsigned long", 14, 8),
+        vec_field("v_i64ll", "Long64_t", 16, 8),
+        vec_field("v_u64ll", "ULong64_t", 17, 8),
+        vec_field("v_i8t", "signed char", 1, 1),
+        vec_field("v_i16t", "short", 2, 2),
+        vec_field("v_i32t", "int", 3, 4),
+        vec_field("v_i64t", "long", 4, 8),
+        vec_field("v_u8t", "unsigned char", 11, 1),
+        vec_field("v_u16t", "unsigned short", 12, 2),
+        vec_field("v_u32t", "unsigned int", 13, 4),
+        vec_field("v_u64t", "unsigned long", 14, 8),
+        vec_field("v_f32", "float", 5, 4),
+        vec_field("v_f64", "double", 8, 8),
+        vec_field("v_bool", "bool", 18, 1),
+        vec_field("v_str", "string", 61, 24),
+    ];
+
+    let si = make_struct_streamer_info("ProbeAll", &fields).unwrap();
+    assert_eq!(
+        si.chksum(),
+        1864811920,
+        "ProbeAll checksum must match the ROOT 6.40.06 value"
+    );
+    assert_eq!(
+        compute_streamer_info_checksum("ProbeAll", &si.elems.list),
+        1864811920
+    );
+}
+
+/// A struct mixing primitives, arrays, `String` and `Vec<T>` fields must
+/// emit one element per field in declaration order with the right
+/// streamer class.
+#[test]
+fn make_struct_streamer_info_mixed_fields() {
+    let fields = vec![
+        field("id", "int", None),
+        field("vals", "float", Some(2)),
+        field("label", "string", None),
+        field("weight", "double", None),
+    ];
+    let si = make_struct_streamer_info("Mixed", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), 4, "one element per field");
+
+    let classes: Vec<&str> = si.elems.list.iter().map(|s| s.class()).collect();
+    assert_eq!(
+        classes,
+        vec![
+            "TStreamerBasicType",
+            "TStreamerBasicType",
+            "TStreamerSTLstring",
+            "TStreamerBasicType"
+        ]
+    );
+
+    let names: Vec<&str> = si.elems.list.iter().map(|s| s.name()).collect();
+    assert_eq!(names, vec!["id", "vals", "label", "weight"]);
+
+    // The array element keeps its kOffsetL-based fType.
+    assert_eq!(si.elems.list[1].element().etype().to_i32(), 25);
+    assert_eq!(si.elems.list[1].element().esize, 8);
+}
+
+/// `StreamerSTLstring::marshal` must write the record the way ROOT does:
+/// header version 2 (`STREAMER_STLSTRING`), then the wrapped
+/// `TStreamerSTL` record (header version 3, element, `fSTLtype`,
+/// `fCtype`), and `unmarshal` must decode it back exactly.
+#[test]
+fn streamer_stlstring_marshal_roundtrip() {
+    use crate::rbytes::{Marshaler, RVersioner, Unmarshaler};
+    use crate::rdict::streamers::streamer_types::StreamerSTLstring;
+
+    let mut element = StreamerElement::new("label", EnumNamed::Streamer.into(), 32, 0);
+    element.ename = "string".to_string();
+    let stlstring = StreamerSTLstring {
+        streamer_stl: StreamerSTL {
+            element,
+            vtype: ESTLType::STLstdstring,
+            ctype: EnumNamed::STLstring.into(),
+        },
+    };
+
+    // The class version of the record is STREAMER_STLSTRING (2), not the
+    // wrapped TStreamerSTL version (3).
+    assert_eq!(stlstring.rversion(), crate::rvers::STREAMER_STLSTRING);
+
+    // marshal must not panic (it used to be todo!()) and produce bytes.
+    let mut w = crate::rbytes::WBuffer::new(0);
+    let n = stlstring.marshal(&mut w).expect("marshal");
+    assert!(n > 0);
+
+    // The header of the record carries version 2.
+    let bytes = w.buffer();
+    let vers = u16::from_be_bytes([bytes[4], bytes[5]]);
+    assert_eq!(vers, crate::rvers::STREAMER_STLSTRING as u16);
+
+    // unmarshal must decode it back exactly.
+    let mut r = crate::RBuffer::new(&bytes, 0);
+    let mut decoded = StreamerSTLstring::default();
+    decoded.unmarshal(&mut r).expect("unmarshal");
+    assert_eq!(decoded.streamer_stl.element.name(), "label");
+    assert_eq!(decoded.streamer_stl.element.ename, "string");
+    assert_eq!(decoded.streamer_stl.element.esize, 32);
+    assert!(matches!(decoded.streamer_stl.vtype, ESTLType::STLstdstring));
+    assert_eq!(
+        decoded.streamer_stl.ctype,
+        Enum::Named(EnumNamed::STLstring)
+    );
+}
+
+// ------------------------------------------------------------------
+// Nested custom struct TStreamerInfo (Lot 6a)
+// ------------------------------------------------------------------
+
+/// A nested struct field must produce one `TStreamerObjectAny` element
+/// with exactly the metadata ROOT 6.40.06 writes for a non-TObject class
+/// data member: element `fType` = 62 (`kAny`), `fSize` = the nested
+/// type's C++ `sizeof` (sum of its own field sizes, computed
+/// recursively), `fTypeName` = the nested ROOT class name, `fArrayDim`
+/// = 0, `fArrayLength` = 0, `fMaxIndex` = `[0; 5]`, title `""`.
+#[test]
+fn make_struct_streamer_info_nested_field_object_any() {
+    // Inner { x: i32, d: f64 } => sizeof = 4 + 8 = 12.
+    let inner = [field("x", "int", None), field("d", "double", None)];
+    let fields = vec![
+        field("id", "int", None),
+        nested_field("inner", "Inner", inner.to_vec()),
+    ];
+    let si = make_struct_streamer_info("Outer", &fields).unwrap();
+    assert_eq!(si.elems.list.len(), 2);
+
+    // The nested element is a TStreamerObjectAny with fType = 62.
+    let el = si.elems.list[1].element();
+    assert_eq!(el.name(), "inner");
+    assert_eq!(
+        el.etype().to_i32(),
+        62,
+        "nested element fType must be kAny (62)"
+    );
+    assert_eq!(el.ename, "Inner", "fTypeName = the nested ROOT class name");
+    assert_eq!(el.esize, 12, "fSize = sizeof(Inner) = 4 + 8");
+    assert_eq!(el.arr_dim, 0);
+    assert_eq!(el.arr_len, 0);
+    assert_eq!(el.max_idx, [0; 5]);
+
+    // fSize is computed RECURSIVELY: a 3-level chain
+    // Outer -> Middle { inner: Inner, leaf: Leaf { t: bool } } records
+    // sizeof(Middle) = sizeof(Inner) + sizeof(Leaf) = 12 + 1.
+    let leaf = [field("t", "bool", None)];
+    let middle = [
+        nested_field("inner", "Inner", inner.to_vec()),
+        nested_field("leaf", "Leaf", leaf.to_vec()),
+    ];
+    let si3 = make_struct_streamer_info("Outer3", &[nested_field("m", "Middle", middle.to_vec())])
+        .unwrap();
+    let el3 = si3.elems.list[0].element();
+    assert_eq!(el3.esize, 13, "fSize recurses through every nested level");
+}
+
+/// `make_struct_streamer_infos` must emit one record per struct level,
+/// deduplicated by class name in deterministic first-encounter
+/// depth-first order: `Outer { first: Inner, second: Inner }` yields
+/// EXACTLY 2 records (`Outer`, `Inner`), never a duplicate `Inner`; and
+/// a 3-level chain yields 3 records in declaration order
+/// (`Outer`, `Middle`, `Leaf`). Every record carries `fClassVersion = 1`
+/// and a `fCheckSum` bit-for-bit equal to
+/// `compute_streamer_info_checksum` (no hardcoded checksums).
+#[test]
+fn make_struct_streamer_infos_dedup_exact_count_and_order() {
+    use crate::rdict::checksum::compute_streamer_info_checksum;
+
+    let inner = [field("x", "int", None)];
+
+    // Outer { first: Inner, second: Inner }: exactly 2 records.
+    let fields = vec![
+        nested_field("first", "Inner", inner.to_vec()),
+        nested_field("second", "Inner", inner.to_vec()),
+    ];
+    let (root, all) = make_struct_streamer_infos("Outer", &fields).unwrap();
+    assert_eq!(root.name(), "Outer");
+    assert_eq!(
+        all.len(),
+        2,
+        "duplicate nested type must collapse to ONE record"
+    );
+    assert_eq!(all[0].name(), "Outer");
+    assert_eq!(all[1].name(), "Inner");
+    for si in &all {
+        assert_eq!(si.clsver(), 1, "{} clsver must be 1", si.name());
+        assert_eq!(
+            si.chksum(),
+            compute_streamer_info_checksum(si.name(), &si.elems.list),
+            "checksum parity for {}",
+            si.name()
+        );
+    }
+
+    // 3-level chain Outer -> Middle -> Leaf: 3 records, declaration order.
+    let leaf = [field("t", "bool", None)];
+    let middle = [nested_field("leaf", "Leaf", leaf.to_vec())];
+    let outer = [nested_field("m", "Middle", middle.to_vec())];
+    let (_root, all) = make_struct_streamer_infos("Outer3", &outer).unwrap();
+    let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
+    assert_eq!(names, vec!["Outer3", "Middle", "Leaf"]);
+
+    // A struct with TWO DIFFERENT nested types emits one record per
+    // type, in first-encounter order.
+    let fields = vec![
+        nested_field("a", "Inner", inner.to_vec()),
+        nested_field("b", "Other", leaf.to_vec()),
+    ];
+    let (_root, all) = make_struct_streamer_infos("Multi", &fields).unwrap();
+    let names: Vec<&str> = all.iter().map(|si| si.name()).collect();
+    assert_eq!(names, vec!["Multi", "Inner", "Other"]);
+
+    // A struct without nested fields yields exactly one record.
+    let fields = vec![field("x", "int", None)];
+    let (_root, all) = make_struct_streamer_infos("Flat", &fields).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].name(), "Flat");
+}
+
+/// The `TStreamerObjectAny` record must be serializable through its
+/// `Marshaler` impl (the header + element round-trips byte-for-byte
+/// through `RBuffer`), so the nested streamer element can actually be
+/// written to a file and read back by ROOT and oxyroot.
+#[test]
+fn streamer_object_any_marshal_roundtrip() {
+    use crate::rdict::streamers::streamer_types::StreamerObjectAny;
+
+    // Inner { x: i32, d: f64 } => fSize 12, fType 62.
+    let inner = [field("x", "int", None), field("d", "double", None)];
+    let fields = vec![nested_field("inner", "Inner", inner.to_vec())];
+    let si = make_struct_streamer_info("Outer", &fields).unwrap();
+
+    // Extract the ObjectAny element of the record.
+    let object_any = match &si.elems.list[0] {
+        Streamer::ObjectAny(oa) => oa.clone(),
+        other => panic!("expected Streamer::ObjectAny, got {}", other.class()),
+    };
+    assert_eq!(object_any.element.etype().to_i32(), 62);
+    assert_eq!(object_any.element.ename, "Inner");
+    assert_eq!(object_any.element.esize, 12);
+
+    // Marshal the element, then unmarshal it back: the on-file framing
+    // (TStreamerObjectAny header version 2 + TStreamerElement + header
+    // check) must round-trip exactly.
+    let mut w = crate::rbytes::wbuffer::WBuffer::new(0);
+    object_any.marshal(&mut w).expect("marshal");
+    let bytes = w.buffer();
+
+    let mut r = crate::rbytes::rbuffer::RBuffer::new(&bytes, 0);
+    let mut decoded = StreamerObjectAny::default();
+    decoded.unmarshal(&mut r).expect("unmarshal");
+    assert_eq!(decoded.element.name(), "inner");
+    assert_eq!(decoded.element.etype().to_i32(), 62, "fType kAny (62)");
+    assert_eq!(decoded.element.ename, "Inner");
+    assert_eq!(decoded.element.esize, 12);
+    assert_eq!(decoded.element.arr_dim, 0);
+    assert_eq!(decoded.element.arr_len, 0);
+    assert_eq!(decoded.element.max_idx, [0; 5]);
+    assert_eq!(r.pos() as usize, bytes.len(), "no bytes left over");
+}
