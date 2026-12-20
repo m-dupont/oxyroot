@@ -36,6 +36,23 @@ pub struct WriterTree<'a> {
     basket_size: i32,
 }
 
+/// Default split level used by [`WriterTree::new_branch`] when the provider
+/// item is a splittable `#[derive(Marshaler)]` custom struct: the branch is
+/// written as a split columnar `TBranchElement` hierarchy (`fSplitLevel = 99`
+/// on the parent, ROOT `Unroll` convention).
+///
+/// [`WriterTree::new_branch`] transparently falls back to the unsplit writer
+/// (`split_level = 0`) for every other provider type — a primitive scalar,
+/// `String`, `Vec<T>`, `[T; N]` — and for any custom struct carrying a field
+/// ROOT's split writer cannot represent (for instance a `Vec<Inner>` whose
+/// element struct has a non-splittable field), so no provider type ever
+/// panics or errors at branch creation. Pass
+/// [`new_branch_with_split`](WriterTree::new_branch_with_split) with
+/// `split_level <= 0`, or write through
+/// [`new_branch_with_basket_size`](WriterTree::new_branch_with_basket_size)
+/// (always unsplit), to force the unsplit layout for a splittable struct.
+pub const DEFAULT_SPLIT_LEVEL: i32 = 99;
+
 /// Argument for callbacks called before and during writing branches. Callbacks are mainly used to
 /// monitor the writing process and by the derive [WriteToTree macro](../derive.WriteToTree.html).
 #[derive(Debug)]
@@ -93,12 +110,43 @@ impl<'a> WriterTree<'a> {
         sis.push(si);
     }
 
+    /// Register the `TStreamerInfo` records buffered by a successful split
+    /// branch build (Lot 7c-3).
+    ///
+    /// A split build collects its streamer infos in a `SplitPreparation`
+    /// buffer instead of pushing them straight into the tree, so a build that
+    /// fails half-way leaves the tree untouched: [`new_branch`](#method.new_branch)
+    /// can then fall back to the unsplit writer without the failed attempt
+    /// having double-registered the records (`RootFileStreamerInfoContext::
+    /// push` does not dedup; the file-level `add_streamer_info` deduplicates
+    /// by name only at tree close).
+    pub(crate) fn register_split_streamers(&mut self, streamers: Vec<StreamerInfo>) {
+        for si in streamers {
+            self.add_streamer(si);
+        }
+    }
+
     /// Add a new branch to the tree.
     ///
     /// Accepts any [`IntoIterator`] (collections such as `Vec<T>`, arrays `[T; N]`,
     /// ranges `0..10`, or iterators borrowing local data). At this point, the
     /// iterator is not consumed; it is pulled lazily when calling [`WriterTree::write`].
     /// The `T` type must implement [Marshaler](crate::Marshaler).
+    ///
+    /// A splittable `#[derive(Marshaler)]` custom struct is written as a
+    /// split columnar `TBranchElement` hierarchy at [`DEFAULT_SPLIT_LEVEL`]
+    /// (`99`, ROOT `Unroll` convention), exactly like
+    /// [`new_branch_with_split`](#method.new_branch_with_split) with that
+    /// level. Every other provider type — a primitive scalar, `String`,
+    /// `Vec<T>`, `[T; N]` — and any custom struct carrying a field ROOT's
+    /// split writer cannot represent (for instance a `Vec<Inner>` whose
+    /// element struct has a non-splittable field, such as a nested struct)
+    /// transparently falls back to the unsplit writer (`split_level = 0`),
+    /// so this method never panics and never returns an error. Pass
+    /// [`new_branch_with_split`](#method.new_branch_with_split) with
+    /// `split_level <= 0` to force the unsplit layout for a splittable
+    /// struct, or [`new_branch_with_basket_size`](#method.new_branch_with_basket_size)
+    /// (always unsplit).
     ///
     /// In order to write a custom struct across multiple branches, derive
     /// [`WriteToTree`](crate::WriteToTree).
@@ -107,7 +155,33 @@ impl<'a> WriterTree<'a> {
         T: Marshaler + 'a,
         S: AsRef<str>,
     {
-        let wbranchwb = WBranch::new::<T>(name.as_ref(), provider.into_iter(), self);
+        let provider = provider.into_iter();
+        // Lot 7c-3: a splittable custom struct is written as a split
+        // columnar hierarchy at `DEFAULT_SPLIT_LEVEL`; every other provider
+        // type (`prepare_split_branch` rejects anything that is not a
+        // splittable struct) and every struct carrying a field ROOT's split
+        // writer cannot represent transparently falls back to the unsplit
+        // writer, so this method never panics and never errors. The iterator
+        // is consumed in exactly ONE of the two branches (the failed split
+        // build never touches it, and the buffered streamer infos of a
+        // failed attempt are dropped, never registered — the unsplit writer
+        // registers its own).
+        if let Ok(mut prepared) =
+            WSplitBranch::prepare_split_branch::<T>(name.as_ref(), self, DEFAULT_SPLIT_LEVEL)
+        {
+            // The buffered streamer infos are registered on the tree BEFORE
+            // the iterator is consumed: `take_streamers` drains them out of
+            // the prepared branch while `from_prepared` still holds it by
+            // value (the iterator itself moves in exactly this one branch).
+            let mut streamers = prepared.take_streamers();
+            self.register_split_streamers(std::mem::take(&mut streamers));
+            let wsplit = WSplitBranch::from_prepared(prepared, provider);
+            self.tree
+                .branches
+                .push(WBranchOrSplit::Split(Box::new(wsplit)));
+            return;
+        }
+        let wbranchwb = WBranch::new::<T>(name.as_ref(), provider, self);
         self.tree
             .branches
             .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
@@ -115,6 +189,14 @@ impl<'a> WriterTree<'a> {
 
     /// Add a new branch to the tree, writing a custom struct as a split
     /// columnar `TBranchElement` hierarchy (Lot 7a/7c split writing).
+    ///
+    /// This is the explicit counterpart of [`new_branch`](#method.new_branch),
+    /// which applies the same split layout by default at
+    /// [`DEFAULT_SPLIT_LEVEL`] (`99`) for a splittable struct; use
+    /// `split_level <= 0` here to force the unsplit layout (`split_level = 0`,
+    /// the same one [`new_branch`](#method.new_branch) falls back to for a
+    /// type ROOT's split writer cannot represent) while keeping the
+    /// explicit split-branch API.
     ///
     /// `T` must be a `#[derive(Marshaler)]` custom struct: every field is a
     /// primitive scalar (`i8..u64`, `f32`, `f64`, `bool`), a 1D fixed-size
@@ -208,9 +290,10 @@ impl<'a> WriterTree<'a> {
         S: AsRef<str>,
     {
         if split_level <= 0 {
-            // `split_level <= 0` delegates to the unsplit branch behaviour
-            // (Lot 7a: `new_branch` keeps its exact unsplit `split_level = 0`
-            // behaviour; the default switch to 99 is deferred to Lot 7c).
+            // `split_level <= 0` explicitly opts out of split writing and
+            // delegates to the unsplit branch behaviour (`split_level = 0`),
+            // the same layout [`new_branch`](#method.new_branch) falls back
+            // to for a type ROOT's split writer cannot represent.
             let wbranchwb = WBranch::new::<T>(name.as_ref(), provider.into_iter(), self);
             self.tree
                 .branches
@@ -267,6 +350,14 @@ impl<'a> WriterTree<'a> {
     /// `TBranch.cxx`) are clamped up to that minimum. Previously created
     /// branches keep their basket size. See also
     /// [`new_branch`](#method.new_branch) for the tree-default variant.
+    ///
+    /// A branch created through this method is ALWAYS unsplit
+    /// (`split_level = 0`): a custom struct written through it carries one
+    /// class-buffer frame per entry instead of a split columnar hierarchy.
+    /// Use [`new_branch_with_split`](#method.new_branch_with_split) to write
+    /// a splittable custom struct as a split columnar hierarchy (or
+    /// [`new_branch`](#method.new_branch), which applies that split layout
+    /// by default at [`DEFAULT_SPLIT_LEVEL`]).
     pub fn new_branch_with_basket_size<T, S>(
         &mut self,
         name: S,
@@ -935,5 +1026,140 @@ mod tests {
         drop(tree);
         drop(f);
         let _ = std::fs::remove_file(&path);
+    }
+
+    // -----------------------------------------------------------------------
+    // Lot 7c-3: `new_branch` defaults to split-99 for splittable structs,
+    // transparent unsplit fallback otherwise (no panic, no duplicate
+    // streamers)
+    // -----------------------------------------------------------------------
+
+    /// The element struct of an UNSPLITTABLE `Vec<Inner>`: its `Vec<String>`
+    /// field makes `validate_stl_element_fields` reject the split `Vec<Inner>`
+    /// hierarchy, so a struct carrying it as a field cannot split and must
+    /// fall back to the unsplit writer through `new_branch`.
+    #[cfg(feature = "derive")]
+    #[derive(Marshaler)]
+    #[oxyroot(class_name = "VecEvt7c3Inner")]
+    struct VecEvt7c3Inner {
+        tags: Vec<String>,
+    }
+
+    /// Top struct carrying the unsplittable `Vec<Inner>` field: at
+    /// `DEFAULT_SPLIT_LEVEL = 99` (remaining level `>= 2`) the field MUST
+    /// split into a `kSTLNode` + `kSTLMemberNode` hierarchy, which
+    /// `validate_stl_element_fields` rejects because the element struct
+    /// carries a `Vec<String>` field.
+    #[cfg(feature = "derive")]
+    #[derive(Marshaler)]
+    #[oxyroot(class_name = "VecEvt7c3")]
+    struct VecEvt7c3 {
+        hits: Vec<VecEvt7c3Inner>,
+    }
+
+    /// `new_branch` on a splittable custom struct must create a SPLIT branch
+    /// at `DEFAULT_SPLIT_LEVEL` (`fSplitLevel = 99` on the parent).
+    #[test]
+    #[cfg(feature = "derive")]
+    fn new_branch_splits_splittable_struct_at_default_level() {
+        let mut tree = WriterTree::new("t");
+        tree.new_branch("evt", (0..3i32).map(flatevt_value));
+        match &tree.tree.branches[0] {
+            WBranchOrSplit::Split(ws) => {
+                assert_eq!(
+                    ws.branch().tbranch().split_level,
+                    DEFAULT_SPLIT_LEVEL,
+                    "splittable struct must split at DEFAULT_SPLIT_LEVEL"
+                );
+                assert_eq!(
+                    DEFAULT_SPLIT_LEVEL, 99,
+                    "DEFAULT_SPLIT_LEVEL is the ROOT Unroll convention"
+                );
+            }
+            other => panic!(
+                "splittable struct must create a Split branch, got {:?}",
+                other.branch().class()
+            ),
+        }
+        drop(tree);
+    }
+
+    /// `new_branch` on an UNSPLITTABLE custom struct (a `Vec<Inner>` whose
+    /// element struct carries a `String` field) must fall back to the unsplit
+    /// writer WITHOUT panicking, and the failed split attempt must not leave
+    /// duplicate streamer records on the tree.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn new_branch_falls_back_to_unsplit_for_unsplittable_struct() {
+        let mut tree = WriterTree::new("t");
+        // Must not panic: the split build fails (the element struct's `String`
+        // field cannot split inside a `kSTLMemberNode` column) and the
+        // unsplit writer takes over.
+        tree.new_branch(
+            "evt",
+            (0..3i32).map(|i| VecEvt7c3 {
+                hits: vec![VecEvt7c3Inner {
+                    tags: vec![format!("tag{i}a"), format!("tag{i}b")],
+                }],
+            }),
+        );
+        match &tree.tree.branches[0] {
+            WBranchOrSplit::Unsplit(_) => {}
+            other => panic!(
+                "unsplittable struct must fall back to Unsplit, got {:?}",
+                other.branch().class()
+            ),
+        }
+        // The failed split attempt must not have registered anything: the
+        // unsplit writer registered exactly the struct's own streamer records
+        // (`VecEvt7c3` + `VecEvt7c3Inner`), with no duplicate.
+        let sinfos = tree.tree.sinfos.as_ref().expect("sinfos");
+        let names: Vec<&str> = sinfos.list().iter().map(|si| si.name()).collect();
+        assert_eq!(
+            names,
+            vec!["VecEvt7c3", "VecEvt7c3Inner"],
+            "the failed split attempt must not leave duplicate streamer records"
+        );
+        drop(tree);
+    }
+
+    /// `new_branch` on a primitive provider must create an UNSPLIT branch
+    /// (`split_level = 0`), never a split one.
+    #[test]
+    fn new_branch_keeps_primitives_unsplit() {
+        let mut tree = WriterTree::new("t");
+        tree.new_branch("v", 0..5i32);
+        match &tree.tree.branches[0] {
+            WBranchOrSplit::Unsplit(wb) => {
+                assert_eq!(
+                    wb.branch().tbranch().split_level,
+                    0,
+                    "a primitive branch must stay unsplit"
+                );
+            }
+            other => panic!(
+                "primitive provider must create an Unsplit branch, got {:?}",
+                other.branch().class()
+            ),
+        }
+        drop(tree);
+    }
+
+    /// `new_branch_with_split(.., 0)` on a splittable struct must keep the
+    /// explicit unsplit opt-out: an `Unsplit` branch, not a split one.
+    #[test]
+    #[cfg(feature = "derive")]
+    fn new_branch_with_split_zero_forces_unsplit() {
+        let mut tree = WriterTree::new("t");
+        tree.new_branch_with_split("evt", (0..3i32).map(flatevt_value), 0)
+            .expect("split_level 0 must be accepted");
+        match &tree.tree.branches[0] {
+            WBranchOrSplit::Unsplit(_) => {}
+            other => panic!(
+                "split_level 0 must force Unsplit, got {:?}",
+                other.branch().class()
+            ),
+        }
+        drop(tree);
     }
 }

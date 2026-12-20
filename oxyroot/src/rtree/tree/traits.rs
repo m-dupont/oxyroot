@@ -143,6 +143,13 @@ impl<T> WriteToTree for T
 where
     T: Marshaler,
 {
+    /// Whole-struct branch: delegates to [`WriterTree::new_branch`](crate::WriterTree::new_branch),
+    /// so a splittable custom struct is written as a split columnar hierarchy
+    /// at [`DEFAULT_SPLIT_LEVEL`](crate::DEFAULT_SPLIT_LEVEL) by default (and an
+    /// unsplittable one transparently falls back to the unsplit writer). The
+    /// `#[derive(WriteToTree)]` macro generates its own per-field
+    /// `to_branch_tree` implementation instead, calling this path only for
+    /// primitive field types (which `new_branch` keeps unsplit).
     fn to_branch_tree<'a>(
         it: impl IntoIterator<Item = T, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,

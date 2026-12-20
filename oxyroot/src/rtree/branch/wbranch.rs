@@ -1009,7 +1009,7 @@ fn build_split_children<'a>(
     fields: &[crate::rbytes::StructField],
     streamer: &crate::rdict::StreamerInfo,
     ctx: &SplitCtx<'_>,
-    tree: &mut WriterTree<'a>,
+    prep: &mut SplitPreparation,
     children: &mut Vec<SplitChild<'a>>,
     parent_level: i32,
 ) -> crate::Result<()> {
@@ -1051,7 +1051,7 @@ fn build_split_children<'a>(
                             child_level,
                             dot_prefix,
                         },
-                        tree,
+                        prep,
                         children,
                         parent_level,
                     )?;
@@ -1080,7 +1080,7 @@ fn build_split_children<'a>(
                             child_level,
                             dot_prefix,
                         },
-                        tree,
+                        prep,
                     )?;
                     children.push(SplitChild::Leaf {
                         path: vec![idx],
@@ -1127,7 +1127,7 @@ fn build_split_children<'a>(
                             child_level: 0,
                             dot_prefix,
                         },
-                        tree,
+                        prep,
                     )?
                     .into(),
                 });
@@ -1156,7 +1156,7 @@ fn build_split_children<'a>(
                         child_level: parent_level - 1,
                         dot_prefix,
                     },
-                    tree,
+                    prep,
                     children,
                     parent_level,
                 )?;
@@ -1175,7 +1175,7 @@ fn build_split_children<'a>(
                         child_level,
                         dot_prefix,
                     },
-                    tree,
+                    prep,
                 )?;
                 children.push(SplitChild::Leaf {
                     path: vec![idx],
@@ -1211,7 +1211,7 @@ fn build_split_children<'a>(
                         child_level,
                         dot_prefix,
                     },
-                    tree,
+                    prep,
                 )?
                 .into(),
             });
@@ -1242,7 +1242,7 @@ fn unroll_group_fields<'a>(
     class_name: &str,
     parent_class: &str,
     base_path: &[usize],
-    tree: &mut WriterTree<'a>,
+    prep: &mut SplitPreparation,
     children: &mut Vec<SplitChild<'a>>,
 ) -> crate::Result<()> {
     let dot_prefix = lctx.ctx.dot_prefix;
@@ -1278,7 +1278,7 @@ fn unroll_group_fields<'a>(
                     idx,
                     nested,
                     &level_ctx,
-                    tree,
+                    prep,
                     children,
                     // Inside a `kObjectNode` the unroll runs with
                     // `child_level = 0`, but a split `std::vector` still needs
@@ -1316,7 +1316,7 @@ fn unroll_group_fields<'a>(
                         stype,
                         parent_class,
                         &level_ctx,
-                        tree,
+                        prep,
                     )?
                     .into(),
                 });
@@ -1333,7 +1333,7 @@ fn unroll_group_fields<'a>(
             )
             .map_err(|e| crate::Error::Format(e.to_string()))?;
             for si in &nested_infos.1 {
-                tree.add_streamer(si.clone());
+                prep.add_streamer(si.clone());
             }
             let nested_ctx = level_ctx.group_child(&nested_infos.0, ni_class(nested), &child_name);
             unroll_group_fields(
@@ -1345,7 +1345,7 @@ fn unroll_group_fields<'a>(
                 ni_class(nested),
                 parent_class,
                 &path,
-                tree,
+                prep,
                 children,
             )?;
             continue;
@@ -1373,7 +1373,7 @@ fn unroll_group_fields<'a>(
                 stype,
                 parent_class,
                 &level_ctx,
-                tree,
+                prep,
             )?
             .into(),
         });
@@ -1421,7 +1421,7 @@ fn build_stl_vec_child<'a>(
     idx: usize,
     nested: &crate::rbytes::NestedStructInfo,
     ctx: &SplitCtx<'_>,
-    tree: &mut WriterTree<'a>,
+    prep: &mut SplitPreparation,
     children: &mut Vec<SplitChild<'a>>,
     parent_level: i32,
 ) -> crate::Result<()> {
@@ -1441,7 +1441,7 @@ fn build_stl_vec_child<'a>(
         crate::rdict::streamers::make_struct_streamer_infos(nested.class_name, nested.fields)
             .map_err(|e| crate::Error::Format(e.to_string()))?;
     for si in &inner_infos.1 {
-        tree.add_streamer(si.clone());
+        prep.add_streamer(si.clone());
     }
     let inner_streamer = inner_infos.0.clone();
     let (inner_chksum, inner_clsver) = (inner_streamer.chksum(), inner_streamer.clsver());
@@ -1468,8 +1468,8 @@ fn build_stl_vec_child<'a>(
     // disambiguates the count leaf from the member column leaves).
     let stl_leaf_name = format!("{child_name}_");
     let mut ctbranch = TBranch::new(child_name.to_string());
-    ctbranch.iobits = tree.iobits();
-    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.iobits = prep.iobits;
+    ctbranch.basket_size = clamp_basket_size(prep.basket_size);
     ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
     ctbranch.basket_entry.push(0);
     // ROOT `Unroll` propagation: a split child of a split parent carries
@@ -1568,7 +1568,7 @@ fn build_stl_vec_child<'a>(
                 inner_clsver: inner_clsver as i16,
                 stl_branch_key,
             },
-            tree,
+            prep,
         )?;
         members.push((m_idx, member));
     }
@@ -1624,12 +1624,12 @@ fn build_stl_member_branch<'a>(
     mf: &crate::rbytes::StructField,
     stype: i32,
     mctx: &StlMemberCtx<'_>,
-    tree: &mut WriterTree<'_>,
+    prep: &SplitPreparation,
 ) -> crate::Result<WBranch<'a>> {
     let member_branch_name = mnames.branch_name;
     let mut ctbranch = TBranch::new(member_branch_name.to_string());
-    ctbranch.iobits = tree.iobits();
-    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.iobits = prep.iobits;
+    ctbranch.basket_size = clamp_basket_size(prep.basket_size);
     ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
     ctbranch.basket_entry.push(0);
     // A member column is a leaf of the element struct: `fSplitLevel = 0`.
@@ -1823,7 +1823,7 @@ fn build_kobject_node<'a>(
     idx: usize,
     ni: &crate::rbytes::NestedStructInfo,
     ctx: &SplitCtx<'_>,
-    tree: &mut WriterTree<'a>,
+    prep: &mut SplitPreparation,
     children: &mut Vec<SplitChild<'a>>,
     parent_level: i32,
 ) -> crate::Result<()> {
@@ -1831,8 +1831,8 @@ fn build_kobject_node<'a>(
     let chksum = ctx.chksum;
     let clsver = ctx.clsver;
     let mut ctbranch = TBranch::new(child_name.to_string());
-    ctbranch.iobits = tree.iobits();
-    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.iobits = prep.iobits;
+    ctbranch.basket_size = clamp_basket_size(prep.basket_size);
     ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
     ctbranch.basket_entry.push(0);
     ctbranch.split_level = parent_level - 1;
@@ -1848,7 +1848,7 @@ fn build_kobject_node<'a>(
         crate::rdict::streamers::make_struct_streamer_infos(ni.class_name, ni.fields)
             .map_err(|e| crate::Error::Format(e.to_string()))?;
     for si in &nested_infos.1 {
-        tree.add_streamer(si.clone());
+        prep.add_streamer(si.clone());
     }
     let mut cbranch = TBranchElement::new(class_name.to_string(), ctbranch);
     cbranch.set_branch_element_type(2); // kObjectNode
@@ -1887,7 +1887,7 @@ fn build_kobject_node<'a>(
         // `mid.inner.*` parentname=Mid7c too).
         ni.class_name,
         &[idx],
-        tree,
+        prep,
         &mut sub,
     )?;
 
@@ -1906,7 +1906,7 @@ fn build_unsplit_struct_leaf<'a>(
     f: &crate::rbytes::StructField,
     lctx: SplitLeafCtx<'_>,
     ctx: &SplitCtx<'_>,
-    tree: &mut WriterTree<'a>,
+    prep: &SplitPreparation,
 ) -> crate::Result<WBranch<'a>> {
     let idx = lctx.idx;
     let streamer = lctx.streamer;
@@ -1915,8 +1915,8 @@ fn build_unsplit_struct_leaf<'a>(
     let clsver = ctx.clsver;
     let child_level = ctx.child_level;
     let mut ctbranch = TBranch::new(child_name.to_string());
-    ctbranch.iobits = tree.iobits();
-    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.iobits = prep.iobits;
+    ctbranch.basket_size = clamp_basket_size(prep.basket_size);
     ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
     ctbranch.basket_entry.push(0);
     // ROOT `Unroll` propagation: the unsplit nested-struct leaf of a split
@@ -1989,7 +1989,7 @@ fn build_leaf_child<'a>(
     stype: i32,
     parent_class: &str,
     ctx: &SplitCtx<'_>,
-    tree: &mut WriterTree<'a>,
+    prep: &SplitPreparation,
 ) -> crate::Result<WBranch<'a>> {
     let idx = lctx.idx;
     let class_name = ctx.class_name;
@@ -1997,8 +1997,8 @@ fn build_leaf_child<'a>(
     let clsver = ctx.clsver;
     let child_level = ctx.child_level;
     let mut ctbranch = TBranch::new(child_name.to_string());
-    ctbranch.iobits = tree.iobits();
-    ctbranch.basket_size = clamp_basket_size(tree.basket_size());
+    ctbranch.iobits = prep.iobits;
+    ctbranch.basket_size = clamp_basket_size(prep.basket_size);
     ctbranch.max_baskets = DEFAULT_MAX_BASKETS;
     ctbranch.basket_entry.push(0);
     // ROOT `Unroll` propagation: a leaf child of a split parent carries the
@@ -2071,8 +2071,54 @@ fn build_leaf_child<'a>(
     Ok(WBranch::new_split_child(Branch::Element(cbranch)))
 }
 
+/// The fully-validated, fully-built child hierarchy of a split branch,
+/// WITHOUT its per-entry iterator (Lot 7c-3).
+///
+/// Produced by
+/// [`WSplitBranch::prepare_split_branch`](WSplitBranch::prepare_split_branch),
+/// which mutates nothing on the tree and never consumes the iterator;
+/// completed into a [`WSplitBranch`] by [`WSplitBranch::from_prepared`] once
+/// the iterator is available. This split lets [`WriterTree::new_branch`]
+/// attempt the split build and fall back to the unsplit writer on `Err`
+/// without a panicking dispatch and without a double iterator consumption,
+/// and it carries the [`SplitPreparation`] streamer buffer so the tree only
+/// receives the `TStreamerInfo` records of a FULLY successful build.
+pub(crate) struct PreparedSplitBranch<'a> {
+    /// Parent split branch (`Branch::Element`), children already attached as
+    /// clones (exactly the state [`WSplitBranch::from_prepared`] boxes).
+    branch: Branch,
+    /// The live child branches of the parent, in field order.
+    children: Vec<SplitChild<'a>>,
+    /// ROOT class name of the split struct.
+    class_name: String,
+    /// `fSplitLevel` of the parent branch.
+    split_level: i32,
+    /// Tree name baked into every child basket key.
+    tree_name: String,
+    /// `TStreamerInfo` records collected during the build (buffered, NOT yet
+    /// registered on the tree; applied by
+    /// [`WriterTree::register_split_streamers`] on success only).
+    streamers: Vec<crate::rdict::StreamerInfo>,
+}
+
+impl PreparedSplitBranch<'_> {
+    /// Drain the buffered `TStreamerInfo` records (Lot 7c-3) so the caller
+    /// ([`WriterTree::new_branch`]) can register them on the tree BEFORE
+    /// moving this value into [`WSplitBranch::from_prepared`] (which does not
+    /// carry the buffer over to the writer).
+    pub(crate) fn take_streamers(&mut self) -> Vec<crate::rdict::StreamerInfo> {
+        std::mem::take(&mut self.streamers)
+    }
+}
+
 impl<'a> WSplitBranch<'a> {
     /// Build a split branch writer for a flat custom struct `U`.
+    ///
+    /// Composes [`prepare_split_branch`](Self::prepare_split_branch) (the
+    /// fallible validation + child build, which mutates nothing on the tree
+    /// before it succeeds) and [`from_prepared`](Self::from_prepared) (the
+    /// infallible iterator boxing), so [`WriterTree::new_branch`] and
+    /// [`WriterTree::new_branch_with_split`] share one source of truth.
     ///
     /// Returns `Err(crate::Error::Format(_))` (never panics, never silently
     /// downgrades) for a non-struct type or for a struct carrying any field
@@ -2089,6 +2135,42 @@ impl<'a> WSplitBranch<'a> {
     where
         U: Marshaler + 'a,
     {
+        let mut prepared = Self::prepare_split_branch::<U>(name, tree, split_level)?;
+        // Apply the buffered streamer infos only once the whole build
+        // succeeded (Lot 7c-3).
+        for si in prepared.take_streamers() {
+            tree.add_streamer(si);
+        }
+        Ok(Self::from_prepared(prepared, it))
+    }
+
+    /// Build a [`PreparedSplitBranch`] for the custom struct `U`: the full
+    /// split validation plus the construction of the whole child branch
+    /// hierarchy, WITHOUT touching the tree and WITHOUT consuming the
+    /// iterator (Lot 7c-3).
+    ///
+    /// This is the fallible half of [`WSplitBranch::new`], factored out so
+    /// [`WriterTree::new_branch`] can attempt the split build and fall back
+    /// to the unsplit writer when it returns `Err` (a primitive, `String`,
+    /// `Vec<T>`, `[T; N]` or a struct carrying a field ROOT cannot split),
+    /// without a panicking dispatch and without the failed attempt leaving
+    /// streamer records behind: every `TStreamerInfo` the build collects is
+    /// buffered in the [`SplitPreparation`] carried by the prepared branch
+    /// and only applied to the tree (by
+    /// [`WriterTree::register_split_streamers`]) once the build fully
+    /// succeeded.
+    ///
+    /// Returns `Err(crate::Error::Format(_))` (never panics) for a non-struct
+    /// type or for a struct carrying any field kind the split writer does
+    /// not support.
+    pub(crate) fn prepare_split_branch<U>(
+        name: &str,
+        tree: &mut WriterTree<'a>,
+        split_level: i32,
+    ) -> crate::Result<PreparedSplitBranch<'a>>
+    where
+        U: Marshaler + 'a,
+    {
         let kind = U::kind();
         let fields = match &kind {
             MarshallerKind::Struct { fields } => fields,
@@ -2098,7 +2180,7 @@ impl<'a> WSplitBranch<'a> {
                      split writing requires a struct of primitive scalars, 1D fixed-size \
                      arrays of primitives, std::string and 1D std::vector of \
                      primitives/std::string",
-                    U::class_name()
+                    std::any::type_name::<U>()
                 )));
             }
         };
@@ -2137,7 +2219,7 @@ impl<'a> WSplitBranch<'a> {
                          both a vector and a nested struct descriptor without an element class \
                          name, which split writing does not support",
                         f.name,
-                        U::class_name()
+                        std::any::type_name::<U>()
                     )));
                 }
             } else if f.nested.is_none()
@@ -2151,7 +2233,7 @@ impl<'a> WSplitBranch<'a> {
                      primitives/std::string, nested custom structs and [Inner; N] arrays \
                      are supported)",
                     f.name,
-                    U::class_name(),
+                    std::any::type_name::<U>(),
                     f.root_type
                 )));
             }
@@ -2169,15 +2251,21 @@ impl<'a> WSplitBranch<'a> {
         let all = make_all_streamer_infos_for_marshaler_type::<U>()
             .map_err(|e| crate::Error::Format(e.to_string()))?;
         let streamer = all[0].clone();
+        // Buffer the streamer infos in the build context instead of pushing
+        // them straight into the tree: a later build step may still fail
+        // (the split `Vec<Inner>` element / nested struct validations), and
+        // the tree must stay untouched so a `new_branch` fallback does not
+        // double-register them (Lot 7c-3).
+        let mut prep = SplitPreparation::new(tree);
         for si in &all {
-            tree.add_streamer(si.clone());
+            prep.add_streamer(si.clone());
         }
         let (chksum, clsver) = (streamer.chksum(), streamer.clsver());
 
         // --- parent split branch -------------------------------------------
         let mut ptbranch = TBranch::new(name.to_string());
-        ptbranch.iobits = tree.iobits();
-        ptbranch.basket_size = tree.basket_size();
+        ptbranch.iobits = prep.iobits;
+        ptbranch.basket_size = prep.basket_size;
         ptbranch.max_baskets = DEFAULT_MAX_BASKETS;
         // ROOT's split parent never fills its own basket: `fWriteBasket`
         // stays 0 and `fBasketEntry` holds a single entry (0).
@@ -2248,7 +2336,7 @@ impl<'a> WSplitBranch<'a> {
                 child_level: if split_level > 0 { split_level - 1 } else { 0 },
                 dot_prefix: &dot_prefix,
             },
-            tree,
+            &mut prep,
             &mut children,
             split_level,
         )?;
@@ -2263,17 +2351,40 @@ impl<'a> WSplitBranch<'a> {
         let mut branch = Branch::Element(branch);
         branch.set_branches(attached);
 
-        let tree_name = tree.name().to_string();
-
-        Ok(Self {
+        Ok(PreparedSplitBranch {
             branch,
             children,
-            iterator: Box::new(TypedSplitFieldIter { iter: it }),
             class_name,
             split_level,
-            tree_name,
-            seek_pdir: 0,
+            tree_name: prep.tree_name,
+            streamers: prep.streamers,
         })
+    }
+
+    /// Finish a prepared split branch by boxing the type-erased iterator
+    /// (Lot 7c-3): the infallible half of [`WSplitBranch::new`].
+    ///
+    /// The iterator is consumed EXACTLY once, here: [`WriterTree::new_branch`]
+    /// calls [`prepare_split_branch`](Self::prepare_split_branch) first (which
+    /// never touches the iterator) and only on success passes the iterator to
+    /// this method, so the fallback path (`WBranch::new`) consumes the very
+    /// same iterator in the other branch of the dispatch.
+    pub(crate) fn from_prepared<U>(
+        prepared: PreparedSplitBranch<'a>,
+        it: impl Iterator<Item = U> + 'a,
+    ) -> Self
+    where
+        U: Marshaler + 'a,
+    {
+        Self {
+            branch: prepared.branch,
+            children: prepared.children,
+            iterator: Box::new(TypedSplitFieldIter { iter: it }),
+            class_name: prepared.class_name,
+            split_level: prepared.split_level,
+            tree_name: prepared.tree_name,
+            seek_pdir: 0,
+        }
     }
 
     /// Write one entry: pull the next struct item and push every field to its
@@ -2520,6 +2631,50 @@ pub(crate) enum SplitChild<'a> {
         /// was never non-empty.
         max_len: i32,
     },
+}
+
+/// Write-side context of a split branch being BUILT (Lot 7c-3): the tree
+/// metadata the child branch builders read (I/O features, basket size, tree
+/// name) plus the `TStreamerInfo` records collected during the build.
+///
+/// The streamer records are BUFFERED here instead of being pushed straight
+/// into the tree (the previous `WriterTree::add_streamer` behaviour) so a
+/// build that fails half-way — for instance an element field of a split
+/// `Vec<Inner>` that ROOT cannot split — leaves the tree untouched.
+/// [`WriterTree::new_branch`] then falls back to the unsplit writer
+/// (which registers its own streamer infos) without the failed split attempt
+/// having double-registered them: `RootFileStreamerInfoContext::push` does
+/// not dedup, only the file-level `add_streamer_info` deduplicates by name
+/// at tree close. The buffered records are applied to the tree by
+/// [`WriterTree::register_split_streamers`] once the split build succeeded.
+struct SplitPreparation {
+    /// `TioFeatures` (`TBranch::fIobits`) of the owning tree.
+    iobits: crate::rtree::tree::tio_features::TioFeatures,
+    /// Basket size (in bytes) of the owning tree (clamped by the builders).
+    basket_size: i32,
+    /// Name of the owning tree (baked into every child basket key).
+    tree_name: String,
+    /// `TStreamerInfo` records collected while building the split children.
+    streamers: Vec<crate::rdict::StreamerInfo>,
+}
+
+impl SplitPreparation {
+    /// Create the build context from the tree metadata the child branch
+    /// builders read, with an empty streamer buffer.
+    fn new(tree: &WriterTree<'_>) -> Self {
+        Self {
+            iobits: tree.iobits(),
+            basket_size: tree.basket_size(),
+            tree_name: tree.name().to_string(),
+            streamers: Vec::new(),
+        }
+    }
+
+    /// Buffer one `TStreamerInfo` record collected while building the split
+    /// children (applied to the tree only when the whole build succeeded).
+    fn add_streamer(&mut self, si: crate::rdict::StreamerInfo) {
+        self.streamers.push(si);
+    }
 }
 
 /// Class-level metadata shared by every `TBranchElement` child of a split
