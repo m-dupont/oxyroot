@@ -14,4 +14,3 @@ readme = "readme.md"
 oxyroot = { path = "../oxyroot", version = "0.1" }
 clap.workspace = true
 env_logger.workspace = true
-anyhow.workspace = true

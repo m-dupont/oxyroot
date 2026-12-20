@@ -15,4 +15,3 @@ oxyroot = { path = "../oxyroot", version = "0.1" }
 regex.workspace = true
 clap.workspace = true
 env_logger.workspace = true
-anyhow.workspace = true
