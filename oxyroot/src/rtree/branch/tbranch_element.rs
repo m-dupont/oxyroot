@@ -244,6 +244,7 @@ impl TBranchElement {
 
     /// ROOT `TBranchElement::fMaximum` (`max` field, Lot 7c-2 split writing).
     #[cfg(test)]
+    #[cfg(feature = "derive")]
     pub(crate) fn maximum(&self) -> i32 {
         self.max
     }
@@ -253,6 +254,7 @@ impl TBranchElement {
     /// `4` `kSTLNode`, `41` `kSTLMemberNode`), read back by the split writer's
     /// unit tests.
     #[cfg(test)]
+    #[cfg(feature = "derive")]
     pub(crate) fn btype(&self) -> i32 {
         self.btype
     }
@@ -294,12 +296,14 @@ impl TBranchElement {
     /// ROOT `TBranchElement::fCheckSum` (Lot 7a split writing): the checksum
     /// of the class the branch belongs to, carried on the branch itself.
     #[cfg(test)]
+    #[cfg(feature = "derive")]
     pub(crate) fn chksum(&self) -> i32 {
         self.chksum
     }
 
     /// ROOT `TBranchElement::fClassVersion` (Lot 7a split writing).
     #[cfg(test)]
+    #[cfg(feature = "derive")]
     pub(crate) fn clsver(&self) -> i16 {
         self.clsver
     }
@@ -307,6 +311,7 @@ impl TBranchElement {
     /// ROOT `TBranchElement::fParentName` (Lot 7a split writing): the ROOT
     /// class name of the object this branch belongs to.
     #[cfg(test)]
+    #[cfg(feature = "derive")]
     pub(crate) fn parent_name(&self) -> &str {
         &self.parent
     }

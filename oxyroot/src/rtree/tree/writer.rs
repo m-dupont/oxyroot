@@ -803,8 +803,11 @@ mod tests {
     // Lot 7a: split (columnar) writing of flat custom structs
     // -----------------------------------------------------------------------
 
+    #[cfg(feature = "derive")]
+    use crate::Marshaler;
+    #[cfg(feature = "derive")]
     use crate::rtree::leaf::Leaf;
-    use crate::{Marshaler, RootFile, WriterTree};
+    use crate::{RootFile, WriterTree};
 
     // The derive-generated `Marshaler` impl references `oxyroot::…` paths;
     // alias the crate to itself so the derive output resolves inside the
