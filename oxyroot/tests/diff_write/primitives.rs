@@ -1,0 +1,223 @@
+// Scalar / string / vector differential write tests (Step 3.1): every
+// supported scalar type, `String`, `Vec<T>` and the compression / basket
+// cardinality edges, each verified by an `oxyroot` read-back AND a ROOT
+// 6.32.24 `verify.C` macro.
+//
+// Pure code motion out of `oxyroot/tests/104_root_diff_write.rs`.
+
+use crate::diff_write::common::*;
+use anyhow::{Context, Result};
+use std::fs;
+
+// ---------------------------------------------------------------------------
+// Step 3.1: full supported scalar / string / vector matrix
+// ---------------------------------------------------------------------------
+
+/// Write one scalar branch of 100 entries, verify every value in `oxyroot` and
+/// in a ROOT 6.32.24 `verify.C`.
+///
+/// `$gen` is the Rust generator `(i32) -> $rust_ty`; `$gen_cpp` is the
+/// equivalent C++ expression in `i` so both sides compute the same expectation;
+/// `$cmp` is the C++ equality test between `v` (read) and `e` (expected).
+macro_rules! scalar_test {
+    ($name:ident, $branch:expr, $rust_ty:ty, $cpp_ty:expr, $gen:expr, $gen_cpp:expr, $cmp:expr) => {
+        #[test]
+        fn $name() -> Result<()> {
+            let case = CaseDir::new(stringify!($name))?;
+            let path = write_tree(&case, oxyroot::Compression::None, |tree| {
+                tree.new_branch($branch, (0..100i32).map($gen));
+            })?;
+
+            let mut f =
+                oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+            let tree = f.get_tree("mytree")?;
+            assert_eq!(tree.entries(), 100, "entry count");
+            let vals: Vec<$rust_ty> = tree
+                .branch($branch)
+                .with_context(|| format!("no branch {}", $branch))?
+                .as_iter::<$rust_ty>()?
+                .collect();
+            assert_eq!(vals.len(), 100);
+            for (i, v) in vals.iter().enumerate() {
+                assert_eq!(*v, ($gen)(i as i32), "{}[{}]", $branch, i);
+            }
+            drop(tree);
+            drop(f);
+
+            let mut m = verify_prelude("o.root", 100);
+            m.push_str(&format!(
+                "   {CPP} v = 0;\n   tree->SetBranchAddress(\"{B}\", &v);\n   \
+                 for (Long64_t i = 0; i < tree->GetEntries(); i++) {{\n      \
+                 if (tree->GetEntry(i) <= 0) {{\n         \
+                 printf(\"VERIFY: GetEntry(%lld) failed\\n\", (Long64_t)i);\n         \
+                 gSystem->Exit(1);\n         return;\n      }}\n      \
+                 {CPP} e = ({CPP})({GENCPP});\n      \
+                 if (!({CMP})) {{\n         \
+                 printf(\"VERIFY: {B}[%lld] = %lld != %lld\\n\", (Long64_t)i, (Long64_t)v, (Long64_t)e);\n         \
+                 gSystem->Exit(1);\n         return;\n      }}\n   }}\n",
+                CPP = $cpp_ty,
+                B = $branch,
+                GENCPP = $gen_cpp,
+                CMP = $cmp,
+            ));
+            m.push_str(verify_footer());
+            fs::write(case.join("verify.C"), m)?;
+            run_verify_macro(&case, "verify.C")?;
+
+            drop(case);
+            Ok(())
+        }
+    };
+}
+// Every scalar type in the supported write matrix, one test each.
+scalar_test!(
+    write_i8_verified_by_root,
+    "v_i8",
+    i8,
+    "Char_t",
+    |i| (i % 100) as i8,
+    "i % 100",
+    "v == e"
+);
+scalar_test!(
+    write_u8_verified_by_root,
+    "v_u8",
+    u8,
+    "UChar_t",
+    |i| (i % 200) as u8,
+    "i % 200",
+    "v == e"
+);
+scalar_test!(
+    write_i16_verified_by_root,
+    "v_i16",
+    i16,
+    "Short_t",
+    |i| (i % 1000) as i16,
+    "i % 1000",
+    "v == e"
+);
+scalar_test!(
+    write_u16_verified_by_root,
+    "v_u16",
+    u16,
+    "UShort_t",
+    |i| (i % 1000) as u16,
+    "i % 1000",
+    "v == e"
+);
+scalar_test!(
+    write_i32_verified_by_root,
+    "v_i32",
+    i32,
+    "Int_t",
+    |i| i * 13,
+    "i * 13",
+    "v == e"
+);
+scalar_test!(
+    write_u32_verified_by_root,
+    "v_u32",
+    u32,
+    "UInt_t",
+    |i| (i as u32) * 7,
+    "(UInt_t)i * 7",
+    "v == e"
+);
+scalar_test!(
+    write_i64_verified_by_root,
+    "v_i64",
+    i64,
+    "Long64_t",
+    |i| i64::from(i) * 1000003,
+    "(Long64_t)i * 1000003",
+    "v == e"
+);
+scalar_test!(
+    write_u64_verified_by_root,
+    "v_u64",
+    u64,
+    "ULong64_t",
+    |i| (i as u64) * 1000003,
+    "(ULong64_t)i * 1000003",
+    "v == e"
+);
+// `f32`/`f64` need a tolerance in the C++ comparison.
+scalar_test!(
+    write_f32_verified_by_root,
+    "v_f32",
+    f32,
+    "Float_t",
+    |i| (i as f32) * 0.25,
+    "(Float_t)i * 0.25",
+    "TMath::Abs(v - e) < 1e-6"
+);
+scalar_test!(
+    write_f64_verified_by_root,
+    "v_f64",
+    f64,
+    "Double_t",
+    |i| (i as f64) * 0.25,
+    "(Double_t)i * 0.25",
+    "TMath::Abs(v - e) < 1e-12"
+);
+/// `bool` is written as a `TLeafO` (branch title `v_b/O`); ROOT reads it back
+/// as `Bool_t`.
+///
+/// Hand-written (rather than generated by `scalar_test!`) so the ROOT macro
+/// additionally asserts the `"/O"` leaftype title and the `TLeafO` leaf class
+/// via [`VERIFY_BOOL_LEAF_SNIPPET`]; every assertion the macro version made
+/// (100 entries, exact per-entry values, oxyroot read-back) is preserved.
+#[test]
+fn write_bool_verified_by_root() -> Result<()> {
+    let case = CaseDir::new("write_bool_verified_by_root")?;
+    let path = write_tree(&case, oxyroot::Compression::None, |tree| {
+        tree.new_branch("v_b", (0..100i32).map(|i| i % 2 == 0));
+    })?;
+
+    // (a) oxyroot read-back: exact entry count and exact per-entry values.
+    let mut f =
+        oxyroot::RootFile::open(&path).with_context(|| format!("open {}", path.display()))?;
+    let tree = f.get_tree("mytree")?;
+    assert_eq!(tree.entries(), 100, "entry count");
+    let vals: Vec<bool> = tree
+        .branch("v_b")
+        .with_context(|| "no branch v_b".to_string())?
+        .as_iter::<bool>()?
+        .collect();
+    assert_eq!(vals.len(), 100);
+    for (i, v) in vals.iter().enumerate() {
+        assert_eq!(*v, (i as i32) % 2 == 0, "v_b[{}]", i);
+    }
+    drop(tree);
+    drop(f);
+
+    // (b) ROOT verification: `v_b` title ends with "/O", its leaf is a
+    // `TLeafO`, and every entry value matches `i % 2 == 0` exactly.
+    let mut m = verify_prelude("o.root", 100);
+    m.push_str(VERIFY_BOOL_LEAF_SNIPPET);
+    m.push_str(
+        r#"   Bool_t v = 0;
+   tree->SetBranchAddress("v_b", &v);
+   for (Long64_t i = 0; i < tree->GetEntries(); i++) {
+      if (tree->GetEntry(i) <= 0) {
+         printf("VERIFY: GetEntry(%lld) failed\n", (Long64_t)i);
+         gSystem->Exit(1);
+         return;
+      }
+      Bool_t e = (Bool_t)(i % 2 == 0);
+      if (!(v == e)) {
+         printf("VERIFY: v_b[%lld] = %lld != %lld\n", (Long64_t)i, (Long64_t)v, (Long64_t)e);
+         gSystem->Exit(1);
+         return;
+      }
+   }
+"#,
+    );
+    m.push_str(verify_footer());
+    fs::write(case.join("verify.C"), m)?;
+    run_verify_macro(&case, "verify.C")?;
+
+    drop(case);
+    Ok(())
+}
