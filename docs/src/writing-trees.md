@@ -28,7 +28,7 @@ file.close()?; // or `file.finish()?;` to consume `file`
 - `String` (written as `char*` for top-level branches, or `std::string` inside derived `Marshaler` structs)
 - Fixed-size arrays `[T; N]`
 - `Vec<T>` (written as `std::vector<T>`, including `Vec<String>` and `Vec<bool>`)
-- Custom structs deriving `Marshaler` (written as unsplit `TBranchElement` with `TStreamerInfo`)
+- Custom structs deriving `Marshaler`: a splittable struct is written as a split (columnar) `TBranchElement` hierarchy at `DEFAULT_SPLIT_LEVEL` (`99`) — see the [split-writing section](#writing-custom-structs-as-split-columnar-branches-new_branch_with_split) — while a struct carrying a field ROOT's split writer cannot represent (for instance a `Vec<Inner>` whose element struct has a nested-struct field) transparently falls back to the unsplit `TBranchElement` with `TStreamerInfo`. `new_branch` never panics and never errors; pass `split_level <= 0` to `new_branch_with_split` to force the unsplit layout for a splittable struct.
 
 ## Writing Multiple Branches from a Struct (`WriteToTree`)
 
@@ -59,7 +59,7 @@ file.close()?;
 
 ## Writing Custom Structs as `TBranchElement` (`#[derive(Marshaler)]`)
 
-To write a struct into a **single** unsplit (`splitlevel = 0`) `TBranchElement` branch readable directly by ROOT (generating ROOT-compatible `TStreamerInfo` checksums and metadata):
+`WriterTree::new_branch` writes a splittable custom struct as a split (columnar) hierarchy at `DEFAULT_SPLIT_LEVEL` (`99`, the ROOT `Unroll` convention) — see the [split-writing section](#writing-custom-structs-as-split-columnar-branches-new_branch_with_split) below — and transparently falls back to the unsplit `TBranchElement` for a struct carrying a field ROOT's split writer cannot represent. To force the **single** unsplit (`splitlevel = 0`) `TBranchElement` layout for a splittable struct, use `new_branch_with_split(name, events, 0)`:
 
 ```rust,no_run
 use oxyroot::{Marshaler, RootFile, WriterTree};
@@ -86,7 +86,8 @@ struct RecoEvent {
 let mut file = RootFile::create("/tmp/reco.root")?;
 let mut tree = WriterTree::new("T");
 let events: Vec<RecoEvent> = vec![/* RecoEvent { ... } */];
-tree.new_branch("event", events);
+// `split_level = 0` forces the unsplit layout.
+tree.new_branch_with_split("event", events, 0)?;
 tree.write(&mut file)?;
 file.close()?;
 # Ok::<(), oxyroot::Error>(())
@@ -102,7 +103,7 @@ Supported field types inside `#[derive(Marshaler)]`:
 
 ## Writing Custom Structs as Split (Columnar) Branches (`new_branch_with_split`)
 
-`WriterTree::new_branch_with_split(name, events, split_level)` writes a custom struct as ROOT's split columnar layout: a parent `TBranchElement` plus one child `TBranchElement` and `TLeafElement` (with independent baskets) per struct field. The output matches ROOT's own split writing (verified against ROOT 6.32/6.40): readable both by whole-struct `SetBranchAddress`-style access (child branches reference the class `TStreamerInfo`) and by columnar access — `tree.branch("id")` / `tree.branch("pos[3]")` in oxyroot, and ROOT's `TTreeReader` / `TTreeReaderArray` API for `String` / `Vec<T>` children (ROOT's `SetBranchAddress` does not bind a `std::vector<T>*` address on a split `TBranchElement` child).
+`WriterTree::new_branch` applies this split columnar layout by default at `DEFAULT_SPLIT_LEVEL` (`99`) for every splittable custom struct; `WriterTree::new_branch_with_split(name, events, split_level)` is its explicit counterpart, writing a custom struct as ROOT's split columnar layout: a parent `TBranchElement` plus one child `TBranchElement` and `TLeafElement` (with independent baskets) per struct field. The output matches ROOT's own split writing (verified against ROOT 6.32/6.40): readable both by whole-struct `SetBranchAddress`-style access (child branches reference the class `TStreamerInfo`) and by columnar access — `tree.branch("id")` / `tree.branch("pos[3]")` in oxyroot, and ROOT's `TTreeReader` / `TTreeReaderArray` API for `String` / `Vec<T>` children (ROOT's `SetBranchAddress` does not bind a `std::vector<T>*` address on a split `TBranchElement` child).
 
 ```rust,no_run
 use oxyroot::{Marshaler, RootFile, WriterTree};

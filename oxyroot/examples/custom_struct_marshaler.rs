@@ -1,5 +1,9 @@
 //! Write custom structs as unsplit (`splitlevel = 0`) `TBranchElement`
 //! branches with generated `TStreamerInfo` metadata via `#[derive(Marshaler)]`.
+//!
+//! `WriterTree::new_branch` splits splittable custom structs at
+//! `DEFAULT_SPLIT_LEVEL` (`99`) by default, so this unsplit-layout example
+//! forces the explicit opt-out with `new_branch_with_split(..., 0)`.
 
 use oxyroot::{Marshaler, RootFile, WriterTree};
 
@@ -56,7 +60,7 @@ fn main() -> oxyroot::Result<()> {
     {
         let mut file = RootFile::create(&path)?;
         let mut tree = WriterTree::new("T");
-        tree.new_branch("event", events);
+        tree.new_branch_with_split("event", events, 0)?;
         tree.write(&mut file)?;
         file.close()?;
     }
