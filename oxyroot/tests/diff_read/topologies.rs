@@ -428,12 +428,12 @@ fn read_fixed_array_1d() -> Result<()> {
 
 /// 2D fixed array (`Float_t mat[2][3]`) inside a split struct.
 ///
-/// Known oxyroot gap: `MarshallerKind::Array` / the leaf model only carry a
-/// single dimension (`oxyroot/src/rbytes/mod.rs`, `MarshallerKind::Array {
-/// shape, tys }` is built as `vec![N]` for `[T; N]`), so a two-dimensional C
-/// array cannot be expressed as a Rust read type. The assertions below stay
-/// strict; the test is `#[ignore]`d as a TDD-Red fixture.
-#[ignore = "Known oxyroot gap: 2D fixed arrays (float[2][3]) - oxyroot collapses the leaf type to float[2] (outer extent only) while the reader then expects float[3][2], so the dimensions cannot be reconciled (MarshallerKind::Array shape is a single vec![N] for [T; N])"]
+/// Multi-dimensional fixed arrays are supported: every numeric bracket group
+/// of the leaf title is parsed in outer-to-inner order (`leaf_dim`), the
+/// branch type name carries the full shape (`float[2][3]`), and
+/// `MarshallerKind::Array` flattens nested `[T; M]` kinds with the outer
+/// extent first, so `[[f32; 3]; 2]` matches ROOT's row-major `float[2][3]`
+/// layout exactly.
 #[test]
 fn read_fixed_array_2d() -> Result<()> {
     let case = CaseDir::new("read_fixed_array_2d")?;
@@ -467,13 +467,11 @@ fn read_fixed_array_2d() -> Result<()> {
     // `Br 0 :mat[2][3] : Float_t`), i.e. the full shape is in the branch name.
     let sp = tree.branch("sp").context("no branch sp")?;
     let mat = sp.branch("mat[2][3]").context("no branch sp.mat[2][3]")?;
-    // The gap is visible right here: oxyroot collapses the two dimensions and
-    // reports the leaf type as `float[2]` (only the outer extent survives),
-    // where ROOT stores a genuine `Float_t[2][3]`.
+    // oxyroot reports the full 2D shape in outer-to-inner order.
     assert_eq!(
         mat.item_type_name(),
-        "float[2]",
-        "unexpected collapsed 2D array type"
+        "float[2][3]",
+        "unexpected 2D array type"
     );
 
     // Strict assertion on the exact 2D layout, row-major as in C++.

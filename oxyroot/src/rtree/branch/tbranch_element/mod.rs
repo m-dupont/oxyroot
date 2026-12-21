@@ -341,16 +341,21 @@ impl TBranchElement {
             let m = RE_TITLE_HAS_DIMS.captures(leave.title());
             trace!("RE_TITLE_HAS_DIMS = {:?}", m);
 
-            // Lot H5: the capture group and the dimension parse used to
-            // `.unwrap()`; an unparseable dimension degrades to `Some(0)`.
-            let dim = if m.is_some() {
-                Some(
-                    RE_ITEM_DIM_PATTERN
-                        .captures(leave.title())
-                        .and_then(|m| m.get(1))
-                        .and_then(|g| g.as_str().parse::<i32>().ok())
-                        .unwrap_or(0),
-                )
+            // Lot H5 / 2D fixed arrays: collect EVERY numeric bracket group
+            // of the leaf title in outer-to-inner order (e.g. `mat[2][3]`
+            // -> `[2, 3]`) instead of only the first one. A title with
+            // brackets but no numeric group (variable-length `arr[n]`)
+            // degrades to the "dimension 0" (`Some(vec![0])`) case, matching
+            // the previous single-dimension behavior.
+            let dims = if m.is_some() {
+                let mut dims: Vec<i32> = RE_ITEM_DIM_PATTERN
+                    .captures_iter(leave.title())
+                    .filter_map(|c| c.get(1).and_then(|g| g.as_str().parse::<i32>().ok()))
+                    .collect();
+                if dims.is_empty() {
+                    dims.push(0);
+                }
+                Some(dims)
             } else {
                 None
             };
@@ -365,18 +370,21 @@ impl TBranchElement {
                     Leaf::Element(leave) => {
                         let leaftype = leave.ltype;
                         if let Some(s) = _from_leaftype_to_str(leaftype) {
-                            trace!("dim = {:?}", dim);
-                            match dim {
-                                None => {}
-                                Some(dim) => {
-                                    if dim > 0 {
-                                        return format!("{}[{}]", s, dim);
-                                    } else {
-                                        return format!("{}[]", s);
+                            trace!("dims = {:?}", dims);
+                            return match dims {
+                                None => s.into(),
+                                Some(dims) => {
+                                    let mut ty = s.to_string();
+                                    for d in &dims {
+                                        if *d > 0 {
+                                            ty.push_str(&format!("[{}]", d));
+                                        } else {
+                                            ty.push_str("[]");
+                                        }
                                     }
+                                    ty
                                 }
-                            }
-                            return s.into();
+                            };
                         }
 
                         if self.streamer_type() == EReadWrite::TString.to_i32() {

@@ -7,7 +7,7 @@ use crate::rbytes::Unmarshaler;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rtree::basket::Basket;
 use crate::rtree::leaf::Leaf;
-use crate::rtree::leaf::{LeafElement, TLeaf};
+use crate::rtree::leaf::{LeafElement, LeafF, TLeaf};
 use crate::{Branch, Marshaler, RBuffer};
 use std::rc::Rc;
 
@@ -312,6 +312,33 @@ fn item_type_name_element_leaf_returns_unknown_without_panicking() {
         TLeaf::default().with_title("e".to_string()),
     )));
     assert_eq!(branch.item_type_name(), "unknown");
+}
+
+/// Multi-dimensional fixed-array leaf titles must format with EVERY numeric
+/// extent in outer-to-inner order (`mat[2][3]` -> `float[2][3]`,
+/// `m[2][3][4]` -> `float[2][3][4]`), while scalar, 1D fixed and
+/// variable-length (`arr[n]`) titles keep their previous formatting.
+#[test]
+fn item_type_name_formats_all_fixed_extents_outer_to_inner() {
+    let case = |title: &str| {
+        let mut branch = TBranch::new("b".to_string());
+        branch.leaves.push(Leaf::F(LeafF::new(
+            TLeaf::default().with_title(title.to_string()),
+        )));
+        branch.item_type_name()
+    };
+
+    // Scalar: no brackets.
+    assert_eq!(case("x"), "float");
+    // 1D fixed (unchanged behavior).
+    assert_eq!(case("arr[4]"), "float[4]");
+    // 2D fixed: both extents, outer-to-inner.
+    assert_eq!(case("mat[2][3]"), "float[2][3]");
+    // 3D fixed.
+    assert_eq!(case("m[2][3][4]"), "float[2][3][4]");
+    // Variable-length: brackets without a numeric group degrade to `[]`
+    // (previous single-dimension behavior preserved).
+    assert_eq!(case("arr[n]"), "float[]");
 }
 
 /// Lot H5: `decode_count_value` used to `panic!` on unsupported byte

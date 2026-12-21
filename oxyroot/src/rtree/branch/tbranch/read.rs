@@ -392,31 +392,39 @@ impl TBranch {
                 let m = RE_TITLE_HAS_DIMS.captures(leave.title());
                 trace!("RE_TITLE_HAS_DIMS = {:?}", m);
 
-                // Lot H5: the capture group and the dimension parse used to
-                // `.unwrap()`; an unparseable dimension now degrades to the
-                // "dimension 0" (`Some(0)`) case, matching the previous
-                // no-capture behavior.
-                let dim = if m.is_some() {
-                    Some(
-                        RE_ITEM_DIM_PATTERN
-                            .captures(leave.title())
-                            .and_then(|m| m.get(1))
-                            .and_then(|g| g.as_str().parse::<i32>().ok())
-                            .unwrap_or(0),
-                    )
+                // Lot H5 / 2D fixed arrays: collect EVERY numeric bracket
+                // group of the leaf title in outer-to-inner order (e.g.
+                // `mat[2][3]` -> `[2, 3]`, `m[2][3][4]` -> `[2, 3, 4]`)
+                // instead of only the first one. A title with brackets but
+                // no numeric group (variable-length `arr[n]`) degrades to
+                // the "dimension 0" (`Some(vec![0])`) case, matching the
+                // previous single-dimension behavior.
+                let dims = if m.is_some() {
+                    let mut dims: Vec<i32> = RE_ITEM_DIM_PATTERN
+                        .captures_iter(leave.title())
+                        .filter_map(|c| c.get(1).and_then(|g| g.as_str().parse::<i32>().ok()))
+                        .collect();
+                    if dims.is_empty() {
+                        dims.push(0);
+                    }
+                    Some(dims)
                 } else {
                     None
                 };
 
                 if let Some(s) = leave.type_name() {
-                    return match dim {
+                    return match dims {
                         None => s.to_string(),
-                        Some(dim) => {
-                            if dim > 0 {
-                                format!("{}[{}]", s, dim)
-                            } else {
-                                format!("{}[]", s)
+                        Some(dims) => {
+                            let mut ty = s.to_string();
+                            for d in &dims {
+                                if *d > 0 {
+                                    ty.push_str(&format!("[{}]", d));
+                                } else {
+                                    ty.push_str("[]");
+                                }
                             }
+                            ty
                         }
                     };
                 }

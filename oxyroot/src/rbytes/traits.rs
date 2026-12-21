@@ -31,7 +31,7 @@ pub trait Unmarshaler {
         None
     }
 }
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum MarshallerKindStd {
     Vector { class_name: String },
 }
@@ -133,7 +133,7 @@ pub struct NestedStructInfo {
     pub fields: &'static [StructField],
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum MarshallerKind {
     Primitive,
     Array {

@@ -701,3 +701,37 @@ fn clean_name_empty_and_unusual_names_do_not_panic() {
     tbe.branch.named.name = "x[i]".to_string();
     assert_eq!(tbe.clean_name(), "x");
 }
+
+/// Multi-dimensional fixed-array leaf titles on a `TBranchElement` (the
+/// actual shape of ROOT's split `Float_t mat[2][3]` member sub-branch: one
+/// `TLeafElement` with title `mat[2][3]`) must format with EVERY numeric
+/// extent in outer-to-inner order (`float[2][3]`, `float[2][3][4]`), while
+/// scalar and variable-length (`arr[n]`) titles keep their previous
+/// formatting.
+#[test]
+fn item_type_name_formats_all_fixed_extents_outer_to_inner() {
+    let case = |title: &str| {
+        let mut leaf = crate::rtree::leaf::LeafElement::new(
+            crate::rtree::leaf::TLeaf::default().with_title(title.to_string()),
+        );
+        // ROOT leaf type code of `Float_t` (kFloat = 5).
+        leaf.set_ltype(crate::rmeta::EReadWrite::Float.to_i32());
+        let mut tbe = TBranchElement::new(String::new(), TBranch::new("mat".to_string()));
+        tbe.branch
+            .leaves
+            .push(crate::rtree::leaf::Leaf::Element(leaf));
+        tbe.item_type_name()
+    };
+
+    // Scalar: no brackets.
+    assert_eq!(case("x"), "float");
+    // 1D fixed (unchanged behavior).
+    assert_eq!(case("arr[4]"), "float[4]");
+    // 2D fixed: both extents, outer-to-inner.
+    assert_eq!(case("mat[2][3]"), "float[2][3]");
+    // 3D fixed.
+    assert_eq!(case("m[2][3][4]"), "float[2][3][4]");
+    // Variable-length: brackets without a numeric group degrade to `[]`
+    // (previous single-dimension behavior preserved).
+    assert_eq!(case("arr[n]"), "float[]");
+}

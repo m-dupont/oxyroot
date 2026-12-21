@@ -17,10 +17,39 @@ use crate::root::traits::Object;
 use crate::rtree::branch::TBranch;
 use crate::rtypes::FactoryItemRead;
 use log::trace;
+use regex::Regex;
 use std::any::type_name;
+use std::sync::LazyLock;
 
-pub fn leaf_dim(_s: &str) -> Option<Vec<i32>> {
-    None
+/// Parse the FIXED dimensions of a leaf title (e.g. `mat[2][3]`,
+/// `arr[3]`, `x[n]`) in outer-to-inner order.
+///
+/// * Scalar (`x`) → `None` (no fixed dimensions).
+/// * 1D fixed (`x[3]`) → `Some(vec![3])`.
+/// * N-D fixed (`x[2][3]`, `x[2][3][4]`) → `Some(vec![2, 3])`,
+///   `Some(vec![2, 3, 4])` — every consecutive numeric bracket group,
+///   outer-to-inner, matching the C/ROOT declaration order.
+/// * Variable-length (`x[n]`, bracket content references a counter leaf) →
+///   `None` (existing behavior: the element count is resolved elsewhere).
+/// * A mixed title with a non-numeric group after a numeric one
+///   (`mat[2][n]`) → `None`: only a fully-numeric bracket sequence yields a
+///   fixed shape, so a variable-length last dimension is never silently
+///   parsed as fixed.
+pub fn leaf_dim(s: &str) -> Option<Vec<i32>> {
+    static RE_FIXED_DIM_GROUP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^([1-9][0-9]*)\]").unwrap());
+
+    let groups: Vec<&str> = s.split('[').skip(1).collect();
+    if groups.is_empty() {
+        return None;
+    }
+    let mut dims = Vec::with_capacity(groups.len());
+    for g in groups {
+        let m = RE_FIXED_DIM_GROUP.captures(g)?;
+        let d = m.get(1)?.as_str().parse::<i32>().ok()?;
+        dims.push(d);
+    }
+    Some(dims)
 }
 
 #[derive(Debug, Clone)]

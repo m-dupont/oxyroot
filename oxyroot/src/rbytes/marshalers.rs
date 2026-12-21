@@ -350,11 +350,27 @@ where
     where
         Self: Sized,
     {
+        // Nested fixed arrays format with the OUTER extent first, matching
+        // the C/ROOT declaration order (`[[f32; 3]; 2]` -> `float[2][3]`,
+        // NOT `float[3][2]`): when the element type is itself a fixed
+        // array (`T::class_name()` already carries its own extents, e.g.
+        // `float[3]` for `[f32; 3]`), PREPEND this array's extent `N` in
+        // front of the element's base type instead of appending it after
+        // the element's full name. The base element type is recovered by
+        // stripping the trailing bracket group of the element's name.
         match T::classe_name() {
             None => None,
             Some(tys) => tys
                 .iter()
-                .map(|t| format!("{}[{N}]", t))
+                .map(|t| match t.rfind('[') {
+                    // The element type is itself a fixed array carrying its
+                    // own extents (e.g. `float[3]` for `[f32; 3]`): split at
+                    // the LAST bracket group and insert this array's extent
+                    // `N` right after the base type, so the outer extent
+                    // comes first (`float` + `[2]` + `[3]` -> `float[2][3]`).
+                    Some(base) => format!("{}[{}]{}", &t[..base], N, &t[base..]),
+                    None => format!("{}[{N}]", t),
+                })
                 .collect::<Vec<String>>()
                 .into(),
         }
@@ -374,9 +390,22 @@ where
     }
 
     fn kind() -> MarshallerKind {
-        MarshallerKind::Array {
-            shape: vec![N as i32],
-            tys: type_name::<T>().to_string(),
+        // Nested fixed arrays collapse with the OUTER extent first: for
+        // `[[T; M]; N]`, when `T::kind()` is already an `Array { shape, tys }`
+        // (e.g. `[T; M]` -> shape `[M]`, base type `T`), prepend `N` to the
+        // inner shape and keep the base element type. `[[f32; 3]; 2]` then
+        // yields shape `vec![2, 3]` with base `"f32"`, matching the C/ROOT
+        // `float[2][3]` row-major layout. 1D `[T; N]` (inner kind `Primitive`)
+        // keeps the unchanged `vec![N]` / `type_name::<T>()` shape.
+        match T::kind() {
+            MarshallerKind::Array { mut shape, tys } => {
+                shape.insert(0, N as i32);
+                MarshallerKind::Array { shape, tys }
+            }
+            _ => MarshallerKind::Array {
+                shape: vec![N as i32],
+                tys: type_name::<T>().to_string(),
+            },
         }
     }
 

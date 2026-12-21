@@ -216,3 +216,26 @@ fn leaf_write_to_buffer_base_returns_error() {
         "expected Error::Misc, got {err:?}"
     );
 }
+
+/// `leaf_dim` parses the FIXED dimensions of a leaf title in
+/// outer-to-inner order: scalar -> `None`, 1D -> `[N]`, 2D/3D -> the full
+/// extent list, variable-length (`[n]`) -> `None`.
+#[test]
+fn leaf_dim_parses_fixed_extents_outer_to_inner() {
+    // Scalar: no bracket group at all.
+    assert_eq!(leaf_dim("x"), None);
+    // 1D fixed.
+    assert_eq!(leaf_dim("arr[3]"), Some(vec![3]));
+    // 2D fixed (outer-to-inner, like the C/ROOT declaration `mat[2][3]`).
+    assert_eq!(leaf_dim("mat[2][3]"), Some(vec![2, 3]));
+    // 3D fixed.
+    assert_eq!(leaf_dim("m[2][3][4]"), Some(vec![2, 3, 4]));
+    // Variable-length: bracket content references a counter leaf.
+    assert_eq!(leaf_dim("arr[n]"), None);
+    // Mixed: a non-numeric group after a numeric one is never silently
+    // parsed as fixed.
+    assert_eq!(leaf_dim("mat[2][n]"), None);
+    // Empty / degenerate inputs.
+    assert_eq!(leaf_dim(""), None);
+    assert_eq!(leaf_dim("[]"), None);
+}
