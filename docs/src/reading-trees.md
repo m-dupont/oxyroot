@@ -48,6 +48,7 @@ let threes: Vec<String> = tree.branch("three").unwrap().as_iter::<String>()?.col
 | `bool`, `char`..`Long64_t`, `UChar_t`..`ULong64_t`, `float`, `double` | `bool`, `i8`..`i64`, `u8`..`u64`, `f32`, `f64` |
 | `char*`, `TString`, `std::string` | `String` |
 | `T[N]` | `[T; N]`, `SizedSlice<T>` |
+| `T[N][M]` (N-D fixed array) | `[[T; M]; N]` (row-major, e.g. `float[2][3]` → `[[f32; 3]; 2]`) |
 | `std::vector<T>` | `Vec<T>` |
 | `T*` (variable-length array) | `Slice<T>` |
 | `std::set<T>` | `HashSet<T>` |

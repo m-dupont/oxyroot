@@ -29,6 +29,7 @@ Inspired by [groot](https://github.com/go-hep/hep/tree/main/groot) (Go) for the 
 | `bool`, `char`..`Long64_t`, `UChar_t`..`ULong64_t`, `float`, `double` | `bool`, `i8`..`i64`, `u8`..`u64`, `f32`, `f64` | `bool`, `i8`..`i64`, `u8`..`u64`, `f32`, `f64` |
 | `char*`, `TString`, `std::string` | `String` | `String` (`char*` top-level; `std::string` in `#[derive(Marshaler)]`) |
 | `T[N]` | `[T; N]`, `SizedSlice<T>` | `[T; N]` |
+| `T[N][M]` (N-D fixed array) | `[[T; M]; N]` (row-major) | — |
 | `std::vector<T>` | `Vec<T>` | `Vec<T>` (including `Vec<String>` and `Vec<bool>`) |
 | `T*` (variable-length C array) | `Slice<T>` | — |
 | `std::set<T>`, `std::map<K, V>` | `HashSet<T>`, `HashMap<K, V>` | — |
