@@ -62,6 +62,29 @@ let pts: Vec<oxyroot::Slice<f32>> = tree.branch("Muon_pt").unwrap().as_iter()?.c
 # Ok::<(), oxyroot::Error>(())
 ```
 
+### Fallible Iteration (No Panics)
+
+`Branch::as_iter` and `Branch::as_iter_unchecked` check (or skip) the C++ type upfront, then **panic** if a corrupt basket, decompression error, or decode failure occurs during iteration. For fallible iteration that propagates errors as `Err(...)` instead:
+
+- **`Branch::try_as_iter::<T>()`** — checks type compatibility and yields `oxyroot::Result<T>` per entry.
+- **`Branch::try_as_iter_unchecked::<T>()`** — skips the type check and yields `oxyroot::Result<T>` per entry.
+
+Both propagate basket I/O, decompression, and unmarshaling errors as `Err(...)` rather than panicking:
+
+```rust,no_run
+use oxyroot::RootFile;
+
+fn main() -> oxyroot::Result<()> {
+    let mut file = RootFile::open("events.root")?;
+    let tree = file.get_tree("events")?;
+    for value in tree.branch("pt").unwrap().try_as_iter::<f64>()? {
+        let pt = value?;
+        println!("{pt}");
+    }
+    Ok(())
+}
+```
+
 ### Multi-leaf Branches & Geant4 Row-wise Ntuples
 
 When a `TBranch` holds multiple `TLeaf` entries in a single row buffer (for example Geant4 ntuples written with `SetNtupleRowWise(true)`), `oxyroot` exposes each leaf as a readable child branch via `tree.branch("col")` and `#[derive(ReadFromTree)]`. Variable-length vector columns inside row-wise branches can be read as `Slice<T>`.
