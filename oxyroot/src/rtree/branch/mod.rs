@@ -26,6 +26,27 @@ pub(crate) enum BranchChunks {
     IrregularSized((i32, Vec<Vec<u8>>, i32)), // _,_, header_bytes
 }
 
+/// Yield items from `iter`, stopping immediately after the first `Err` so
+/// downstream consumers never observe shifted entries after a basket failure.
+pub(crate) fn stop_after_err<'a, T: 'a>(
+    mut iter: impl Iterator<Item = crate::Result<T>> + 'a,
+) -> impl Iterator<Item = crate::Result<T>> + 'a {
+    let mut stopped = false;
+    std::iter::from_fn(move || {
+        if stopped {
+            return None;
+        }
+        match iter.next() {
+            Some(Ok(v)) => Some(Ok(v)),
+            Some(Err(e)) => {
+                stopped = true;
+                Some(Err(e))
+            }
+            None => None,
+        }
+    })
+}
+
 /// Rust equivalent of [`TBranch`](https://root.cern/doc/master/classTBranch.html)
 /// or [`TBranchElement`](https://root.cern/doc/master/classTBranchElement.html) (ie column) of a TTree
 ///
@@ -233,6 +254,96 @@ impl Branch {
         }
     }
 
+    fn try_get_baskets_buffer(&self) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
+        match self {
+            Branch::Base(bb) => bb.try_get_baskets_buffer(),
+            Branch::Element(be) => be.try_get_baskets_buffer(),
+        }
+    }
+
+    fn try_get_basket<'a, F, T>(
+        &'a self,
+        func: F,
+    ) -> Box<dyn Iterator<Item = crate::Result<T>> + 'a>
+    where
+        T: 'a,
+        F: Fn(&mut RBuffer) -> crate::Result<T> + 'a,
+    {
+        trace!("try_get_basket in BRANCH = {}", self.name());
+
+        let tbranch = match self {
+            Branch::Base(bb) => bb,
+            Branch::Element(be) => &be.branch,
+        };
+
+        trace!(
+            "try_get_basket in TBranch = {}, nb_branches = {} nb entries = {}",
+            tbranch.name(),
+            tbranch.branches().len(),
+            tbranch.entries()
+        );
+        if tbranch.reader().is_none() {
+            return Box::new(std::iter::once(Err(crate::error::Error::Format(format!(
+                "branch `{}` has no file reader",
+                tbranch.name()
+            )))));
+        }
+
+        let has_own_baskets = !tbranch.basket_seek.is_empty()
+            || !tbranch.basket_bytes.is_empty()
+            || !tbranch.baskets.is_empty();
+
+        if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 && !has_own_baskets {
+            Box::new(TryZiperBranches::new(tbranch.branches()).map(move |res| {
+                let (_n, _chunk_size, buf) = res?;
+                let mut r = RBuffer::new(&buf, 0);
+                func(&mut r)
+            }))
+        } else {
+            Box::new(self.try_get_baskets_buffer().flat_map(move |chunk_res| {
+                let chunk = match chunk_res {
+                    Ok(c) => c,
+                    Err(e) => return vec![Err(e)],
+                };
+                match chunk {
+                    BranchChunks::RegularSized((n, _chunk_size, buf)) => {
+                        let mut r = RBuffer::new(&buf, 0);
+                        let cap = n.max(0) as usize;
+                        let mut v = Vec::with_capacity(cap);
+
+                        for _i in 0..n {
+                            match func(&mut r) {
+                                Ok(item) => v.push(Ok(item)),
+                                Err(e) => {
+                                    // Stop decoding this chunk on the first error so a
+                                    // misaligned cursor does not keep reading garbage.
+                                    v.push(Err(e));
+                                    break;
+                                }
+                            }
+                        }
+                        v
+                    }
+                    BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
+                        trace!(
+                            ";Branch.try_get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
+                            header_bytes
+                        );
+
+                        data_chuncked
+                            .iter()
+                            .map(|buf| {
+                                let mut r = RBuffer::new(buf, 0);
+                                r.set_skip_header(Some(header_bytes));
+                                func(&mut r)
+                            })
+                            .collect::<Vec<_>>()
+                    }
+                }
+            }))
+        }
+    }
+
     pub fn get_basket<'a, F, T>(&'a self, mut func: F) -> impl Iterator<Item = T> + 'a
     where
         T: 'a,
@@ -319,15 +430,17 @@ impl Branch {
         }
     }
 
-    /// Create an iterator over the data of a column (`TBranch`)
-    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = T> + 'a>
+    /// Create a fallible iterator over the data of a column (`TBranch`).
+    ///
+    /// Checks type compatibility upfront (returning [`Error::TypeMismatch`](crate::error::Error::TypeMismatch)
+    /// if incompatible) and yields `crate::Result<T>` for each entry so basket I/O,
+    /// decompression, or unmarshaling errors are returned instead of panicking.
+    pub fn try_as_iter<'a, T>(
+        &'a self,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
     where
         T: UnmarshalerInto<Item = T> + 'a,
     {
-        // println!("typename of branch: {}", self.item_type_name());
-        // println!("typename of type: {:?}", T::classe_name());
-        // println!("typename of type: {:?}", type_name::<T>());
-
         let ok_typename = match T::classe_name() {
             None => true,
             Some(tys) => tys.contains(&self.item_type_name()),
@@ -342,17 +455,55 @@ impl Branch {
                 expected: self.item_type_name(),
             })
         } else {
-            Ok(self.get_basket(|r| r.read_object_into::<T>().unwrap()))
+            Ok(self.try_get_basket(|r| r.read_object_into::<T>().map_err(Into::into)))
         }
+    }
+
+    /// Create a fallible iterator over the data of a column (`TBranch`) without
+    /// checking whether `T` matches the column's C++ type.
+    ///
+    /// Basket I/O, decompression, and unmarshaling errors are yielded as `Err(...)`
+    /// instead of panicking.
+    pub fn try_as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = crate::Result<T>> + 'a
+    where
+        T: UnmarshalerInto<Item = T> + 'a,
+    {
+        self.try_get_basket(|r| r.read_object_into::<T>().map_err(Into::into))
+    }
+
+    /// Create an iterator over the data of a column (`TBranch`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
+    /// (for example on a corrupted basket or missing file reader). Use
+    /// [`Branch::try_as_iter`] for fallible iteration.
+    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = T> + 'a>
+    where
+        T: UnmarshalerInto<Item = T> + 'a,
+    {
+        Ok(self.try_as_iter::<T>()?.map(|res| {
+            res.expect(
+                "failed to decode branch entry; use Branch::try_as_iter for fallible iteration",
+            )
+        }))
     }
 
     /// Create an iterator over the data of a column (`TBranch`) but will not check if the provided `T` is
     /// compatible with actual C++ type of the column.
+    ///
+    /// # Panics
+    ///
+    /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
+    /// (for example on a type mismatch, corrupted basket, or missing file reader). Use
+    /// [`Branch::try_as_iter_unchecked`] for fallible iteration.
     pub fn as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = T> + 'a
     where
         T: UnmarshalerInto<Item = T> + 'a,
     {
-        self.get_basket(|r| r.read_object_into::<T>().unwrap())
+        self.try_as_iter_unchecked::<T>().map(|res| {
+            res.expect("failed to decode branch entry; use Branch::try_as_iter_unchecked for fallible iteration")
+        })
     }
 
     pub(crate) fn _streamer_type(&self) -> Option<i32> {
@@ -519,9 +670,179 @@ impl<'a, T> Iterator for ZiperBranches<'a, T> {
     }
 }
 
+struct TryZiperBranches<'a> {
+    iterators: Vec<Box<dyn Iterator<Item = crate::Result<BranchChunks>> + 'a>>,
+    output_buffers: Vec<Option<BranchChunks>>,
+    current_size: Vec<usize>,
+    nb_entries: Vec<i32>,
+    stopped: bool,
+}
+
+impl<'a> TryZiperBranches<'a> {
+    fn new(branches: &'a [Branch]) -> Self {
+        let iterators = branches
+            .iter()
+            .map(|branch| branch.try_get_baskets_buffer())
+            .collect();
+        Self {
+            iterators,
+            output_buffers: Vec::new(),
+            current_size: Vec::new(),
+            nb_entries: Vec::new(),
+            stopped: false,
+        }
+    }
+
+    fn fill_output(&mut self) -> crate::Result<()> {
+        for it_branch in &mut self.iterators {
+            if let Some(chunk) = it_branch.next() {
+                let chunk = chunk?;
+                let n = match chunk {
+                    BranchChunks::RegularSized((n, _, _)) => n,
+                    BranchChunks::IrregularSized((n, _, _)) => n,
+                };
+                self.output_buffers.push(Some(chunk));
+                self.nb_entries.push(n);
+                self.current_size.push(0);
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_output_one_branch(&mut self, num_branch: usize) -> crate::Result<()> {
+        let it_branch = &mut self.iterators[num_branch];
+        if let Some(chunk) = it_branch.next() {
+            let chunk = chunk?;
+            let n = match chunk {
+                BranchChunks::RegularSized((n, _, _)) => n,
+                BranchChunks::IrregularSized((n, _, _)) => n,
+            };
+            self.output_buffers[num_branch] = Some(chunk);
+            self.nb_entries[num_branch] = n;
+            self.current_size[num_branch] = 0;
+        }
+        Ok(())
+    }
+}
+
+impl Iterator for TryZiperBranches<'_> {
+    type Item = crate::Result<(u32, i32, Vec<u8>)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.stopped {
+            return None;
+        }
+
+        if self.output_buffers.is_empty()
+            && let Err(e) = self.fill_output()
+        {
+            self.stopped = true;
+            return Some(Err(e));
+        }
+
+        if self.output_buffers.is_empty() {
+            return None;
+        }
+
+        for b in &self.output_buffers {
+            if b.is_none() {
+                return None;
+            }
+        }
+
+        let mut size = 0_usize;
+        for par in &self.output_buffers {
+            let Some(par) = par else {
+                return None;
+            };
+            let s = match par {
+                BranchChunks::RegularSized((_, s, _)) => *s,
+                BranchChunks::IrregularSized(_) => {
+                    self.stopped = true;
+                    return Some(Err(crate::error::Error::Format(
+                        "zipped irregular-sized branches are not supported".to_string(),
+                    )));
+                }
+            };
+            let Ok(s_usize) = usize::try_from(s) else {
+                self.stopped = true;
+                return Some(Err(crate::error::Error::Format(format!(
+                    "negative chunk size {s} in zipped branch"
+                ))));
+            };
+            size = match size.checked_add(s_usize) {
+                Some(v) => v,
+                None => {
+                    self.stopped = true;
+                    return Some(Err(crate::error::Error::Format(
+                        "chunk size overflow in zipped branch".to_string(),
+                    )));
+                }
+            };
+        }
+
+        let mut outbuf: Vec<u8> = Vec::with_capacity(size);
+
+        for ib in 0..self.current_size.len() {
+            let Some(chunk) = &self.output_buffers[ib] else {
+                return None;
+            };
+            let (chunk_size, buf) = match chunk {
+                BranchChunks::RegularSized((_, c, b)) => (*c, b),
+                BranchChunks::IrregularSized(_) => {
+                    self.stopped = true;
+                    return Some(Err(crate::error::Error::Format(
+                        "zipped irregular-sized branches are not supported".to_string(),
+                    )));
+                }
+            };
+
+            let Ok(csize) = usize::try_from(chunk_size) else {
+                self.stopped = true;
+                return Some(Err(crate::error::Error::Format(format!(
+                    "negative chunk size {chunk_size} in zipped branch"
+                ))));
+            };
+            let begin = self.current_size[ib] * csize;
+            let end = (self.current_size[ib] + 1) * csize;
+
+            let Some(slice) = buf.get(begin..end) else {
+                self.stopped = true;
+                return Some(Err(crate::error::Error::Format(format!(
+                    "zipped branch slice [{begin}..{end}] out of range (buf len {})",
+                    buf.len()
+                ))));
+            };
+            outbuf.extend_from_slice(slice);
+
+            self.current_size[ib] += 1;
+
+            if self.current_size[ib] == self.nb_entries[ib] as usize {
+                self.output_buffers[ib] = None;
+                if let Err(e) = self.fill_output_one_branch(ib) {
+                    self.stopped = true;
+                    return Some(Err(e));
+                }
+            }
+        }
+
+        Some(Ok((0, size as i32, outbuf)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Branch, FactoryItemRead};
+    use super::{Branch, FactoryItemRead, TBranch};
+    use crate::error::Error;
+    use crate::{RootFile, WriterTree};
+    use std::path::PathBuf;
+
+    fn temp_root_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "oxyroot_branch_try_iter_{tag}_{}.root",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn try_from_non_branch_factory_object_returns_error() {
@@ -543,5 +864,175 @@ mod tests {
             }
             other => panic!("expected rbytes::Error::Misc, got: {other:?}"),
         }
+    }
+
+    #[test]
+    fn try_as_iter_parity_regular_and_irregular_branches() {
+        let path = temp_root_path("parity");
+        let _ = std::fs::remove_file(&path);
+
+        let expected_ints = vec![-10_i32, 0, 42, 12345];
+        let expected_strs = vec![
+            "".to_string(),
+            "hello".to_string(),
+            "world".to_string(),
+            "oxyroot fallible iter".to_string(),
+        ];
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch("nums", expected_ints.clone());
+            tree.new_branch("strs", expected_strs.clone());
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("t").expect("get tree");
+
+            let nums = tree.branch("nums").expect("nums branch");
+            let from_as_iter: Vec<i32> = nums.as_iter::<i32>().expect("as_iter i32").collect();
+            let from_try_iter: Vec<i32> = nums
+                .try_as_iter::<i32>()
+                .expect("try_as_iter i32")
+                .collect::<crate::Result<Vec<_>>>()
+                .expect("all i32 entries ok");
+            let from_try_unchecked: Vec<i32> = nums
+                .try_as_iter_unchecked::<i32>()
+                .collect::<crate::Result<Vec<_>>>()
+                .expect("all unchecked i32 entries ok");
+            assert_eq!(from_try_iter, from_as_iter);
+            assert_eq!(from_try_unchecked, from_as_iter);
+            assert_eq!(from_try_iter, expected_ints);
+
+            let strs = tree.branch("strs").expect("strs branch");
+            let s_as_iter: Vec<String> =
+                strs.as_iter::<String>().expect("as_iter String").collect();
+            let s_try_iter: Vec<String> = strs
+                .try_as_iter::<String>()
+                .expect("try_as_iter String")
+                .collect::<crate::Result<Vec<_>>>()
+                .expect("all String entries ok");
+            let s_try_unchecked: Vec<String> = strs
+                .try_as_iter_unchecked::<String>()
+                .collect::<crate::Result<Vec<_>>>()
+                .expect("all unchecked String entries ok");
+            assert_eq!(s_try_iter, s_as_iter);
+            assert_eq!(s_try_unchecked, s_as_iter);
+            assert_eq!(s_try_iter, expected_strs);
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn try_as_iter_type_mismatch_returns_error() {
+        let path = temp_root_path("mismatch");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch("nums", vec![1_i32, 2, 3]);
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("t").expect("get tree");
+            let nums = tree.branch("nums").expect("nums branch");
+
+            let err = match nums.try_as_iter::<f64>() {
+                Ok(_) => panic!("expected TypeMismatch error"),
+                Err(e) => e,
+            };
+            assert!(
+                matches!(err, Error::TypeMismatch { .. }),
+                "expected Error::TypeMismatch, got: {err:?}"
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn try_as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
+        let path = temp_root_path("decode_err");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch("nums", vec![1_i32]);
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("t").expect("get tree");
+            let nums = tree.branch("nums").expect("nums branch");
+
+            // 4-byte i32 payload decoded as 8-byte f64 triggers an EOF error.
+            let results: Vec<crate::Result<f64>> = nums.try_as_iter_unchecked::<f64>().collect();
+            assert_eq!(results.len(), 1);
+            assert!(
+                results[0].is_err(),
+                "expected Err on short buffer decode, got: {:?}",
+                results[0]
+            );
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn try_as_iter_missing_reader_returns_err_instead_of_panic() {
+        let branch = Branch::Base(TBranch::new("no_reader".to_string()));
+        let results: Vec<crate::Result<i32>> = branch.try_as_iter_unchecked::<i32>().collect();
+        assert_eq!(results.len(), 1);
+        assert!(
+            matches!(results[0], Err(Error::Format(_))),
+            "expected Err(Error::Format(_)) for missing reader, got: {:?}",
+            results[0]
+        );
+    }
+
+    #[test]
+    fn try_get_baskets_buffer_corrupt_basket_yields_err_instead_of_truncating() {
+        let path = temp_root_path("corrupt_basket");
+        let _ = std::fs::remove_file(&path);
+
+        {
+            let mut file = RootFile::create(&path).expect("create temp RootFile");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch("nums", vec![1_i32, 2, 3]);
+            tree.write(&mut file).expect("write tree");
+            file.finish().expect("finish file");
+        }
+
+        {
+            let mut file = RootFile::open(&path).expect("reopen temp RootFile");
+            let tree = file.get_tree("t").expect("get tree");
+            let mut nums = tree.branch("nums").expect("nums branch").clone();
+            // Point the basket seek far past EOF so read_at fails.
+            nums.tbranch_mut().basket_seek = vec![u32::MAX as i64];
+
+            let fallible: Vec<crate::Result<_>> = nums.try_get_baskets_buffer().collect();
+            assert_eq!(fallible.len(), 1);
+            assert!(
+                fallible[0].is_err(),
+                "expected Err from try_get_baskets_buffer on corrupt seek, got ok"
+            );
+
+            // Non-fallible get_baskets_buffer preserves its silent truncate behavior.
+            let legacy: Vec<_> = nums.get_baskets_buffer().collect();
+            assert!(legacy.is_empty());
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 }
