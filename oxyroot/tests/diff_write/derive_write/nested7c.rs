@@ -20,7 +20,7 @@ use std::process::Command;
 // basket size forcing multiple baskets on every leaf child.
 //
 // The emitted hierarchy matches the ROOT 6.40.06 probe exactly
-// (unit-tested in `oxyroot/src/rtree/branch/wbranch.rs`); this section
+// (unit-tested in `oxyroot/src/rtree/branch/wbranch/`); this section
 // verifies the FILE itself in a compiled ROOT reader (the Lot 7b harness
 // pattern): whole-struct `SetBranchAddress("evt", &v)` with every nested
 // field compared entry-by-entry, the `[Hit; 2]` columnar leaf read back

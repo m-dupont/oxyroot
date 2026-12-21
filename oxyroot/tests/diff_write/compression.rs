@@ -18,7 +18,7 @@ use std::fs;
 /// every value exactly.
 ///
 /// 50_000 entries of `i32` (200 KB raw) overflow the writer's fixed
-/// `DEFAULT_BASKET_SIZE` of 32 KiB (`oxyroot/src/rtree/branch/tbranch.rs`), so
+/// `DEFAULT_BASKET_SIZE` of 32 KiB (`oxyroot/src/rtree/branch/tbranch/`), so
 /// this exercises repeated `WBasket` flushes. Note the basket size is *not*
 /// configurable through the public write API — `WBranch::new` hard-codes it —
 /// so multi-basket behaviour is reached through entry volume.

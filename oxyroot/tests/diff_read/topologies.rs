@@ -505,8 +505,9 @@ fn read_fixed_array_2d() -> Result<()> {
 ///    and it cannot compile under ACLiC at all (C++ has no member-length
 ///    arrays). Producing such a file needs a pre-generated fixture.
 /// 2. **oxyroot side:** oxyroot does not resolve element counts from ROOT's
-///    counter leaf — `leaf_dim` always returns `None`
-///    (`oxyroot/src/rtree/leaf.rs`), `LeafCount` is an empty marker struct, and
+///    counter leaf — `leaf_dim` only parses a fully-numeric bracket sequence, so
+///    it returns `None` for a variable-length title (`arr[n]`, `mat[2][n]`)
+///    (`oxyroot/src/rtree/leaf/`), `LeafCount` is an empty marker struct, and
 ///    `IrregularSized` chunks inside *zipped* (split) branches hit `todo!()`
 ///    (`oxyroot/src/rtree/branch/mod.rs`).
 ///
@@ -574,7 +575,7 @@ fn read_variable_length_array() -> Result<()> {
 /// Split `TClonesArray` of a `TObject`-derived class with `ClassDef`.
 ///
 /// Known oxyroot gap: `TBranchElement::fClone*` fields are parsed
-/// (`oxyroot/src/rtree/branch/tbranch_element.rs`) but never used to read a
+/// (`oxyroot/src/rtree/branch/tbranch_element/`) but never used to read a
 /// collection, and a non-null `fBranchCount` object is a hard error, so a split
 /// `TClonesArray` branch cannot be decoded. Assertions stay strict; the test is
 /// `#[ignore]`d as a TDD-Red fixture. Requires ACLiC for the `Hit` dictionary.
