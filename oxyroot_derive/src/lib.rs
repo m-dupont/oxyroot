@@ -266,7 +266,7 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                     }
 
                     impl Iterator for #iterator_name_sliced<'_> {
-                        type Item = oxyroot::ReadFromTreeResult<#name>;
+                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
                         fn next(&mut self) -> Option<Self::Item> {
                             #next_sliced
                         }
@@ -290,6 +290,22 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                 fn from_branch_tree(tree: &'a oxyroot::ReaderTree,
                                     branch_name: oxyroot::BranchName)
                 -> oxyroot::Result<impl Iterator<Item = oxyroot::ReadFromTreeResult<#name>> +'a >{
+                    Ok(Self::try_from_branch_tree(tree, branch_name)?.map(|res| {
+                        res.expect("failed to decode derived tree entry; use ReadFromTree::try_from_tree for fallible iteration")
+                    }))
+                }
+
+                fn from_branch_tree_sliced(tree: &'a oxyroot::ReaderTree,
+                                           branch_name: oxyroot::BranchName)
+                -> oxyroot::Result<impl Iterator<Item = oxyroot::ReadFromTreeResult<#name>> +'a >{
+                    Ok(Self::try_from_branch_tree_sliced(tree, branch_name)?.map(|res| {
+                        res.expect("failed to decode derived tree entry; use ReadFromTree::try_from_tree for fallible iteration")
+                    }))
+                }
+
+                fn try_from_branch_tree(tree: &'a oxyroot::ReaderTree,
+                                        branch_name: oxyroot::BranchName)
+                -> oxyroot::Result<impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> +'a >{
                     use oxyroot::ReadFromTreeResult;
                     struct #iterator_name<'a>  {
                        #stru
@@ -303,9 +319,9 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                     }
 
                     impl Iterator for #iterator_name<'_> {
-                        type Item = oxyroot::ReadFromTreeResult<#name>;
+                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
                         fn next(&mut self) -> Option<Self::Item> {
-                            Some(oxyroot::ReadFromTreeResult::OneValue(#name { #next }))
+                            Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
                         }
                     }
 
@@ -314,9 +330,9 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                 }
 
 
-            fn from_branch_tree_sliced(tree: &'a oxyroot::ReaderTree,
-                                    branch_name: oxyroot::BranchName)
-                -> oxyroot::Result<impl Iterator<Item = oxyroot::ReadFromTreeResult<#name>> +'a >{
+            fn try_from_branch_tree_sliced(tree: &'a oxyroot::ReaderTree,
+                                           branch_name: oxyroot::BranchName)
+                -> oxyroot::Result<impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> +'a >{
                     use oxyroot::ReadFromTreeResult;
                     struct #iterator_name<'a>  {
                        #stru
@@ -330,9 +346,9 @@ pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                     }
 
                     impl Iterator for #iterator_name<'_> {
-                        type Item = oxyroot::ReadFromTreeResult<#name>;
+                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
                         fn next(&mut self) -> Option<Self::Item> {
-                            Some(oxyroot::ReadFromTreeResult::OneValue(#name { #next }))
+                            Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
                         }
                     }
 

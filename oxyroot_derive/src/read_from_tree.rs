@@ -19,13 +19,13 @@ pub(crate) fn write_struct_for_readtotree(
                     match  opts_by_fiels.slicables.get(f.ident.as_ref().unwrap()) {
                         None => {
                                 quote_spanned! {
-                                    f.span() => #field_name: Box<dyn Iterator<Item=oxyroot::ReadFromTreeResult<#field_type>> + 'a>,
+                                    f.span() => #field_name: Box<dyn Iterator<Item=oxyroot::Result<oxyroot::ReadFromTreeResult<#field_type>>> + 'a>,
                                 }
                         }
                         Some(s) => {
                             let ty = syn::parse_str::<Expr>(s).unwrap();
                             quote_spanned! {
-                                f.span() => #field_name: Box<dyn Iterator<Item=oxyroot::ReadFromTreeResult<#ty>> + 'a>,
+                                f.span() => #field_name: Box<dyn Iterator<Item=oxyroot::Result<oxyroot::ReadFromTreeResult<#ty>>> + 'a>,
                             }
                         }
                     }
@@ -64,7 +64,7 @@ pub(crate) fn write_struct_for_readtotree_sliced(
 
 
                     quote_spanned! {
-                                f.span() =>  #field_name: Box<dyn Iterator<Item=oxyroot::ReadFromTreeResult<Slice<#field_type>>> + 'a>,
+                                f.span() =>  #field_name: Box<dyn Iterator<Item=oxyroot::Result<oxyroot::ReadFromTreeResult<Slice<#field_type>>>> + 'a>,
                             }
 
 
@@ -146,13 +146,13 @@ pub(crate) fn write_func_for_readtotree(data: &Data, opts_by_fiels: &OptionByFie
                     match  opts_by_fiels.slicables.get(f.ident.as_ref().unwrap()) {
                         None => {
                             quote_spanned! {
-                                f.span() =>  #field_name:Box::new(<#field_type>::from_branch_tree(tree, #branch_name_ident.into())?)     ,
+                                f.span() =>  #field_name:Box::new(<#field_type>::try_from_branch_tree(tree, #branch_name_ident.into())?)     ,
                             }
                         }
                         Some(s) => {
                             let ty = syn::parse_str::<Expr>(s).unwrap();
                             quote_spanned! {
-                                f.span() =>  #field_name:Box::new(<#ty>::from_branch_tree_sliced(tree, #branch_name_ident.into())?)     ,
+                                f.span() =>  #field_name:Box::new(<#ty>::try_from_branch_tree_sliced(tree, #branch_name_ident.into())?)     ,
                             }
                         }
                     }
@@ -238,7 +238,7 @@ pub(crate) fn write_func_for_readtotree_sliced(
 
 
                     quote_spanned! {
-                        f.span() =>  #field_name:Box::new(<Slice<#field_type>>::from_branch_tree(tree, #branch_name_ident.into())?)     ,
+                        f.span() =>  #field_name:Box::new(<Slice<#field_type>>::try_from_branch_tree(tree, #branch_name_ident.into())?)     ,
                     }
                 });
                 quote!(  #(#branch_names)*   Ok(Self{  #(#recurse)* }))
@@ -269,19 +269,27 @@ pub(crate) fn write_next_for_readtotree(data: &Data, opts_by_fiels: &OptionByFie
                     match opts_by_fiels.slicables.get(f.ident.as_ref().unwrap()) {
                         None => {
                             quote_spanned! {
-                                f.span() => #field_name: self.#field_name.next()?.unwrap(),
+                                f.span() => #field_name: match self.#field_name.next()? {
+                                    Ok(res) => match res.try_unwrap() {
+                                        Ok(v) => v,
+                                        Err(e) => return Some(Err(e)),
+                                    },
+                                    Err(e) => return Some(Err(e)),
+                                },
                             }
                         }
                         Some(_) => {
                             quote_spanned! {
-                                f.span() => #field_name: self.#field_name.next()?.unwrap_slice().into(),
+                                f.span() => #field_name: match self.#field_name.next()? {
+                                    Ok(res) => match res.try_unwrap_slice() {
+                                        Ok(v) => v.into(),
+                                        Err(e) => return Some(Err(e)),
+                                    },
+                                    Err(e) => return Some(Err(e)),
+                                },
                             }
                         }
                     }
-
-                    // quote_spanned! {
-                    //     f.span() => #field_name: self.#field_name.next()?.unwrap(),
-                    // }
                 });
                 quote!(  #(#recurse)* )
             }
@@ -309,17 +317,57 @@ pub(crate) fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> Toke
                     let field_name = f.ident.as_ref().unwrap();
                     quote_spanned! {
                         f.span() =>
-                            let #field_name = self.#field_name.next()?.unwrap();
-                            let _size_slice = #field_name.inner().len();
+                            let #field_name = match self.#field_name.next()? {
+                                Ok(res) => match res.try_unwrap() {
+                                    Ok(v) => v,
+                                    Err(e) => return Some(Err(e)),
+                                },
+                                Err(e) => return Some(Err(e)),
+                            };
                     }
                 });
                 let get_sliced = quote!(  #(#get_sliced)* );
 
+                let size_checks = fields.named.iter().enumerate().map(|(idx, f)| {
+                    let field_name = f.ident.as_ref().unwrap();
+                    let field_name_str = field_name.to_string();
+                    if idx == 0 {
+                        quote_spanned! {
+                            f.span() =>
+                                let _size_slice = #field_name.inner().len();
+                        }
+                    } else {
+                        quote_spanned! {
+                            f.span() =>
+                                if #field_name.inner().len() != _size_slice {
+                                    return Some(Err(oxyroot::Error::Format(format!(
+                                        "mismatched slice length for field `{}`: expected {}, got {}",
+                                        #field_name_str,
+                                        _size_slice,
+                                        #field_name.inner().len()
+                                    ))));
+                                }
+                        }
+                    }
+                });
+                let size_checks = quote!(  #(#size_checks)* );
+
                 let recurse = fields.named.iter().map(|f| {
                     let field_name = f.ident.as_ref().unwrap();
+                    let field_name_str = field_name.to_string();
                     let field_namei = format_ident!("{field_name}i");
                     quote_spanned! {
-                        f.span() => let #field_namei = #field_name.inner()[i];
+                        f.span() => let #field_namei = match #field_name.inner().get(i).copied() {
+                            Some(v) => v,
+                            None => {
+                                return Some(Err(oxyroot::Error::Format(format!(
+                                    "slice index {} out of bounds for field `{}` (len {})",
+                                    i,
+                                    #field_name_str,
+                                    #field_name.inner().len()
+                                ))));
+                            }
+                        };
                     }
                 });
                 let get_slice_i = quote!(  #(#recurse)* );
@@ -333,8 +381,16 @@ pub(crate) fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> Toke
                 });
                 let ret = quote!(  #(#recurse)* );
 
+                let init_size = if fields.named.is_empty() {
+                    quote!(let _size_slice: usize = 0;)
+                } else {
+                    quote!()
+                };
+
                 quote!(
                     #get_sliced
+                    #init_size
+                    #size_checks
                     let mut v = Vec::new();
                     for i in 0.._size_slice {
                         #get_slice_i
@@ -343,7 +399,7 @@ pub(crate) fn write_next_for_readtotree_sliced(name: Ident, data: &Data) -> Toke
                         };
                         v.push(p);
                     }
-                    Some(oxyroot::ReadFromTreeResult::Slice(Slice::new(v)))
+                    Some(Ok(oxyroot::ReadFromTreeResult::Slice(Slice::new(v))))
                 )
             }
             Fields::Unnamed(_) => {
