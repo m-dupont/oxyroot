@@ -146,13 +146,13 @@ pub(crate) fn write_func_for_readtotree(data: &Data, opts_by_fiels: &OptionByFie
                     match  opts_by_fiels.slicables.get(f.ident.as_ref().unwrap()) {
                         None => {
                             quote_spanned! {
-                                f.span() =>  #field_name:Box::new(<#field_type>::try_from_branch_tree(tree, #branch_name_ident.into())?)     ,
+                                f.span() =>  #field_name:Box::new(<#field_type>::from_branch_tree(tree, #branch_name_ident.into())?)     ,
                             }
                         }
                         Some(s) => {
                             let ty = syn::parse_str::<Expr>(s).unwrap();
                             quote_spanned! {
-                                f.span() =>  #field_name:Box::new(<#ty>::try_from_branch_tree_sliced(tree, #branch_name_ident.into())?)     ,
+                                f.span() =>  #field_name:Box::new(<#ty>::from_branch_tree_sliced(tree, #branch_name_ident.into())?)     ,
                             }
                         }
                     }
@@ -238,7 +238,7 @@ pub(crate) fn write_func_for_readtotree_sliced(
 
 
                     quote_spanned! {
-                        f.span() =>  #field_name:Box::new(<Slice<#field_type>>::try_from_branch_tree(tree, #branch_name_ident.into())?)     ,
+                        f.span() =>  #field_name:Box::new(<Slice<#field_type>>::from_branch_tree(tree, #branch_name_ident.into())?)     ,
                     }
                 });
                 quote!(  #(#branch_names)*   Ok(Self{  #(#recurse)* }))

@@ -432,12 +432,14 @@ impl Branch {
 
     /// Create a fallible iterator over the data of a column (`TBranch`).
     ///
-    /// Checks type compatibility upfront (returning [`Error::TypeMismatch`](crate::error::Error::TypeMismatch)
-    /// if incompatible) and yields `crate::Result<T>` for each entry so basket I/O,
-    /// decompression, or unmarshaling errors are returned instead of panicking.
-    pub fn try_as_iter<'a, T>(
-        &'a self,
-    ) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
+    /// # Errors
+    ///
+    /// Checks type compatibility upfront and returns
+    /// [`Error::TypeMismatch`](crate::error::Error::TypeMismatch) if `T` is
+    /// incompatible with the column's C++ type. During iteration, basket I/O,
+    /// decompression, and unmarshaling errors are yielded as `Err(...)`
+    /// instead of panicking.
+    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
     where
         T: UnmarshalerInto<Item = T> + 'a,
     {
@@ -464,60 +466,11 @@ impl Branch {
     ///
     /// Basket I/O, decompression, and unmarshaling errors are yielded as `Err(...)`
     /// instead of panicking.
-    pub fn try_as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = crate::Result<T>> + 'a
+    pub fn as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = crate::Result<T>> + 'a
     where
         T: UnmarshalerInto<Item = T> + 'a,
     {
         self.try_get_basket(|r| r.read_object_into::<T>().map_err(Into::into))
-    }
-
-    /// Create an iterator over the data of a column (`TBranch`).
-    ///
-    /// # Panics
-    ///
-    /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
-    /// (for example on a corrupted basket or missing file reader). Use
-    /// [`Branch::try_as_iter`] for fallible iteration.
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::expect_used,
-            reason = "legacy panicking wrapper for Branch::try_as_iter"
-        )
-    )]
-    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = T> + 'a>
-    where
-        T: UnmarshalerInto<Item = T> + 'a,
-    {
-        Ok(self.try_as_iter::<T>()?.map(|res| {
-            res.expect(
-                "failed to decode branch entry; use Branch::try_as_iter for fallible iteration",
-            )
-        }))
-    }
-
-    /// Create an iterator over the data of a column (`TBranch`) but will not check if the provided `T` is
-    /// compatible with actual C++ type of the column.
-    ///
-    /// # Panics
-    ///
-    /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
-    /// (for example on a type mismatch, corrupted basket, or missing file reader). Use
-    /// [`Branch::try_as_iter_unchecked`] for fallible iteration.
-    #[cfg_attr(
-        not(test),
-        expect(
-            clippy::expect_used,
-            reason = "legacy panicking wrapper for Branch::try_as_iter_unchecked"
-        )
-    )]
-    pub fn as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = T> + 'a
-    where
-        T: UnmarshalerInto<Item = T> + 'a,
-    {
-        self.try_as_iter_unchecked::<T>().map(|res| {
-            res.expect("failed to decode branch entry; use Branch::try_as_iter_unchecked for fallible iteration")
-        })
     }
 
     pub(crate) fn _streamer_type(&self) -> Option<i32> {
