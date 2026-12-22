@@ -266,13 +266,14 @@ impl<'a> WBranch<'a> {
             return Err(crate::riofs::Error::Rdict(err));
         }
         // trace!(";WBranch.write.call:{:?}", true);
-        let basket = match &mut self.basket {
-            None => {
-                self.basket = Some(self.create_new_basket(tree, file, seek_pdir));
-                self.basket.as_mut().unwrap() // safe because we juste created it
-            }
-            Some(b) => b,
-        };
+        if self.basket.is_none() {
+            let basket = self.create_new_basket(tree, file, seek_pdir);
+            self.basket = Some(basket);
+        }
+        let basket = self
+            .basket
+            .as_mut()
+            .ok_or_else(|| crate::riofs::Error::Format("wbranch basket not initialized".into()))?;
 
         let ident = format!("{}.a{}", self.branch.name(), self.branch.tbranch().entries);
         let tbranch = self.branch.tbranch_mut();
@@ -330,6 +331,25 @@ impl<'a> WBranch<'a> {
         }
     }
 
+    /// Ensure a basket exists (creating one on demand if absent) and return a
+    /// mutable reference to it.
+    fn ensure_split_basket(
+        &mut self,
+        split: &WSplitBranch<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<&mut WBasket> {
+        if self.basket.is_none() {
+            let key = self.split_child_basket_key(split, file, seek_pdir);
+            let offset_len = self.branch.tbranch().entry_offset_len;
+            let basket = self.create_new_basket_with_key(key, offset_len);
+            self.basket = Some(basket);
+        }
+        self.basket
+            .as_mut()
+            .ok_or_else(|| crate::riofs::Error::Format("wbranch basket not initialized".into()))
+    }
+
     /// Write the field addressed by the declaration index `path` of one
     /// struct item into this split child branch's current basket (creating
     /// it on demand), mirroring [`write`](#method.write) bookkeeping
@@ -355,18 +375,12 @@ impl<'a> WBranch<'a> {
     where
         T: Marshaler + Sized,
     {
-        if self.basket.is_none() {
-            let key = self.split_child_basket_key(split, file, seek_pdir);
-            let offset_len = self.branch.tbranch().entry_offset_len;
-            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
-        }
-
-        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
+        let basket = self.ensure_split_basket(split, file, seek_pdir)?;
+        let sz_old = basket.wbuf.len();
         let n = item
-            .marshal_field_path(path, &mut self.basket.as_mut().unwrap().wbuf)
+            .marshal_field_path(path, &mut basket.wbuf)
             .map_err(crate::riofs::Error::Rbytes)? as i32;
-
-        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+        basket.update(sz_old as i64)?;
         self.finish_split_field_write(n, split, file, seek_pdir)
     }
 
@@ -385,22 +399,13 @@ impl<'a> WBranch<'a> {
         file: &mut RootFile,
         seek_pdir: i64,
     ) -> crate::riofs::Result<i32> {
-        if self.basket.is_none() {
-            let key = self.split_child_basket_key(split, file, seek_pdir);
-            let offset_len = self.branch.tbranch().entry_offset_len;
-            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
-        }
-
-        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
-        let (_n_elems, written) = self
-            .basket
-            .as_mut()
-            .unwrap()
+        let basket = self.ensure_split_basket(split, file, seek_pdir)?;
+        let sz_old = basket.wbuf.len();
+        let (_n_elems, written) = basket
             .wbuf
             .write_stl_vec_len(count)
             .map_err(crate::riofs::Error::Rbytes)?;
-
-        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+        basket.update(sz_old as i64)?;
         self.finish_split_field_write(written as i32, split, file, seek_pdir)
     }
 
@@ -426,22 +431,13 @@ impl<'a> WBranch<'a> {
     where
         T: Marshaler + Sized,
     {
-        if self.basket.is_none() {
-            let key = self.split_child_basket_key(split, file, seek_pdir);
-            let offset_len = self.branch.tbranch().entry_offset_len;
-            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
-        }
-
-        let sz_old = self.basket.as_ref().unwrap().wbuf.len();
+        let member_idx = self.split_member_idx();
+        let basket = self.ensure_split_basket(split, file, seek_pdir)?;
+        let sz_old = basket.wbuf.len();
         let n = item
-            .marshal_vec_element_field(
-                vec_path,
-                self.split_member_idx(),
-                &mut self.basket.as_mut().unwrap().wbuf,
-            )
+            .marshal_vec_element_field(vec_path, member_idx, &mut basket.wbuf)
             .map_err(crate::riofs::Error::Rbytes)? as i32;
-
-        self.basket.as_mut().unwrap().update(sz_old as i64)?;
+        basket.update(sz_old as i64)?;
         self.finish_split_field_write(n, split, file, seek_pdir)
     }
 
@@ -486,13 +482,6 @@ impl<'a> WBranch<'a> {
         // through the offset table instead, so the clobber must NOT run there
         // (it would corrupt the header and let a >1000-entry basket index the
         // offset table out of bounds).
-        if self.branch.tbranch().entry_offset_len == 0 {
-            let nev_size = self.basket.as_ref().unwrap().basket.nev_size;
-            if n > nev_size {
-                self.basket.as_mut().unwrap().basket.nev_size = n;
-            }
-        }
-
         // Basket overflow (Lot 7b, ROOT-faithful policy): flush the current
         // basket when the next entry could overflow it, exactly like ROOT's
         // `TBranch::FillImpl` (`tree/tree/src/TBranch.cxx`):
@@ -511,13 +500,29 @@ impl<'a> WBranch<'a> {
         // past `fBasketSize` and the basket flushes with the next entry).
         // `nev_buf` is small (bounded by `fEntryOffsetLen` growth), so the
         // i32 -> usize conversion is exact.
-        let offset_term = 2 * (4 * self.basket.as_ref().unwrap().basket.nev_buf) as usize;
-        let sz_new = self.basket.as_ref().unwrap().wbuf.len();
+        // (Basket is guaranteed present: split child writers always create it
+        // via `ensure_split_basket` before reaching this bookkeeping.)
+        let (nev_buf, sz_new) = match &self.basket {
+            Some(b) => (b.basket.nev_buf, b.wbuf.len()),
+            None => {
+                return Err(crate::riofs::Error::Format(
+                    "wbranch basket not initialized".into(),
+                ));
+            }
+        };
+        if self.branch.tbranch().entry_offset_len == 0 {
+            let nev_size = self.basket.as_ref().map(|b| b.basket.nev_size).unwrap_or(0);
+            if n > nev_size && let Some(b) = self.basket.as_mut() {
+                b.basket.nev_size = n;
+            }
+        }
+        let offset_term = 2 * (4 * nev_buf) as usize;
         if sz_new + offset_term + (n as usize) >= self.branch.tbranch().basket_size as usize {
             let key = self.split_child_basket_key(split, file, seek_pdir);
             let offset_len = self.branch.tbranch().entry_offset_len;
             self.flush(file)?;
-            self.basket = Some(self.create_new_basket_with_key(key, offset_len));
+            let basket = self.create_new_basket_with_key(key, offset_len);
+            self.basket = Some(basket);
         }
 
         Ok(n)
@@ -626,7 +631,11 @@ impl<'a> WBranch<'a> {
             return Err(crate::riofs::Error::Rdict(err));
         }
         trace!(";WBranch.flush.call:{:?}", true);
-        let basket = self.basket.as_mut().unwrap();
+        // A branch with no basket has nothing to flush: skip it instead of
+        // unwrapping (mirrors the zero-entry branch case of `write`).
+        let Some(basket) = self.basket.as_mut() else {
+            return Ok(());
+        };
 
         // Skip a spurious empty trailing basket: when the final entry of the
         // iterator triggers the mid-write flush in `WBranch::write`, a fresh

@@ -105,7 +105,10 @@ impl<'a> WriterTree<'a> {
     }
 
     pub(crate) fn add_streamer(&mut self, si: StreamerInfo) {
-        let sis = self.tree.sinfos.as_mut().unwrap();
+        let sis = self
+            .tree
+            .sinfos
+            .get_or_insert_with(RootFileStreamerInfoContext::new);
         sis.push(si);
     }
 
@@ -486,10 +489,12 @@ impl<'a> WriterTree<'a> {
         let name = self.tree.named.name().to_string();
         file.put_object_in_dir(dir_path, &name, self)?;
 
-        let sis = self.tree.sinfos.take().unwrap();
-
-        for si in sis.list().iter() {
-            file.add_streamer_info(si.clone());
+        // `sinfos` is `None` when no streamer context was ever created
+        // (default `Tree`): nothing to register in that case.
+        if let Some(sis) = self.tree.sinfos.take() {
+            for si in sis.list().iter() {
+                file.add_streamer_info(si.clone());
+            }
         }
 
         Ok(())
