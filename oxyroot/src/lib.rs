@@ -236,7 +236,15 @@ oxyroot can write branches containing:
 // library code. Gated on `not(test)` so unit tests, integration tests and
 // examples keep using `.unwrap()` freely; the `lib` target compiled by
 // `cargo clippy --all-targets` is what gets linted.
-#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::unwrap_in_result))]
+#![cfg_attr(
+    not(test),
+    warn(
+        clippy::unwrap_used,
+        clippy::unwrap_in_result,
+        clippy::expect_used,
+        clippy::panic,
+    )
+)]
 // Show which crate feature enables conditionally compiled APIs in documentation.
 #![cfg_attr(doc_cfg, feature(doc_cfg))]
 
