@@ -200,6 +200,22 @@ fn normalize_type_name_cases() {
     assert_eq!(normalize_type_name("string"), "string");
 }
 
+/// The `short_type_drop_stl_default` last-argument lookup is unreachable
+/// for empty arguments (`args.len() == kind + 1 >= 2`); these cases pin
+/// the hardened let-else path: degenerate template names pass through
+/// unchanged instead of panicking.
+#[test]
+fn short_type_degenerate_args_do_not_panic() {
+    // Empty template arguments: `kind + 1 == 0` never matches
+    // `args.len() == 0` is false (kind+1 == 1 for vector, args.len() ==
+    // 0), so the name is returned as-is.
+    assert_eq!(normalize_type_name("vector<>"), "vector<>");
+    // A single-argument container (no allocator argument) is unchanged.
+    assert_eq!(normalize_type_name("vector<int32_t>"), "vector<int32_t>");
+    // Malformed name (no closing bracket) is returned unchanged too.
+    assert_eq!(normalize_type_name("vector<int32_t"), "vector<int32_t");
+}
+
 #[test]
 fn base_checksum_recursion_with_db_class() {
     // A base class known to the streamer database folds its ROOT

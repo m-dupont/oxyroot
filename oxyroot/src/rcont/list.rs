@@ -59,8 +59,24 @@ impl ReaderList {
         self.objs.remove(i)
     }
 
+    /// Return the item at index `i`, downcast to `T`, or `None` when `i` is
+    /// out of bounds or the item is not a `T`.
+    pub fn get<T: 'static>(&self, i: usize) -> Option<&T> {
+        self.objs.get(i).and_then(|o| o.downcast_ref::<T>().ok())
+    }
+
+    /// Return the item at index `i`, downcast to `T`.
+    ///
+    /// Prefer [`get`](#method.get) when the index or the item type may not
+    /// match; this method is the panicking counterpart.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `i` is out of bounds or the item at `i` is not a `T`;
+    /// use [`get`](#method.get) for the non-panicking variant.
     pub fn at<T: 'static>(&self, i: usize) -> &T {
-        self.objs[i].downcast_ref::<T>().unwrap()
+        self.get(i)
+            .expect("ReaderList::at: index out of bounds or item is not the requested type")
     }
 
     /// Unmarshal a `TList` while skipping any item whose class is not

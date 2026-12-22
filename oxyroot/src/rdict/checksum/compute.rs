@@ -283,7 +283,12 @@ fn short_type_drop_stl_default(name: &str) -> String {
     if args.len() == kind + 1 {
         if kind == 1 {
             let class_for_check = args.first().map(String::as_str).unwrap_or("");
-            let last = args.last().unwrap();
+            // `args.len() == kind + 1 == 2` here, so `last()` is always
+            // present; still avoid a bare `unwrap()` (let-else keeps the
+            // guard exhaustive without a panic path).
+            let Some(last) = args.last() else {
+                return name.to_string();
+            };
             if is_def_alloc(last, class_for_check) {
                 args.pop();
             }

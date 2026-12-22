@@ -71,13 +71,18 @@ impl TAxis {
                 "TAxis::new_variable: bin edges must be finite and strictly increasing"
             );
         }
+        // The `edges.len() >= 2` assert above guarantees the slice pattern
+        // matches, so the `unreachable` arm is never taken.
+        let [first, .., last] = edges else {
+            unreachable!("edges.len() >= 2 asserted above");
+        };
         let nbins = (edges.len() - 1) as i32;
         Self {
             named: rbase::Named::default().with_name(name.to_string()),
             attaxis: rbase::AttAxis::default(),
             nbins,
-            xmin: edges[0],
-            xmax: *edges.last().unwrap(),
+            xmin: *first,
+            xmax: *last,
             xbins: ArrayD::new(edges.to_vec()),
             first: 0,
             last: 0,
@@ -455,6 +460,18 @@ mod tests {
         assert_eq!(ax.find_bin(f64::NAN), None);
         assert_eq!(ax.find_cell(-1.0), 0);
         assert_eq!(ax.find_cell(8.0), 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least 2 bin edges are required")]
+    fn variable_axis_rejects_single_edge() {
+        let _ = TAxis::new_variable("xaxis", &[1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least 2 bin edges are required")]
+    fn variable_axis_rejects_no_edges() {
+        let _ = TAxis::new_variable("xaxis", &[]);
     }
 
     #[test]

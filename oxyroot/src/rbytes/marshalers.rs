@@ -286,10 +286,7 @@ where
     where
         Self: Sized,
     {
-        match T::classe_name() {
-            None => None,
-            Some(tys) => vec![format!("set<{}>", tys.first().unwrap())].into(),
-        }
+        T::classe_name().and_then(|tys| tys.first().map(|ty| vec![format!("set<{ty}>")]))
     }
 }
 
