@@ -333,10 +333,11 @@ impl TBranchElement {
             && let Some(leave) = self.branch.leaves.first()
         {
             trace!("leave = {:?}", leave);
-            static RE_TITLE_HAS_DIMS: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").unwrap());
+            static RE_TITLE_HAS_DIMS: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").expect("valid static regex")
+            });
             static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").unwrap());
+                LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").expect("valid static regex"));
 
             let m = RE_TITLE_HAS_DIMS.captures(leave.title());
             trace!("RE_TITLE_HAS_DIMS = {:?}", m);
@@ -426,8 +427,9 @@ impl TBranchElement {
     }
 
     fn clean_name(&self) -> &str {
-        static RE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(.*\.)*([^\.\[\]]*)(\[.*\])*").unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(.*\.)*([^\.\[\]]*)(\[.*\])*").expect("valid static regex")
+        });
 
         // Lot H5: an unmatched / groupless capture used to `.unwrap()`; fall
         // back to the raw name.

@@ -5,7 +5,8 @@ use regex::Regex;
 use std::sync::LazyLock;
 
 static RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(\b([A-Za-z_0-9]+)(\s*::\s*[A-Za-z_][A-Za-z_0-9]*)*\b(\s*\*)*|<|>|,)").unwrap()
+    Regex::new(r"(\b([A-Za-z_0-9]+)(\s*::\s*[A-Za-z_][A-Za-z_0-9]*)*\b(\s*\*)*|<|>|,)")
+        .expect("valid static regex")
 });
 
 pub fn parse_typename(typename: &str) -> i32 {

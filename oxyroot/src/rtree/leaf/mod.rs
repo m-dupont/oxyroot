@@ -37,7 +37,7 @@ use std::sync::LazyLock;
 ///   parsed as fixed.
 pub fn leaf_dim(s: &str) -> Option<Vec<i32>> {
     static RE_FIXED_DIM_GROUP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^([1-9][0-9]*)\]").unwrap());
+        LazyLock::new(|| Regex::new(r"^([1-9][0-9]*)\]").expect("valid static regex"));
 
     let groups: Vec<&str> = s.split('[').skip(1).collect();
     if groups.is_empty() {

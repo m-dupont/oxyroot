@@ -54,7 +54,7 @@ impl DbStreamer {
 pub static DBSTREAMER: LazyLock<DbStreamer> = LazyLock::new(|| {
     let mut db = DbStreamer::new();
 
-    populate_db(&mut db).unwrap();
+    populate_db(&mut db).expect("built-in streamer DB must be valid");
     crate::rhist::streamers::populate_hist_streamers(&mut db);
 
     db

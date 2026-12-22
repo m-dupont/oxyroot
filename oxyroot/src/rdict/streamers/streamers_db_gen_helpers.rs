@@ -61,7 +61,9 @@ impl ElementStrings {
                     Streamer::BasicType(basic)
                 }
                 EnumNamed::TNamed | EnumNamed::Base | EnumNamed::TObject => {
-                    let vbase = self.fBaseVersion.unwrap();
+                    let vbase = self
+                        .fBaseVersion
+                        .expect("`fBaseVersion` is required for a base streamer");
 
                     let base = StreamerBase {
                         element: streamer_element,
@@ -70,9 +72,17 @@ impl ElementStrings {
                     Streamer::Base(base)
                 }
                 EnumNamed::OffsetP16 => {
-                    let cvers = self.fCountVersion.unwrap();
-                    let cname = self.fCountName.as_ref().unwrap();
-                    let ccls = self.fCountClass.as_ref().unwrap();
+                    let cvers = self
+                        .fCountVersion
+                        .expect("`fCountVersion` is required for a pointer streamer");
+                    let cname = self
+                        .fCountName
+                        .as_ref()
+                        .expect("`fCountName` is required for a pointer streamer");
+                    let ccls = self
+                        .fCountClass
+                        .as_ref()
+                        .expect("`fCountClass` is required for a pointer streamer");
 
                     let s = StreamerBasicPointer {
                         element: streamer_element,
@@ -107,8 +117,12 @@ impl ElementStrings {
                     Streamer::String(s)
                 }
                 EnumNamed::Stl => {
-                    let vtype = ESTLType::from_i32(self.fSTLtype.unwrap()).unwrap();
-                    let _ctype = Enum::from_i32(self.fSTLtype.unwrap());
+                    let stl_type = self
+                        .fSTLtype
+                        .expect("`fSTLtype` is required for an STL streamer");
+                    let vtype = ESTLType::from_i32(stl_type)
+                        .expect("`fSTLtype` must map to a known `ESTLType`");
+                    let _ctype = Enum::from_i32(stl_type);
                     let ctype = Enum::Named(EnumNamed::Object);
                     streamer_element.etype = Enum::Named(EnumNamed::Streamer);
                     let s = StreamerSTL {
@@ -134,9 +148,17 @@ impl ElementStrings {
                     Streamer::BasicType(basic)
                 }
                 41..=48 | 51 | 53 => {
-                    let cvers = self.fCountVersion.unwrap();
-                    let cname = self.fCountName.as_ref().unwrap();
-                    let ccls = self.fCountClass.as_ref().unwrap();
+                    let cvers = self
+                        .fCountVersion
+                        .expect("`fCountVersion` is required for a pointer streamer");
+                    let cname = self
+                        .fCountName
+                        .as_ref()
+                        .expect("`fCountName` is required for a pointer streamer");
+                    let ccls = self
+                        .fCountClass
+                        .as_ref()
+                        .expect("`fCountClass` is required for a pointer streamer");
 
                     let s = StreamerBasicPointer {
                         element: streamer_element,
