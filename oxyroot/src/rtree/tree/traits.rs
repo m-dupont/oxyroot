@@ -22,10 +22,33 @@ impl<T> ReadFromTreeResult<T> {
             ReadFromTreeResult::Slice(b) => b,
         }
     }
+
+    /// Extract the single value variant, returning [`crate::Error::Format`] if
+    /// this result holds a [`Slice`].
+    pub fn try_unwrap(self) -> crate::Result<T> {
+        match self {
+            ReadFromTreeResult::OneValue(v) => Ok(v),
+            ReadFromTreeResult::Slice(_) => Err(crate::error::Error::Format(
+                "expected single ReadFromTreeResult::OneValue, got Slice".to_string(),
+            )),
+        }
+    }
+
+    /// Extract the slice variant, returning [`crate::Error::Format`] if this
+    /// result holds a single value.
+    pub fn try_unwrap_slice(self) -> crate::Result<Slice<T>> {
+        match self {
+            ReadFromTreeResult::OneValue(_) => Err(crate::error::Error::Format(
+                "expected ReadFromTreeResult::Slice, got OneValue".to_string(),
+            )),
+            ReadFromTreeResult::Slice(b) => Ok(b),
+        }
+    }
 }
 
 /// Trait for reading entries across one or more [`TTree`](ReaderTree) branches into
-/// Rust values via [`ReadFromTree::from_tree`].
+/// Rust values via [`ReadFromTree::from_tree`] or fallibly via
+/// [`ReadFromTree::try_from_tree`].
 ///
 /// A blanket implementation exists for every `T: UnmarshalerInto<Item = T>` (reading a
 /// single branch). Enable `features = ["derive"]` to derive `#[derive(ReadFromTree)]` on
@@ -46,7 +69,57 @@ pub trait ReadFromTree<'a> {
     where
         Self: Sized;
 
+    /// Fallible counterpart to [`ReadFromTree::from_branch_tree`].
+    ///
+    /// The default implementation wraps [`ReadFromTree::from_branch_tree`] so
+    /// external manual implementations remain source-compatible; the blanket
+    /// implementation and `#[derive(ReadFromTree)]` override this with an
+    /// unwrap-free path backed by [`Branch::try_as_iter`](crate::Branch::try_as_iter).
+    fn try_from_branch_tree(
+        tree: &'a crate::ReaderTree,
+        branch_name: BranchName,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        Ok(Self::from_branch_tree(tree, branch_name)?.map(Ok))
+    }
+
+    /// Fallible counterpart to [`ReadFromTree::from_branch_tree_sliced`].
+    ///
+    /// The default implementation wraps [`ReadFromTree::from_branch_tree_sliced`]
+    /// so external manual implementations remain source-compatible; the blanket
+    /// implementation and `#[derive(ReadFromTree)]` override this with an
+    /// unwrap-free path backed by [`Branch::try_as_iter`](crate::Branch::try_as_iter).
+    fn try_from_branch_tree_sliced(
+        tree: &'a crate::ReaderTree,
+        branch_name: BranchName,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        Ok(Self::from_branch_tree_sliced(tree, branch_name)?.map(Ok))
+    }
+
+    /// Stream all entries from `tree`, yielding `crate::Result<Self>` per entry
+    /// so basket I/O, decompression, or unmarshaling errors are returned instead
+    /// of panicking.
+    fn try_from_tree(
+        tree: &'a crate::ReaderTree,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<Self>>>
+    where
+        Self: Sized,
+    {
+        Ok(Self::try_from_branch_tree(tree, BranchName::new())?
+            .map(|res| res.and_then(ReadFromTreeResult::try_unwrap)))
+    }
+
     /// Stream all entries from `tree`, yielding one `Self` per entry.
+    ///
+    /// # Panics
+    ///
+    /// Panics if reading, decompressing, or unmarshaling an entry fails during
+    /// iteration. Use [`ReadFromTree::try_from_tree`] for fallible iteration.
     fn from_tree(tree: &'a crate::ReaderTree) -> crate::Result<impl Iterator<Item = Self>>
     where
         Self: Sized,
@@ -90,15 +163,11 @@ where
         tree: &'a crate::ReaderTree,
         branch_name: BranchName,
     ) -> crate::Result<impl Iterator<Item = ReadFromTreeResult<Self>>> {
-        let final_branch_name = branch_name.final_name();
-
-        Ok(tree
-            .branch(&final_branch_name)
-            .ok_or(BranchNotFound {
-                name: final_branch_name,
-            })?
-            .as_iter::<T>()?
-            .map(|t| ReadFromTreeResult::OneValue(t)))
+        Ok(Self::try_from_branch_tree(tree, branch_name)?.map(|res| {
+            res.expect(
+                "failed to decode tree entry; use ReadFromTree::try_from_tree for fallible iteration",
+            )
+        }))
     }
 
     /// this implementation exists to satisfy the compiler whcih need a concrete return type.
@@ -109,14 +178,44 @@ where
     where
         Self: Sized,
     {
+        Ok(Self::try_from_branch_tree_sliced(tree, branch_name)?.map(|res| {
+            res.expect(
+                "failed to decode tree entry; use ReadFromTree::try_from_tree for fallible iteration",
+            )
+        }))
+    }
+
+    fn try_from_branch_tree(
+        tree: &'a crate::ReaderTree,
+        branch_name: BranchName,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>> {
+        let final_branch_name = branch_name.final_name();
+
+        Ok(tree
+            .branch(&final_branch_name)
+            .ok_or(BranchNotFound {
+                name: final_branch_name,
+            })?
+            .try_as_iter::<T>()?
+            .map(|res| res.map(ReadFromTreeResult::OneValue)))
+    }
+
+    /// this implementation exists to satisfy the compiler whcih need a concrete return type.
+    fn try_from_branch_tree_sliced(
+        tree: &'a ReaderTree,
+        branch_name: BranchName,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
         let final_branch_name = branch_name.final_name();
         Ok(tree
             .branch(&final_branch_name)
             .ok_or(BranchNotFound {
                 name: final_branch_name,
             })?
-            .as_iter::<T>()?
-            .map(|t| ReadFromTreeResult::OneValue(t)))
+            .try_as_iter::<T>()?
+            .map(|res| res.map(ReadFromTreeResult::OneValue)))
     }
 }
 
