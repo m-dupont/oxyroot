@@ -467,37 +467,37 @@ fn write_split_stl_case(
         .and_then(|evt| evt.branch("id"))
         .context("no child branch id")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let labels: Vec<String> = tree
         .branch("evt")
         .and_then(|evt| evt.branch("label"))
         .context("no child branch label")?
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let counts: Vec<Vec<i32>> = tree
         .branch("evt")
         .and_then(|evt| evt.branch("counts"))
         .context("no child branch counts")?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let weights: Vec<Vec<f64>> = tree
         .branch("evt")
         .and_then(|evt| evt.branch("weights"))
         .context("no child branch weights")?
         .as_iter::<Vec<f64>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let flags: Vec<Vec<bool>> = tree
         .branch("evt")
         .and_then(|evt| evt.branch("flags"))
         .context("no child branch flags")?
         .as_iter::<Vec<bool>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let tags: Vec<Vec<String>> = tree
         .branch("evt")
         .and_then(|evt| evt.branch("tags"))
         .context("no child branch tags")?
         .as_iter::<Vec<String>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ids.len(), n_entries as usize, "id count");
     for (i, e) in ids.iter().enumerate() {
         let v = split_stl_value(i as i32);

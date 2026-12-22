@@ -33,7 +33,7 @@ fn try_from_non_branch_factory_object_returns_error() {
 }
 
 #[test]
-fn try_as_iter_parity_regular_and_irregular_branches() {
+fn as_iter_parity_regular_and_irregular_branches() {
     let path = temp_root_path("parity");
     let _ = std::fs::remove_file(&path);
 
@@ -59,41 +59,37 @@ fn try_as_iter_parity_regular_and_irregular_branches() {
         let tree = file.get_tree("t").expect("get tree");
 
         let nums = tree.branch("nums").expect("nums branch");
-        let from_as_iter: Vec<i32> = nums.as_iter::<i32>().expect("as_iter i32").collect();
-        let from_try_iter: Vec<i32> = nums
-            .try_as_iter::<i32>()
-            .expect("try_as_iter i32")
+        let from_as_iter: Vec<i32> = nums
+            .as_iter::<i32>()
+            .expect("as_iter i32")
             .collect::<crate::Result<Vec<_>>>()
             .expect("all i32 entries ok");
-        let from_try_unchecked: Vec<i32> = nums
-            .try_as_iter_unchecked::<i32>()
+        let from_unchecked: Vec<i32> = nums
+            .as_iter_unchecked::<i32>()
             .collect::<crate::Result<Vec<_>>>()
             .expect("all unchecked i32 entries ok");
-        assert_eq!(from_try_iter, from_as_iter);
-        assert_eq!(from_try_unchecked, from_as_iter);
-        assert_eq!(from_try_iter, expected_ints);
+        assert_eq!(from_unchecked, from_as_iter);
+        assert_eq!(from_as_iter, expected_ints);
 
         let strs = tree.branch("strs").expect("strs branch");
-        let s_as_iter: Vec<String> = strs.as_iter::<String>().expect("as_iter String").collect();
-        let s_try_iter: Vec<String> = strs
-            .try_as_iter::<String>()
-            .expect("try_as_iter String")
+        let s_as_iter: Vec<String> = strs
+            .as_iter::<String>()
+            .expect("as_iter String")
             .collect::<crate::Result<Vec<_>>>()
             .expect("all String entries ok");
-        let s_try_unchecked: Vec<String> = strs
-            .try_as_iter_unchecked::<String>()
+        let s_unchecked: Vec<String> = strs
+            .as_iter_unchecked::<String>()
             .collect::<crate::Result<Vec<_>>>()
             .expect("all unchecked String entries ok");
-        assert_eq!(s_try_iter, s_as_iter);
-        assert_eq!(s_try_unchecked, s_as_iter);
-        assert_eq!(s_try_iter, expected_strs);
+        assert_eq!(s_unchecked, s_as_iter);
+        assert_eq!(s_as_iter, expected_strs);
     }
 
     let _ = std::fs::remove_file(&path);
 }
 
 #[test]
-fn try_as_iter_type_mismatch_returns_error() {
+fn as_iter_type_mismatch_returns_error() {
     let path = temp_root_path("mismatch");
     let _ = std::fs::remove_file(&path);
 
@@ -110,7 +106,7 @@ fn try_as_iter_type_mismatch_returns_error() {
         let tree = file.get_tree("t").expect("get tree");
         let nums = tree.branch("nums").expect("nums branch");
 
-        let err = match nums.try_as_iter::<f64>() {
+        let err = match nums.as_iter::<f64>() {
             Ok(_) => panic!("expected TypeMismatch error"),
             Err(e) => e,
         };
@@ -124,7 +120,7 @@ fn try_as_iter_type_mismatch_returns_error() {
 }
 
 #[test]
-fn try_as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
+fn as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
     let path = temp_root_path("decode_err");
     let _ = std::fs::remove_file(&path);
 
@@ -142,7 +138,7 @@ fn try_as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
         let nums = tree.branch("nums").expect("nums branch");
 
         // 4-byte i32 payload decoded as 8-byte f64 triggers an EOF error.
-        let results: Vec<crate::Result<f64>> = nums.try_as_iter_unchecked::<f64>().collect();
+        let results: Vec<crate::Result<f64>> = nums.as_iter_unchecked::<f64>().collect();
         assert_eq!(results.len(), 1);
         assert!(
             results[0].is_err(),
@@ -155,9 +151,9 @@ fn try_as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
 }
 
 #[test]
-fn try_as_iter_missing_reader_returns_err_instead_of_panic() {
+fn as_iter_missing_reader_returns_err_instead_of_panic() {
     let branch = Branch::Base(TBranch::new("no_reader".to_string()));
-    let results: Vec<crate::Result<i32>> = branch.try_as_iter_unchecked::<i32>().collect();
+    let results: Vec<crate::Result<i32>> = branch.as_iter_unchecked::<i32>().collect();
     assert_eq!(results.len(), 1);
     assert!(
         matches!(results[0], Err(Error::Format(_))),

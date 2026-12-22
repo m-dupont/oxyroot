@@ -36,7 +36,7 @@ macro_rules! scalar_test {
                 .branch($branch)
                 .with_context(|| format!("no branch {}", $branch))?
                 .as_iter::<$rust_ty>()?
-                .collect();
+                .collect::<oxyroot::Result<_>>()?;
             assert_eq!(vals.len(), 100);
             for (i, v) in vals.iter().enumerate() {
                 assert_eq!(*v, ($gen)(i as i32), "{}[{}]", $branch, i);
@@ -184,7 +184,7 @@ fn write_bool_verified_by_root() -> Result<()> {
         .branch("v_b")
         .with_context(|| "no branch v_b".to_string())?
         .as_iter::<bool>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), 100);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(*v, (i as i32) % 2 == 0, "v_b[{}]", i);

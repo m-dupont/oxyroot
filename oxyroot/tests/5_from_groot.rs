@@ -17,8 +17,8 @@ fn open_g4litetree_primitives() -> anyhow::Result<()> {
 
     for val in bi32.zip(bf64).enumerate() {
         let (i, (ii, f)) = val;
-        assert_eq!(i as i32 + 1, ii);
-        assert_eq!(i as f64 + 1.0, f);
+        assert_eq!(i as i32 + 1, ii?);
+        assert_eq!(i as f64 + 1.0, f?);
     }
 
     Ok(())
@@ -47,9 +47,9 @@ fn open_g4litetree_vector() -> anyhow::Result<()> {
 
     for val in bi32.zip(bslif64).enumerate() {
         let (i, (i3, f)) = val;
-        assert_eq!(i as i32 + 1, i3);
+        assert_eq!(i as i32 + 1, i3?);
 
-        for (ii, v) in f.iter().enumerate() {
+        for (ii, v) in f?.iter().enumerate() {
             assert_eq!(ii as f64 + i as f64, *v);
         }
     }

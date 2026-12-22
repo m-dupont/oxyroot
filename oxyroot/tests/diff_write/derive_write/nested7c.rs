@@ -496,7 +496,7 @@ fn write_nested7c_case(
         .branch("id")
         .context("no child branch id")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ids.len(), n_entries as usize, "id count");
 
     // kObjectNode leaf columns.
@@ -504,22 +504,22 @@ fn write_nested7c_case(
         .branch("primary.det")
         .context("no child branch primary.det")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let pedeps: Vec<f32> = evt
         .branch("primary.edep")
         .context("no child branch primary.edep")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let ptags: Vec<String> = evt
         .branch("primary.tag")
         .context("no child branch primary.tag")?
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let midids: Vec<i32> = evt
         .branch("mid.mid_id")
         .context("no child branch mid.mid_id")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     // ELIDED `mid.inner`: three Hit leaf columns (`mid.inner.det`,
     // `mid.inner.edep`, `mid.inner.tag`) inside the `mid` kObjectNode
     // (ROOT `Unroll` splitlevel 0 inside an object node: a nested struct
@@ -529,17 +529,17 @@ fn write_nested7c_case(
         .branch("mid.inner.det")
         .context("no child branch mid.inner.det")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let midedeps: Vec<f32> = evt
         .branch("mid.inner.edep")
         .context("no child branch mid.inner.edep")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let midtags: Vec<String> = evt
         .branch("mid.inner.tag")
         .context("no child branch mid.inner.tag")?
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for (i, e) in ids.iter().enumerate() {
         let v = nested7c_value(i as i32);

@@ -97,7 +97,9 @@ impl ReaderTree {
     ///         .branch("three")
     ///         .unwrap()
     ///         .as_iter::<String>()
-    ///         .collect::<Vec<_>>();
+    ///         .unwrap()
+    ///         .collect::<oxyroot::Result<Vec<_>>>()
+    ///         .unwrap();
     /// ```
     pub fn show(&self) {
         // const TYPE_NAME_SIZE:usize = 30;

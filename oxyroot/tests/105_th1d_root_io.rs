@@ -290,7 +290,11 @@ fn root_to_oxyroot_mixed_hist_and_tree() -> Result<()> {
     let h = f.get_th1d("h_mix")?;
     assert_eq!(h.values(), &[1.0, 0.0]);
     let t = f.get_tree("t_mix")?;
-    let xs: Vec<i32> = t.branch("x").unwrap().as_iter::<i32>()?.collect();
+    let xs: Vec<i32> = t
+        .branch("x")
+        .unwrap()
+        .as_iter::<i32>()?
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(xs, vec![42]);
 
     let err = f.get_th1d("t_mix").unwrap_err();

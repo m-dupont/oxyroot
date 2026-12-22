@@ -45,7 +45,7 @@ fn assert_cardinality_values(dir: &Path, n_entries: i32) -> Result<()> {
         .branch("v_i")
         .context("no branch v_i")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ints.len(), n_entries as usize, "v_i entry count");
     for (i, v) in ints.iter().enumerate() {
         assert_eq!(*v, expect_i(i as i32, 0), "v_i[{}]", i);
@@ -55,7 +55,7 @@ fn assert_cardinality_values(dir: &Path, n_entries: i32) -> Result<()> {
         .branch("v_d")
         .context("no branch v_d")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(dbls.len(), n_entries as usize, "v_d entry count");
     for (i, v) in dbls.iter().enumerate() {
         assert_eq!(*v, expect_d(i as i32, 0), "v_d[{}]", i);

@@ -404,7 +404,7 @@ fn write_bool_branch() -> Result<()> {
     let it = (0..n).map(|x| x.is_even());
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -435,7 +435,7 @@ fn write_string_branch() -> Result<()> {
     let it = (0..n).map(|x| format!("string{}", x));
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -474,7 +474,7 @@ fn write_variable_lenght_string_branch() -> Result<()> {
     let it = (0..n).map(make_string);
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -508,7 +508,7 @@ fn write_array_branch() -> Result<()> {
     let it = (0..n).map(make_string);
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }

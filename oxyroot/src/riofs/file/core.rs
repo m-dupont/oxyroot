@@ -103,7 +103,7 @@ impl RootFile {
     ///
     /// let bytes = std::fs::read("examples/from_uproot/data/simple.root")?;
     /// let mut file = RootFile::from_bytes(bytes)?;
-    /// let vals: Vec<i32> = file.get_tree("tree")?.branch("one").unwrap().as_iter()?.collect();
+    /// let vals: Vec<i32> = file.get_tree("tree")?.branch("one").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
     /// assert_eq!(vals, vec![1, 2, 3, 4]);
     /// # Ok::<(), oxyroot::Error>(())
     /// ```

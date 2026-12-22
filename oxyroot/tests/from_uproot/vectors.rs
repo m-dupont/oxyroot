@@ -18,6 +18,7 @@ where
         .as_iter::<Vec<T>>()?
         .enumerate()
         .for_each(|(i, val)| {
+            let val = val.unwrap();
             assert_eq!(val.len(), i % 10);
             val.iter().for_each(|v| {
                 let calcul = i as u8;

@@ -16,7 +16,7 @@ use std::fmt::Debug;
 /// tree.branch("SliceI16")
 ///         .unwrap()
 ///         .as_iter::<oxyroot::Slice<i16>>().expect("wrong type")
-///         .map(|a| a.into_vec())
+///         .map(|a| a.unwrap().into_vec())
 ///         .enumerate()
 ///         .for_each(|(i, val)| {
 ///             assert_eq!(val.len(), i % 10);

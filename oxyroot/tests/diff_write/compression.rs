@@ -40,7 +40,7 @@ pub(crate) fn compression_roundtrip(
         .branch("v_i")
         .context("no branch v_i")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize, "{}: value count", name);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(*v, (i as i32) * 13, "{}: v_i[{}]", name, i);

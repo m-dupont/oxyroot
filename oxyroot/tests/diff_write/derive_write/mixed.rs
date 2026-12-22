@@ -73,22 +73,22 @@ fn write_derive_struct_verified_by_root() -> Result<()> {
         .branch("a")
         .context("no branch a")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<i16> = tree
         .branch("b")
         .context("no branch b")?
         .as_iter::<i16>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let c: Vec<f64> = tree
         .branch("c")
         .context("no branch c")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let d: Vec<Vec<i32>> = tree
         .branch("d")
         .context("no branch d")?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for i in 0..N {
         let m = mixed(i);

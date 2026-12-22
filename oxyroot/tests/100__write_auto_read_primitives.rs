@@ -31,7 +31,7 @@ macro_rules! write_branch {
         let b = tree.branch(tys).unwrap().as_iter::<$ty>()?;
 
         for (_i, (r, w)) in b.zip(gen_it()).enumerate() {
-            assert_eq!(r, w);
+            assert_eq!(r?, w);
         }
     }};
 }
@@ -130,7 +130,7 @@ fn write_bool_branch() -> Result<()> {
     let it = (0..n).map(|x| x.is_even());
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -161,7 +161,7 @@ fn write_string_branch() -> Result<()> {
     let it = (0..n).map(|x| format!("string{}", x));
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -200,7 +200,7 @@ fn write_variable_lenght_string_branch() -> Result<()> {
     let it = (0..n).map(make_string);
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -234,7 +234,7 @@ fn write_array_branch() -> Result<()> {
     let it = (0..n).map(make_string);
 
     for (r, w) in b.zip(it) {
-        assert_eq!(r, w);
+        assert_eq!(r?, w);
     }
     Ok(())
 }
@@ -273,7 +273,7 @@ macro_rules! write_branch_vector {
         let it = (0..n).map(|x| make_vector(x));
 
         for (r, w) in b.zip(it) {
-            assert_eq!(r, w);
+            assert_eq!(r?, w);
         }
     }};
 }

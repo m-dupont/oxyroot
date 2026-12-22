@@ -39,22 +39,22 @@ fn read_split_struct_splitlevel_99() -> Result<()> {
         .branch("a")
         .context("no split branch a")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<f64> = tree
         .branch("b")
         .context("no split branch b")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let f: Vec<f32> = tree
         .branch("f")
         .context("no split branch f")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let s: Vec<i16> = tree
         .branch("s")
         .context("no split branch s")?
         .as_iter::<i16>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for i in 0..20 {
         assert_eq!(a[i], (i * 13) as i32, "a[{}]", i);
@@ -192,17 +192,17 @@ void gen() {
         .branch("in.x")
         .context("no branch o.in.x")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let y: Vec<f64> = inner
         .branch("in.y")
         .context("no branch o.in.y")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let z: Vec<i32> = outer
         .branch("z")
         .context("no branch o.z")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for i in 0..20 {
         assert_eq!(x[i], (i * 13) as i32, "o.in.x[{}]", i);
@@ -261,12 +261,12 @@ void gen() {
         .branch("a")
         .context("no inherited branch a")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<f64> = tree
         .branch("b")
         .context("no branch b")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for i in 0..20 {
         assert_eq!(a[i], (i * 13) as i32, "a[{}]", i);
@@ -349,12 +349,12 @@ void gen() {
         .branch("v.a")
         .context("no branch v.a")?
         .as_iter::<oxyroot::Slice<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<oxyroot::Slice<f64>> = v
         .branch("v.b")
         .context("no branch v.b")?
         .as_iter::<oxyroot::Slice<f64>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     assert_eq!(a.len(), 20, "v.a entry count");
     assert_eq!(b.len(), 20, "v.b entry count");
@@ -409,7 +409,7 @@ fn read_fixed_array_1d() -> Result<()> {
     let arr = sp.branch("arr[4]").context("no branch sp.arr[4]")?;
     assert_eq!(arr.item_type_name(), "float[4]", "unexpected array type");
 
-    let rows: Vec<[f32; 4]> = arr.as_iter::<[f32; 4]>()?.collect();
+    let rows: Vec<[f32; 4]> = arr.as_iter::<[f32; 4]>()?.collect::<oxyroot::Result<_>>()?;
     assert_eq!(rows.len(), 20, "row count");
     for (i, row) in rows.iter().enumerate() {
         for (j, got) in row.iter().enumerate() {
@@ -475,7 +475,9 @@ fn read_fixed_array_2d() -> Result<()> {
     );
 
     // Strict assertion on the exact 2D layout, row-major as in C++.
-    let rows: Vec<[[f32; 3]; 2]> = mat.as_iter::<[[f32; 3]; 2]>()?.collect();
+    let rows: Vec<[[f32; 3]; 2]> = mat
+        .as_iter::<[[f32; 3]; 2]>()?
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(rows.len(), 20, "row count");
     for (i, row) in rows.iter().enumerate() {
         for (a, inner) in row.iter().enumerate() {
@@ -546,14 +548,16 @@ fn read_variable_length_array() -> Result<()> {
         .branch("n")
         .context("no branch n")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     for (i, got) in n.iter().enumerate() {
         assert_eq!(*got, ((i as i32) % 4) + 1, "n[{}]", i);
     }
 
     // The array itself must come back with the matching per-entry length.
     let arr = tree.branch("arr").context("no branch arr")?;
-    let rows: Vec<oxyroot::Slice<f32>> = arr.as_iter::<oxyroot::Slice<f32>>()?.collect();
+    let rows: Vec<oxyroot::Slice<f32>> = arr
+        .as_iter::<oxyroot::Slice<f32>>()?
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(rows.len(), 20, "row count");
     for (i, row) in rows.iter().enumerate() {
         let expected = (i % 4) + 1;
@@ -645,12 +649,12 @@ void gen() {
         .branch("fId")
         .context("no branch ca.fId")?
         .as_iter::<oxyroot::Slice<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vals: Vec<oxyroot::Slice<f64>> = ca
         .branch("fVal")
         .context("no branch ca.fVal")?
         .as_iter::<oxyroot::Slice<f64>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     assert_eq!(ids.len(), 20, "ca entry count");
     assert_eq!(vals.len(), 20, "ca entry count");
@@ -753,22 +757,22 @@ void gen() {
         .branch("a")
         .context("no branch a")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<f64> = tree
         .branch("b")
         .context("no branch b")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let c: Vec<f32> = tree
         .branch("c")
         .context("no branch c")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let d: Vec<i16> = tree
         .branch("d")
         .context("no branch d")?
         .as_iter::<i16>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     assert_eq!(a.len(), 20, "a entry count");
     assert_eq!(b.len(), 20, "b entry count");
@@ -866,22 +870,22 @@ void gen() {
         .branch("a")
         .context("no split branch a")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let b: Vec<f64> = tree
         .branch("b")
         .context("no split branch b")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let f: Vec<f32> = tree
         .branch("f")
         .context("no split branch f")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let s: Vec<i16> = tree
         .branch("s")
         .context("no split branch s")?
         .as_iter::<i16>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for i in 0..20 {
         assert_eq!(a[i], (i * 13) as i32, "a[{}]", i);

@@ -104,32 +104,32 @@ fn write_fltevt_split_case(
         .branch(&child("id"))
         .with_context(|| format!("no child branch {}", child("id")))?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let energies: Vec<f32> = tree
         .branch(&child("energy"))
         .with_context(|| format!("no child branch {}", child("energy")))?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let weights: Vec<f64> = tree
         .branch(&child("weight"))
         .with_context(|| format!("no child branch {}", child("weight")))?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let flags: Vec<bool> = tree
         .branch(&child("flag"))
         .with_context(|| format!("no child branch {}", child("flag")))?
         .as_iter::<bool>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let poss: Vec<[f32; 3]> = tree
         .branch(&child("pos[3]"))
         .with_context(|| format!("no child branch {}", child("pos[3]")))?
         .as_iter::<[f32; 3]>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let masks: Vec<[u16; 2]> = tree
         .branch(&child("mask[2]"))
         .with_context(|| format!("no child branch {}", child("mask[2]")))?
         .as_iter::<[u16; 2]>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ids.len(), n_entries as usize, "id count");
     for (i, e) in ids.iter().enumerate() {
         let v = flatevt_value(i as i32);

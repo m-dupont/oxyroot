@@ -86,13 +86,15 @@ fn writer_tree_borrows_non_static_iterators_and_callbacks() {
             .unwrap()
             .as_iter::<i32>()
             .unwrap()
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap();
         let got_half: Vec<f64> = tree
             .branch("half")
             .unwrap()
             .as_iter::<f64>()
             .unwrap()
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap();
         assert_eq!(got_x, vec![10, 20, 30]);
         assert_eq!(got_half, vec![5.0, 10.0, 15.0]);
     }
@@ -128,13 +130,15 @@ fn writer_tree_accepts_into_iterator_collections() {
             .unwrap()
             .as_iter::<i32>()
             .unwrap()
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap();
         let got_a: Vec<f64> = tree
             .branch("a")
             .unwrap()
             .as_iter::<f64>()
             .unwrap()
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap();
         assert_eq!(got_v, vec![1, 2, 3]);
         assert_eq!(got_a, vec![10.0, 20.0, 30.0]);
     }

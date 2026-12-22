@@ -21,7 +21,7 @@ fn tree_with_int_array_25() -> Result<()> {
         .branch("int_array_25")
         .expect("No branch int_array_25")
         .as_iter::<[i32; 25]>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(v.len(), tree.entries() as usize);
 
@@ -54,7 +54,7 @@ fn tree_with_int_vector() -> Result<()> {
         .branch("int_vector")
         .expect("No branch int_vector")
         .as_iter::<Vec<i32>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(v.len(), tree.entries() as usize);
 

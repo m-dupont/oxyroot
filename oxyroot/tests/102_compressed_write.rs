@@ -76,17 +76,17 @@ fn read_back_and_verify(path: &Path, expected_comp: oxyroot::Compression) -> Res
         .branch("v_i32")
         .ok_or_else(|| anyhow!("no branch v_i32 in {}", path.display()))?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let floats: Vec<f64> = tree
         .branch("v_f64")
         .ok_or_else(|| anyhow!("no branch v_f64 in {}", path.display()))?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vecs: Vec<Vec<i32>> = tree
         .branch("v_vec")
         .ok_or_else(|| anyhow!("no branch v_vec in {}", path.display()))?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     for (i, entry) in ints.iter().enumerate() {
         assert_eq!(*entry, expected_i32(i as i32), "v_i32[{}]", i);

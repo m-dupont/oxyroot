@@ -156,7 +156,7 @@ fn write_custom_basket_size_multi_basket_verified_by_root() -> Result<()> {
         .branch("v_i32")
         .context("no branch v_i32")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(v_i32.len(), CUSTOM_MULTI_BASKET_N as usize, "v_i32 count");
     for (i, v) in v_i32.iter().enumerate() {
         assert_eq!(*v, i as i32 * 13, "v_i32[{}]", i);
@@ -166,7 +166,7 @@ fn write_custom_basket_size_multi_basket_verified_by_root() -> Result<()> {
         .branch("v_f64_custom")
         .context("no branch v_f64_custom")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(
         v_f64.len(),
         CUSTOM_MULTI_BASKET_N as usize,
@@ -180,7 +180,7 @@ fn write_custom_basket_size_multi_basket_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(v_vec.len(), CUSTOM_MULTI_BASKET_N as usize, "v_vec count");
     for (i, v) in v_vec.iter().enumerate() {
         assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
@@ -289,7 +289,7 @@ fn write_exact_boundary_final_entry_flush_verified_by_root() -> Result<()> {
         .branch("v_i")
         .context("no branch v_i")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), 63, "value count");
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(*v, i as i32 * 13, "v_i[{}]", i);

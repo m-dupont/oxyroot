@@ -32,7 +32,7 @@ fn tree_with_stl_containers__map_string_int16() -> Result<()> {
         .branch("map_string_int16")
         .expect("No branch map_string_int16")
         .as_iter::<HashMap<String, i16>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), 1)]),
@@ -93,7 +93,7 @@ fn tree_with_stl_containers__map_string_vector_int16() -> Result<()> {
         .branch("map_string_vector_int16")
         .expect("No branch map_string_vector_int16")
         .as_iter::<HashMap<String, Vec<i16>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), vec![1])]),
@@ -157,7 +157,7 @@ fn tree_with_stl_containers__map_string_vector_string() -> Result<()> {
         .branch("map_string_vector_string")
         .expect("No branch map_string_vector_string")
         .as_iter::<HashMap<String, Vec<String>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), vec!["one".to_string()])]),
@@ -267,7 +267,7 @@ fn tree_with_stl_containers__map_string_set_int16() -> Result<()> {
         .branch("map_string_set_int16")
         .expect("No branch map_string_set_int16")
         .as_iter::<HashMap<String, HashSet<i16>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), HashSet::from([1]))]),
@@ -331,7 +331,7 @@ fn tree_with_stl_containers__map_string_set_string() -> Result<()> {
         .branch("map_string_set_string")
         .expect("No branch map_string_set_string")
         .as_iter::<HashMap<String, HashSet<String>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), HashSet::from(["one".to_string()]))]),
@@ -437,7 +437,7 @@ fn tree_with_stl_containers__map_string_string() -> Result<()> {
         .branch("map_string_string")
         .expect("No branch map_string_string")
         .as_iter::<HashMap<String, String>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), "ONE".to_string())]),
@@ -497,7 +497,7 @@ fn tree_with_stl_containers__map_string_tstring() -> Result<()> {
         .branch("map_string_tstring")
         .expect("No branch map_string_tstring")
         .as_iter::<HashMap<String, String>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([("one".to_string(), "ONE".to_string())]),
@@ -561,7 +561,7 @@ fn tree_with_stl_containers__map_int32_vector_vector_int16() -> Result<()> {
         .branch("map_int32_vector_vector_int16")
         .expect("No branch map_int32_vector_vector_int16")
         .as_iter::<HashMap<i32, Vec<Vec<i16>>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([(1, vec![vec![1]])]),
@@ -637,7 +637,7 @@ fn tree_with_stl_containers__map_int32_vector_set_int16() -> Result<()> {
         .branch("map_int32_vector_set_int16")
         .expect("No branch map_int32_vector_set_int16")
         .as_iter::<HashMap<i32, Vec<HashSet<i16>>>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     let good = [
         HashMap::from_iter([(1, vec![HashSet::from([1])])]),

@@ -341,7 +341,8 @@ fn subdirectories_roundtrip_dir_mkdir_paths_cycles_and_collisions() {
                 .unwrap()
                 .as_iter::<i32>()
                 .unwrap()
-                .collect::<Vec<_>>(),
+                .collect::<crate::Result<Vec<_>>>()
+                .unwrap(),
             vec![1, 2, 3]
         );
 
@@ -353,7 +354,8 @@ fn subdirectories_roundtrip_dir_mkdir_paths_cycles_and_collisions() {
                 .unwrap()
                 .as_iter::<f64>()
                 .unwrap()
-                .collect::<Vec<_>>(),
+                .collect::<crate::Result<Vec<_>>>()
+                .unwrap(),
             vec![4.0, 5.0]
         );
 
@@ -379,19 +381,22 @@ fn from_bytes_reads_vec_and_static_slice() {
         .unwrap()
         .as_iter()
         .unwrap()
-        .collect();
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
     let disk_two: Vec<f32> = disk_tree
         .branch("two")
         .unwrap()
         .as_iter()
         .unwrap()
-        .collect();
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
     let disk_three: Vec<String> = disk_tree
         .branch("three")
         .unwrap()
         .as_iter()
         .unwrap()
-        .collect();
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
 
     // Vec<u8>
     let bytes = std::fs::read("examples/from_uproot/data/simple.root").expect("read bytes");
@@ -405,7 +410,8 @@ fn from_bytes_reads_vec_and_static_slice() {
             .unwrap()
             .as_iter::<i32>()
             .unwrap()
-            .collect::<Vec<_>>(),
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap(),
         disk_one
     );
     assert_eq!(
@@ -414,7 +420,8 @@ fn from_bytes_reads_vec_and_static_slice() {
             .unwrap()
             .as_iter::<f32>()
             .unwrap()
-            .collect::<Vec<_>>(),
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap(),
         disk_two
     );
     assert_eq!(
@@ -423,7 +430,8 @@ fn from_bytes_reads_vec_and_static_slice() {
             .unwrap()
             .as_iter::<String>()
             .unwrap()
-            .collect::<Vec<_>>(),
+            .collect::<crate::Result<Vec<_>>>()
+            .unwrap(),
         disk_three
     );
 
@@ -437,7 +445,8 @@ fn from_bytes_reads_vec_and_static_slice() {
         .unwrap()
         .as_iter()
         .unwrap()
-        .collect();
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
     assert_eq!(static_one, disk_one);
 }
 
@@ -527,7 +536,8 @@ fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
         .unwrap()
         .as_iter()
         .unwrap()
-        .collect::<Vec<_>>();
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
     assert_eq!(ids, vec![10, 20, 30]);
 
     // Underlying reader handle is shared across tree/branch clones without re-opening.

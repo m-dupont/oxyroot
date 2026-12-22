@@ -33,7 +33,7 @@ fn tree_with_stl_containers__vector_int32() -> Result<()> {
         .branch("vector_int32")
         .expect("No branch vector_int32")
         .as_iter::<Vec<i32>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(
         v,
@@ -76,7 +76,7 @@ fn tree_with_stl_containers__vector_string() -> Result<()> {
         .branch("vector_string")
         .expect("No branch vector_string")
         .as_iter::<Vec<String>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(
         v,
@@ -119,7 +119,7 @@ fn tree_with_stl_containers__vector_tstring() -> Result<()> {
         .branch("vector_tstring")
         .expect("No branch vector_tstring")
         .as_iter::<Vec<String>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(
         v,
@@ -162,8 +162,8 @@ fn tree_with_stl_containers__vector_vector_i32() -> Result<()> {
         .branch("vector_vector_int32")
         .expect("No branch vector_vector_int32")
         .as_iter::<Vec<Vec<i32>>>()?
-        .map(|a| a.to_vec())
-        .collect::<Vec<_>>();
+        .map(|a| a.map(|v| v.to_vec()))
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     trace!("v = {:?}", v);
 
@@ -218,8 +218,8 @@ fn tree_with_stl_containers__vector_vector_string() -> Result<()> {
         .branch("vector_vector_string")
         .expect("No branch vector_vector_string")
         .as_iter::<Vec<Vec<String>>>()?
-        .map(|a| a.to_vec())
-        .collect::<Vec<_>>();
+        .map(|a| a.map(|v| v.to_vec()))
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     trace!("v = {:?}", v);
 
@@ -280,8 +280,8 @@ fn tree_with_stl_containers__vector_vector_tstring() -> Result<()> {
         .branch("vector_vector_tstring")
         .expect("No branch vector_vector_tstring")
         .as_iter::<Vec<Vec<String>>>()?
-        .map(|a| a.to_vec())
-        .collect::<Vec<_>>();
+        .map(|a| a.map(|v| v.to_vec()))
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     trace!("v = {:?}", v);
 
@@ -337,8 +337,8 @@ fn tree_with_stl_containers__vector_set_int32() -> Result<()> {
         .branch("vector_set_int32")
         .expect("No branch vector_set_int32")
         .as_iter::<Vec<HashSet<i32>>>()?
-        .map(|a| a.to_vec())
-        .collect::<Vec<_>>();
+        .map(|a| a.map(|v| v.to_vec()))
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     trace!("v = {:?}", v);
 
@@ -398,8 +398,8 @@ fn tree_with_stl_containers__vector_set_string() -> Result<()> {
         .branch("vector_set_string")
         .expect("No branch vector_set_string")
         .as_iter::<Vec<HashSet<String>>>()?
-        .map(|a| a.to_vec())
-        .collect::<Vec<_>>();
+        .map(|a| a.map(|v| v.to_vec()))
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     trace!("v = {:?}", v);
 

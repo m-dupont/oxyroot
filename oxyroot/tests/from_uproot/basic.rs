@@ -72,7 +72,7 @@ fn open_simple_root() -> Result<()> {
         .branch("one")
         .unwrap()
         .as_iter::<i32>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(one, [1, 2, 3, 4]);
 
@@ -80,7 +80,7 @@ fn open_simple_root() -> Result<()> {
         .branch("two")
         .unwrap()
         .as_iter::<f32>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(two, [1.1, 2.2, 3.3, 4.4]);
 
@@ -88,7 +88,7 @@ fn open_simple_root() -> Result<()> {
         .branch("three")
         .unwrap()
         .as_iter::<String>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(three, ["uno", "dos", "tres", "quatro"]);
 
@@ -117,7 +117,7 @@ fn open_tree_with_string() -> Result<()> {
         .as_iter::<String>()?
         .enumerate()
         .for_each(|(i, s)| {
-            assert_eq!(s, format!("beg-{:03}", i));
+            assert_eq!(s.unwrap(), format!("beg-{:03}", i));
         });
 
     tree.branch("End")
@@ -125,7 +125,7 @@ fn open_tree_with_string() -> Result<()> {
         .as_iter::<String>()?
         .enumerate()
         .for_each(|(i, s)| {
-            assert_eq!(s, format!("end-{:03}", i));
+            assert_eq!(s.unwrap(), format!("end-{:03}", i));
         });
 
     Ok(())
@@ -150,7 +150,7 @@ fn open_tree_with_stl_string() -> Result<()> {
         .as_iter::<String>()?
         .enumerate()
         .for_each(|(i, s)| {
-            assert_eq!(s, format!("std-{:03}", i));
+            assert_eq!(s.unwrap(), format!("std-{:03}", i));
         });
 
     Ok(())
@@ -274,6 +274,7 @@ fn open_tree_with_vector_into() -> Result<()> {
         .as_iter::<Vec<i32>>()?
         .enumerate()
         .for_each(|(i, val)| {
+            let val = val.unwrap();
             assert_eq!(val.len(), i % 10);
             val.iter()
                 .enumerate()
@@ -380,7 +381,7 @@ fn open_tree_with_slice_i16() -> Result<()> {
     tree.branch("SliceI16")
         .unwrap()
         .as_iter::<oxyroot::Slice<i16>>()?
-        .map(|a| a.into_vec())
+        .map(|a| a.unwrap().into_vec())
         .enumerate()
         .for_each(|(i, val)| {
             assert_eq!(val.len(), i % 10);
@@ -409,7 +410,7 @@ fn open_tree_with_slice_i16_into_vec() -> Result<()> {
         .branch("SliceI16")
         .unwrap()
         .as_iter::<oxyroot::Slice<i16>>()?
-        .map(|s| s.into())
+        .map(|s| s.unwrap().into())
         .collect();
 
     let good = [
@@ -551,6 +552,7 @@ fn open_tree_with_vector_of_string() -> Result<()> {
         .as_iter::<Vec<String>>()?
         .enumerate()
         .for_each(|(i, val)| {
+            let val = val.unwrap();
             trace!("StlVecStr: i = {i} val = {:?}", val);
             assert_eq!(val.len(), i % 10);
 
@@ -623,7 +625,7 @@ fn tree_with_array() -> Result<()> {
         .enumerate()
         .for_each(|(i, buf)| {
             // trace!("buf = {:?}", buf);
-            for v in buf {
+            for v in buf.unwrap() {
                 assert_eq!(v, i as i16);
             }
         });

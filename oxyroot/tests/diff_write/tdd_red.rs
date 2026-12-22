@@ -59,7 +59,7 @@ fn write_vec_string_tdd_red() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<String>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
@@ -182,7 +182,7 @@ fn write_vec_bool_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<bool>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
@@ -298,7 +298,7 @@ fn write_vec_vec_i32_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<Vec<i32>>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
@@ -444,7 +444,7 @@ fn write_vec_vec_f64_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<Vec<f64>>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
@@ -565,7 +565,7 @@ fn write_vec_vec_string_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<Vec<String>>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), n_entries as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, &expected(i as i32), "v_vec[{}]", i);
@@ -719,12 +719,12 @@ fn write_streamer_info_checksum_verified_by_root() -> Result<()> {
         .branch("v_i32")
         .context("no branch v_i32")?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vs: Vec<Vec<String>> = tree
         .branch("v_str")
         .context("no branch v_str")?
         .as_iter::<Vec<String>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vi.len(), n_entries as usize);
     assert_eq!(vs.len(), n_entries as usize);
     for i in 0..n_entries {

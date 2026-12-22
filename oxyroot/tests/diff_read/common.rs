@@ -267,7 +267,7 @@ pub(crate) fn assert_compression_values(dir: &Path) -> Result<()> {
         .branch("v_i")
         .context("no branch v_i")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ints.len(), 500);
     for (i, v) in ints.iter().enumerate() {
         assert_eq!(*v, expect_i(i as i32, 0), "v_i[{}]", i);
@@ -277,7 +277,7 @@ pub(crate) fn assert_compression_values(dir: &Path) -> Result<()> {
         .branch("v_d")
         .context("no branch v_d")?
         .as_iter::<f64>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(dbls.len(), 500);
     for (i, v) in dbls.iter().enumerate() {
         assert_eq!(*v, expect_d(i as i32, 0), "v_d[{}]", i);
@@ -287,7 +287,7 @@ pub(crate) fn assert_compression_values(dir: &Path) -> Result<()> {
         .branch("v_s")
         .context("no branch v_s")?
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(strs.len(), 500);
     let expected = ["", "ascii only", "\u{e9}\u{4e2d}\u{1f600} utf8"];
     for (i, v) in strs.iter().enumerate() {
@@ -298,7 +298,7 @@ pub(crate) fn assert_compression_values(dir: &Path) -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<f64>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vecs.len(), 500);
     for (i, v) in vecs.iter().enumerate() {
         let n = (i as i32 % 8) + 1;

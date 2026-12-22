@@ -39,7 +39,7 @@ fn write_string_verified_by_root() -> Result<()> {
         .branch("v_s")
         .context("no branch v_s")?
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), 30);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v, STRINGS[i % 3], "v_s[{}]", i);
@@ -115,7 +115,7 @@ fn write_vec_i32_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<i32>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), VEC_N as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
@@ -189,7 +189,7 @@ fn write_vec_f64_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<f64>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), VEC_N as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);
@@ -269,7 +269,7 @@ fn write_vec_u8_verified_by_root() -> Result<()> {
         .branch("v_vec")
         .context("no branch v_vec")?
         .as_iter::<Vec<u8>>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals.len(), VEC_N as usize);
     for (i, v) in vals.iter().enumerate() {
         assert_eq!(v.len(), vec_len(i as i32), "v_vec[{}] size", i);

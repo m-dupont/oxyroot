@@ -526,7 +526,8 @@ fn split_basket_offset_table_grows_beyond_1000_entries() {
         let read: Vec<Vec<i32>> = counts
             .as_iter::<Vec<i32>>()
             .expect("counts column iterator")
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("counts entries ok");
         assert_eq!(read.len(), n_entries, "all entries readable");
         for (i, v) in read.iter().enumerate() {
             assert_eq!(v, &vec![i as i32; (i % 3) + 1], "entry {} values", i);

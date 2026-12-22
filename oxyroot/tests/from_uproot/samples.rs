@@ -22,7 +22,7 @@ where
 
     let b = tree.branch("n").unwrap().as_iter::<i32>()?;
     b.enumerate().for_each(|(i, val)| {
-        assert_eq!(val, (i % 5) as i32);
+        assert_eq!(val.unwrap(), (i % 5) as i32);
     });
 
     Ok(())
@@ -53,7 +53,7 @@ where
         .branch(branch_name)
         .unwrap()
         .as_iter::<bool>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vgood = vec![
         true, false, true, false, true, false, true, false, true, false, true, false, true, false,
         true, false, true, false, true, false, true, false, true, false, true, false, true, false,
@@ -88,7 +88,7 @@ where
         .branch(branch_name)
         .unwrap()
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vgood = vec![
         -15, -14, -13, -12, -11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7,
         8, 9, 10, 11, 12, 13, 14,
@@ -135,7 +135,7 @@ where
         .branch(branch_name)
         .unwrap()
         .as_iter::<[bool; 3]>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vgood = vec![
         vec![false, true, false],
         vec![true, false, true],
@@ -200,7 +200,7 @@ where
         .branch(branch_name)
         .unwrap()
         .as_iter::<[i32; 3]>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     let vgood = vec![
         vec![-14, -13, -12],
         vec![-13, -12, -11],
@@ -437,7 +437,7 @@ where
     ];
 
     for (v, vg) in vv.into_iter().zip(vgood) {
-        assert_eq!(v.into_vec(), vg.as_slice());
+        assert_eq!(v.unwrap().into_vec(), vg.as_slice());
     }
 
     Ok(())
@@ -468,7 +468,7 @@ where
         .branch(branch_name)
         .unwrap()
         .as_iter::<String>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
 
     vv.into_iter().enumerate().for_each(|(i, v)| {
         let s = format!("hey-{i}");

@@ -232,7 +232,7 @@ macro_rules! read_primitive_branch {
             let mut b = tree.branch("v_i").unwrap().as_iter::<$ftype>()?;
 
             for i in -10..10 {
-                assert_eq!(i as $ftype, b.next().unwrap());
+                assert_eq!(i as $ftype, b.next().unwrap()?);
             }
 
             assert!(b.next().is_none());

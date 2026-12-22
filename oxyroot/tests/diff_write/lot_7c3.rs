@@ -99,7 +99,7 @@ fn write_custom_struct_new_branch_default_split() -> Result<()> {
         .branch("id")
         .context("no child branch id")?
         .as_iter::<i32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(ids.len(), 40, "id count");
     for (i, e) in ids.iter().enumerate() {
         assert_eq!(*e, default_split_evt_value(i as i32).id, "id[{}]", i);
@@ -108,7 +108,7 @@ fn write_custom_struct_new_branch_default_split() -> Result<()> {
         .branch("energy")
         .context("no child branch energy")?
         .as_iter::<f32>()?
-        .collect();
+        .collect::<oxyroot::Result<_>>()?;
     for (i, e) in energies.iter().enumerate() {
         assert_eq!(
             *e,

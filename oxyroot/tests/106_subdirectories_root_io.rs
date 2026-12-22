@@ -103,7 +103,11 @@ fn root_to_oxyroot_subdirectories_hist_tree_and_empty() -> Result<()> {
 
     // TTree inside subdirectory
     let tree = f.get_tree("a/t1")?;
-    let vals: Vec<i32> = tree.branch("v").unwrap().as_iter::<i32>()?.collect();
+    let vals: Vec<i32> = tree
+        .branch("v")
+        .unwrap()
+        .as_iter::<i32>()?
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vals, vec![0, 10, 20, 30, 40]);
 
     Ok(())
@@ -158,7 +162,7 @@ fn oxyroot_to_root_subdirectories_hist_tree_and_compression() -> Result<()> {
             t1.branch("idx")
                 .unwrap()
                 .as_iter::<i32>()?
-                .collect::<Vec<_>>(),
+                .collect::<oxyroot::Result<Vec<_>>>()?,
             vec![0, 1, 2, 3]
         );
         let t2 = f.get_tree("c/d/t2")?;
@@ -166,7 +170,7 @@ fn oxyroot_to_root_subdirectories_hist_tree_and_compression() -> Result<()> {
             t2.branch("val")
                 .unwrap()
                 .as_iter::<f64>()?
-                .collect::<Vec<_>>(),
+                .collect::<oxyroot::Result<Vec<_>>>()?,
             vec![1.5, 2.5, 3.5]
         );
     }

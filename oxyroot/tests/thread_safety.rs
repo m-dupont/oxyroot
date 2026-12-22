@@ -48,9 +48,27 @@ fn concurrent_branch_reads_match_sequential() {
         let mut file = RootFile::open(&path).expect("open temp root file");
         let tree = file.get_tree("events").expect("get tree");
 
-        let seq_i32: Vec<i32> = tree.branch("bi32").unwrap().as_iter().unwrap().collect();
-        let seq_f64: Vec<f64> = tree.branch("bf64").unwrap().as_iter().unwrap().collect();
-        let seq_str: Vec<String> = tree.branch("bstr").unwrap().as_iter().unwrap().collect();
+        let seq_i32: Vec<i32> = tree
+            .branch("bi32")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect::<oxyroot::Result<Vec<_>>>()
+            .unwrap();
+        let seq_f64: Vec<f64> = tree
+            .branch("bf64")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect::<oxyroot::Result<Vec<_>>>()
+            .unwrap();
+        let seq_str: Vec<String> = tree
+            .branch("bstr")
+            .unwrap()
+            .as_iter()
+            .unwrap()
+            .collect::<oxyroot::Result<Vec<_>>>()
+            .unwrap();
 
         assert_eq!(seq_i32, expected_i32);
         assert_eq!(seq_f64, expected_f64);
@@ -58,16 +76,36 @@ fn concurrent_branch_reads_match_sequential() {
 
         std::thread::scope(|s| {
             let h1 = s.spawn(|| -> Vec<i32> {
-                tree.branch("bi32").unwrap().as_iter().unwrap().collect()
+                tree.branch("bi32")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h2 = s.spawn(|| -> Vec<f64> {
-                tree.branch("bf64").unwrap().as_iter().unwrap().collect()
+                tree.branch("bf64")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h3 = s.spawn(|| -> Vec<String> {
-                tree.branch("bstr").unwrap().as_iter().unwrap().collect()
+                tree.branch("bstr")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h4 = s.spawn(|| -> Vec<i32> {
-                tree.branch("bi32").unwrap().as_iter().unwrap().collect()
+                tree.branch("bi32")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
 
             assert_eq!(h1.join().unwrap(), seq_i32);
@@ -85,13 +123,28 @@ fn concurrent_branch_reads_match_sequential() {
 
         std::thread::scope(|s| {
             let h1 = s.spawn(|| -> Vec<i32> {
-                tree.branch("bi32").unwrap().as_iter().unwrap().collect()
+                tree.branch("bi32")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h2 = s.spawn(|| -> Vec<f64> {
-                tree.branch("bf64").unwrap().as_iter().unwrap().collect()
+                tree.branch("bf64")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h3 = s.spawn(|| -> Vec<String> {
-                tree.branch("bstr").unwrap().as_iter().unwrap().collect()
+                tree.branch("bstr")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
 
             assert_eq!(h1.join().unwrap(), expected_i32);
@@ -108,10 +161,20 @@ fn concurrent_branch_reads_match_sequential() {
 
         std::thread::scope(|s| {
             let h1 = s.spawn(|| -> Vec<i32> {
-                tree.branch("bi32").unwrap().as_iter().unwrap().collect()
+                tree.branch("bi32")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
             let h2 = s.spawn(|| -> Vec<f64> {
-                tree.branch("bf64").unwrap().as_iter().unwrap().collect()
+                tree.branch("bf64")
+                    .unwrap()
+                    .as_iter()
+                    .unwrap()
+                    .collect::<oxyroot::Result<Vec<_>>>()
+                    .unwrap()
             });
 
             assert_eq!(h1.join().unwrap(), expected_i32);

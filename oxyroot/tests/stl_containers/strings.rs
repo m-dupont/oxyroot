@@ -25,7 +25,7 @@ fn tree_with_stl_containers__string() -> Result<()> {
         .branch("string")
         .expect("No branch string")
         .as_iter::<String>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(v, ["one", "two", "three", "four", "five"]);
 
@@ -53,7 +53,7 @@ fn tree_with_stl_containers__tstring() -> Result<()> {
         .branch("tstring")
         .expect("No branch string")
         .as_iter::<String>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(v, ["one", "two", "three", "four", "five"]);
 

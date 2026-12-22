@@ -281,7 +281,11 @@ fn split_nested_roundtrip_through_reader() {
         let det = parent
             .branch("primary.det")
             .expect("primary.det leaf branch");
-        let read_det: Vec<i32> = det.as_iter::<i32>().expect("det iterator").collect();
+        let read_det: Vec<i32> = det
+            .as_iter::<i32>()
+            .expect("det iterator")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("det entries ok");
         assert_eq!(read_det.len(), 3);
         for (i, got) in read_det.iter().enumerate() {
             assert_eq!(*got, items[i].primary.det, "entry {} primary.det", i);
@@ -289,13 +293,21 @@ fn split_nested_roundtrip_through_reader() {
         let tag = parent
             .branch("primary.tag")
             .expect("primary.tag leaf branch");
-        let read_tag: Vec<String> = tag.as_iter::<String>().expect("tag iterator").collect();
+        let read_tag: Vec<String> = tag
+            .as_iter::<String>()
+            .expect("tag iterator")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("tag entries ok");
         assert_eq!(read_tag.len(), 3);
         for (i, got) in read_tag.iter().enumerate() {
             assert_eq!(got, &items[i].primary.tag, "entry {} primary.tag", i);
         }
         let mid_id = parent.branch("mid.mid_id").expect("mid.mid_id leaf branch");
-        let read_mid_id: Vec<i32> = mid_id.as_iter::<i32>().expect("mid_id iterator").collect();
+        let read_mid_id: Vec<i32> = mid_id
+            .as_iter::<i32>()
+            .expect("mid_id iterator")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("mid_id entries ok");
         assert_eq!(read_mid_id.len(), 3);
         for (i, got) in read_mid_id.iter().enumerate() {
             assert_eq!(*got, items[i].mid.mid_id, "entry {} mid.mid_id", i);
@@ -309,7 +321,8 @@ fn split_nested_roundtrip_through_reader() {
         let read_mid_inner_det: Vec<i32> = mid_inner_det
             .as_iter::<i32>()
             .expect("mid.inner.det iterator")
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("mid.inner.det entries ok");
         assert_eq!(read_mid_inner_det.len(), 3);
         for (i, got) in read_mid_inner_det.iter().enumerate() {
             assert_eq!(*got, items[i].mid.inner.det, "entry {} mid.inner.det", i);
@@ -320,7 +333,8 @@ fn split_nested_roundtrip_through_reader() {
         let read_mid_inner_edep: Vec<f32> = mid_inner_edep
             .as_iter::<f32>()
             .expect("mid.inner.edep iterator")
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("mid.inner.edep entries ok");
         assert_eq!(read_mid_inner_edep.len(), 3);
         for (i, got) in read_mid_inner_edep.iter().enumerate() {
             assert_eq!(*got, items[i].mid.inner.edep, "entry {} mid.inner.edep", i);
@@ -331,7 +345,8 @@ fn split_nested_roundtrip_through_reader() {
         let read_mid_inner_tag: Vec<String> = mid_inner_tag
             .as_iter::<String>()
             .expect("mid.inner.tag iterator")
-            .collect();
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("mid.inner.tag entries ok");
         assert_eq!(read_mid_inner_tag.len(), 3);
         for (i, got) in read_mid_inner_tag.iter().enumerate() {
             assert_eq!(got, &items[i].mid.inner.tag, "entry {} mid.inner.tag", i);

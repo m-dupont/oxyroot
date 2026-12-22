@@ -32,7 +32,7 @@ fn tree_with_stl_containers__set_int32() -> Result<()> {
         .branch("set_int32")
         .expect("No branch set_int32")
         .as_iter::<HashSet<i32>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(
         v,
@@ -75,7 +75,7 @@ fn tree_with_stl_containers__set_string() -> Result<()> {
         .branch("set_string")
         .expect("No branch set_string")
         .as_iter::<HashSet<String>>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(
         v,

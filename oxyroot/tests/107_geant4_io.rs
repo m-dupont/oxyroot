@@ -167,13 +167,41 @@ fn geant4_column_wise_ntuple_single_and_multi_basket() -> Result<()> {
     {
         let tree = file.get_tree("nt_small")?;
         assert_eq!(tree.entries(), 5);
-        let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
-        let vf: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
-        let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
-        let vs: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
-        let vvi: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
-        let vvd: Vec<Vec<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
-        let vvs: Vec<String> = tree.branch("vs").unwrap().as_iter()?.collect();
+        let vi: Vec<i32> = tree
+            .branch("i")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vf: Vec<f32> = tree
+            .branch("f")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vd: Vec<f64> = tree
+            .branch("d")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vs: Vec<String> = tree
+            .branch("s")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvi: Vec<Vec<i32>> = tree
+            .branch("vi")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvd: Vec<Vec<f64>> = tree
+            .branch("vd")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvs: Vec<String> = tree
+            .branch("vs")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
 
         assert_eq!(vi, vec![0, 10, 20, 30, 40]);
         assert_eq!(vf, vec![0.25, 1.25, 2.25, 3.25, 4.25]);
@@ -203,13 +231,41 @@ fn geant4_column_wise_ntuple_single_and_multi_basket() -> Result<()> {
     {
         let tree = file.get_tree("nt_multi")?;
         assert_eq!(tree.entries(), 120);
-        let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
-        let vf: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
-        let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
-        let vs: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
-        let vvi: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
-        let vvd: Vec<Vec<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
-        let vvs: Vec<String> = tree.branch("vs").unwrap().as_iter()?.collect();
+        let vi: Vec<i32> = tree
+            .branch("i")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vf: Vec<f32> = tree
+            .branch("f")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vd: Vec<f64> = tree
+            .branch("d")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vs: Vec<String> = tree
+            .branch("s")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvi: Vec<Vec<i32>> = tree
+            .branch("vi")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvd: Vec<Vec<f64>> = tree
+            .branch("vd")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
+        let vvs: Vec<String> = tree
+            .branch("vs")
+            .unwrap()
+            .as_iter()?
+            .collect::<oxyroot::Result<_>>()?;
 
         assert_eq!(vi.len(), 120);
         for k in 0..120 {
@@ -294,8 +350,16 @@ fn geant4_subdirectories_histos_and_ntuples() -> Result<()> {
 
     let tree = file.get_tree("ntuples/nt_sub")?;
     assert_eq!(tree.entries(), 6);
-    let vi: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
-    let vd: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
+    let vi: Vec<i32> = tree
+        .branch("i")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let vd: Vec<f64> = tree
+        .branch("d")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
     assert_eq!(vi, vec![0, 3, 6, 9, 12, 15]);
     assert_eq!(vd, vec![0.0, 0.5, 1.0, 1.5, 2.0, 2.5]);
 
@@ -312,14 +376,46 @@ fn geant4_row_wise_ntuple_multi_basket() -> Result<()> {
     let tree = file.get_tree("rw_nt")?;
     assert_eq!(tree.entries(), 80);
 
-    let i_vals: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
-    let f_vals: Vec<f32> = tree.branch("f").unwrap().as_iter()?.collect();
-    let d_vals: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
-    let s_vals: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
-    let vi_counts: Vec<i32> = tree.branch("vi_count").unwrap().as_iter()?.collect();
-    let vi_vals: Vec<oxyroot::Slice<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
-    let vd_counts: Vec<i32> = tree.branch("vd_count").unwrap().as_iter()?.collect();
-    let vd_vals: Vec<oxyroot::Slice<f64>> = tree.branch("vd").unwrap().as_iter()?.collect();
+    let i_vals: Vec<i32> = tree
+        .branch("i")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let f_vals: Vec<f32> = tree
+        .branch("f")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let d_vals: Vec<f64> = tree
+        .branch("d")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let s_vals: Vec<String> = tree
+        .branch("s")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let vi_counts: Vec<i32> = tree
+        .branch("vi_count")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let vi_vals: Vec<oxyroot::Slice<i32>> = tree
+        .branch("vi")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let vd_counts: Vec<i32> = tree
+        .branch("vd_count")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
+    let vd_vals: Vec<oxyroot::Slice<f64>> = tree
+        .branch("vd")
+        .unwrap()
+        .as_iter()?
+        .collect::<oxyroot::Result<_>>()?;
 
     assert_eq!(i_vals.len(), 80);
     assert_eq!(f_vals.len(), 80);
@@ -370,7 +466,8 @@ fn geant4_row_wise_ntuple_multi_basket() -> Result<()> {
             vd: oxyroot::Slice<f64>,
         }
 
-        let rows: Vec<Row> = <Row as oxyroot::ReadFromTree>::from_tree(&tree)?.collect();
+        let rows: Vec<Row> =
+            <Row as oxyroot::ReadFromTree>::from_tree(&tree)?.collect::<oxyroot::Result<_>>()?;
         assert_eq!(rows.len(), 80);
         for (idx, r) in rows.iter().enumerate() {
             assert_eq!(r.i, i_vals[idx]);

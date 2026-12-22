@@ -43,7 +43,7 @@ struct WrongTypeRow {
 }
 
 #[test]
-fn try_from_tree_parity_flat_var_and_nested() {
+fn from_tree_parity_flat_var_and_nested() {
     let path = temp_root_path("parity");
     let _ = std::fs::remove_file(&path);
 
@@ -125,38 +125,32 @@ fn try_from_tree_parity_flat_var_and_nested() {
         let mut f = RootFile::open(&path).expect("open root file");
 
         let t_flat = f.get_tree("flat").expect("get flat");
-        let legacy: Vec<FlatRow> = FlatRow::from_tree(&t_flat).expect("from_tree").collect();
-        let fallible: Vec<FlatRow> = FlatRow::try_from_tree(&t_flat)
-            .expect("try_from_tree")
+        let fallible: Vec<FlatRow> = FlatRow::from_tree(&t_flat)
+            .expect("from_tree")
             .collect::<oxyroot::Result<Vec<_>>>()
             .expect("collect ok");
-        assert_eq!(legacy, flat_expected);
-        assert_eq!(fallible, legacy);
+        assert_eq!(fallible, flat_expected);
 
         let t_var = f.get_tree("var").expect("get var");
-        let legacy: Vec<VarRow> = VarRow::from_tree(&t_var).expect("from_tree").collect();
-        let fallible: Vec<VarRow> = VarRow::try_from_tree(&t_var)
-            .expect("try_from_tree")
+        let fallible: Vec<VarRow> = VarRow::from_tree(&t_var)
+            .expect("from_tree")
             .collect::<oxyroot::Result<Vec<_>>>()
             .expect("collect ok");
-        assert_eq!(legacy, var_expected);
-        assert_eq!(fallible, legacy);
+        assert_eq!(fallible, var_expected);
 
         let t_nested = f.get_tree("nested").expect("get nested");
-        let legacy: Vec<Outer> = Outer::from_tree(&t_nested).expect("from_tree").collect();
-        let fallible: Vec<Outer> = Outer::try_from_tree(&t_nested)
-            .expect("try_from_tree")
+        let fallible: Vec<Outer> = Outer::from_tree(&t_nested)
+            .expect("from_tree")
             .collect::<oxyroot::Result<Vec<_>>>()
             .expect("collect ok");
-        assert_eq!(legacy, nested_expected);
-        assert_eq!(fallible, legacy);
+        assert_eq!(fallible, nested_expected);
     }
 
     let _ = std::fs::remove_file(&path);
 }
 
 #[test]
-fn try_from_tree_type_mismatch_returns_err_upfront() {
+fn from_tree_type_mismatch_returns_err_upfront() {
     let path = temp_root_path("type_mismatch");
     let _ = std::fs::remove_file(&path);
 
@@ -171,7 +165,7 @@ fn try_from_tree_type_mismatch_returns_err_upfront() {
     {
         let mut f = RootFile::open(&path).expect("open root file");
         let t = f.get_tree("flat").expect("get flat");
-        match WrongTypeRow::try_from_tree(&t) {
+        match WrongTypeRow::from_tree(&t) {
             Ok(_) => panic!("expected Err(Error::TypeMismatch) for mismatched field type"),
             Err(Error::TypeMismatch { .. }) => {}
             Err(other) => panic!("expected Error::TypeMismatch, got {other:?}"),
@@ -184,7 +178,7 @@ fn try_from_tree_type_mismatch_returns_err_upfront() {
 }
 
 #[test]
-fn try_from_tree_corrupt_basket_returns_err_without_panic() {
+fn from_tree_corrupt_basket_returns_err_without_panic() {
     let path = temp_root_path("corrupt_basket");
     let _ = std::fs::remove_file(&path);
 
@@ -235,11 +229,11 @@ fn try_from_tree_corrupt_basket_returns_err_without_panic() {
     {
         let mut f = RootFile::open(&path).expect("open corrupted root file");
         let t = f.get_tree("flat").expect("get tree from corrupted file");
-        let iter = FlatRow::try_from_tree(&t).expect("try_from_tree should open tree");
+        let iter = FlatRow::from_tree(&t).expect("from_tree should open tree");
         let results: Vec<oxyroot::Result<FlatRow>> = iter.collect();
         assert!(
             results.iter().any(|r| r.is_err()),
-            "expected at least one Err from try_from_tree on corrupted basket, got {results:?}"
+            "expected at least one Err from from_tree on corrupted basket, got {results:?}"
         );
     }
 

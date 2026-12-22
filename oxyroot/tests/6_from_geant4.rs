@@ -18,6 +18,7 @@ fn open_g4_ntuples_1000() -> anyhow::Result<()> {
     let bi64 = tree.branch("i64").unwrap().as_iter::<i32>()?;
 
     for (idx, (v_i32, v_i64)) in bi32.zip(bi64).enumerate() {
+        let (v_i32, v_i64) = (v_i32?, v_i64?);
         let expected = idx as i32;
         assert_eq!(v_i32, expected, "mytree-1000 out of order at {idx}");
         assert_eq!(v_i32 * v_i32, v_i64);
@@ -46,6 +47,7 @@ fn open_g4_ntuples_10000() -> anyhow::Result<()> {
     let bi64 = tree.branch("i64").unwrap().as_iter::<i32>()?;
 
     for (idx, (v_i32, v_i64)) in bi32.zip(bi64).enumerate() {
+        let (v_i32, v_i64) = (v_i32?, v_i64?);
         let expected = idx as i32;
         assert_eq!(v_i32, expected, "mytree-10000 out of order at {idx}");
         assert_eq!(v_i32 * v_i32, v_i64);
