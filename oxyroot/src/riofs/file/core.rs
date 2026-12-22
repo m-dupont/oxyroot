@@ -52,9 +52,10 @@ impl RootFile {
         Ok(f)
     }
 
-    /// Open a local `.root` file for reading (buffered internally with [`BufReader`](std::io::BufReader)).
+    /// Open a local `.root` file for reading using lock-free positional OS reads on
+    /// [`File`](std::fs::File).
     ///
-    /// To read from an in-memory buffer or a custom [`Read`] + [`Seek`] source, use
+    /// To read from an in-memory buffer or a custom [`Read`] + [`Seek`] + [`Send`] source, use
     /// [`RootFile::from_bytes`] or [`RootFile::from_reader`].
     pub fn open<P>(path: P) -> crate::Result<Self>
     where
@@ -63,13 +64,13 @@ impl RootFile {
         Self::open_with_reader(RootFileReader::new(path)?)
     }
 
-    /// Open a `.root` stream from any [`Read`] + [`Seek`] source for reading.
+    /// Open a `.root` stream from any [`Read`] + [`Seek`] + [`Send`] source for reading.
     ///
-    /// Unlike [`RootFile::open`], this constructor does **not** wrap `reader` in a
-    /// [`BufReader`](std::io::BufReader)], so callers keep full control over buffering (e.g. avoiding extra
-    /// copies on [`Cursor`](std::io::Cursor) or unwanted read-ahead on HTTP/XRootD
-    /// range readers; wrap slow unbuffered sources in [`BufReader::new`](std::io::BufReader::new) yourself if
-    /// needed).
+    /// This constructor does **not** wrap `reader` in a [`BufReader`](std::io::BufReader),
+    /// so callers keep full control over buffering (e.g. avoiding extra read-ahead on
+    /// HTTP/XRootD range readers; wrap slow unbuffered sources in
+    /// [`BufReader::new`](std::io::BufReader::new) yourself if needed). Concurrent reads
+    /// are serialized through an internal [`Mutex`](std::sync::Mutex).
     ///
     /// # Example
     ///
@@ -85,13 +86,15 @@ impl RootFile {
     /// ```
     pub fn from_reader<R>(reader: R) -> crate::Result<Self>
     where
-        R: Read + Seek + 'static,
+        R: Read + Seek + Send + 'static,
     {
         Self::open_with_reader(RootFileReader::from_reader(reader))
     }
 
     /// Open a `.root` file directly from an in-memory byte container (`Vec<u8>`,
     /// `&'static [u8]` such as `include_bytes!`, `Arc<[u8]>`, `Box<[u8]>`, etc.).
+    ///
+    /// Reads are performed lock-free directly from the backing slice.
     ///
     /// # Example
     ///
@@ -106,9 +109,9 @@ impl RootFile {
     /// ```
     pub fn from_bytes<B>(bytes: B) -> crate::Result<Self>
     where
-        B: AsRef<[u8]> + 'static,
+        B: AsRef<[u8]> + Send + Sync + 'static,
     {
-        Self::from_reader(std::io::Cursor::new(bytes))
+        Self::open_with_reader(RootFileReader::from_bytes(bytes))
     }
 
     /// Create a new writable ROOT file at `path` (defaulting to [`Compression::Zlib(1)`](Compression::Zlib)).

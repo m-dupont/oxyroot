@@ -9,7 +9,7 @@ use crate::rtree::basket::Basket;
 use crate::rtree::leaf::Leaf;
 use crate::rtree::leaf::{LeafElement, LeafF, TLeaf};
 use crate::{Branch, Marshaler, RBuffer};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Truncated or malformed input to `TBranch::unmarshal` must return
 /// `Err`, never panic.
@@ -86,7 +86,7 @@ fn tbranch_marshal_with_branches_round_trips() {
 #[test]
 fn tbranch_marshal_with_baskets_returns_error() {
     let branch = TBranch {
-        baskets: Rc::new(vec![Basket::default()]),
+        baskets: Arc::new(vec![Basket::default()]),
         ..Default::default()
     };
 

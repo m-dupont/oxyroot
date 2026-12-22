@@ -39,14 +39,14 @@ fn write_streamer_info_with_existing_seek_info_returns_err() {
 }
 
 /// Pushing into a `RootFileStreamerInfoContext` that has clones must not
-/// panic: `Rc::make_mut` clones the shared inner `Vec` instead of
-/// failing on `Rc::get_mut`.
+/// panic: `Arc::make_mut` clones the shared inner `Vec` instead of
+/// failing on `Arc::get_mut`.
 #[test]
 fn streamer_info_context_push_with_clone_does_not_panic() {
     let mut ctx = RootFileStreamerInfoContext::new();
     let mut cloned = ctx.clone();
 
-    // Push on the clone while the original still shares the `Rc`.
+    // Push on the clone while the original still shares the `Arc`.
     cloned.push(StreamerInfo::new("A", 0, 1));
     assert_eq!(cloned.list().len(), 1);
     // The original must be unaffected (copy-on-write).
@@ -71,8 +71,8 @@ fn root_file_reader_default_read_at_returns_error() {
 }
 
 /// Regression test for FD exhaustion (`TooManyOpenFiles`): cloning a
-/// `RootFileReader` must share the underlying `BufReader<File>` handle via
-/// `Rc<RefCell<..>>` instead of opening a new OS file handle per clone.
+/// `RootFileReader` must share the underlying `File` handle via
+/// `Arc<dyn ReadAt>` instead of opening a new OS file handle per clone.
 #[test]
 fn root_file_reader_clone_shares_fd() {
     // Path relative to the oxyroot crate directory (CWD for `cargo test -p oxyroot --lib`).
@@ -88,9 +88,9 @@ fn root_file_reader_clone_shares_fd() {
     let clones: Vec<RootFileReader> = (0..2048).map(|_| reader.clone()).collect();
     assert_eq!(clones.len(), 2048);
 
-    // One original + 2048 clones must all share the very same `BufReader`.
+    // One original + 2048 clones must all share the very same `Arc<dyn ReadAt>`.
     assert_eq!(
-        std::rc::Rc::strong_count(reader.reader.as_ref().unwrap()),
+        std::sync::Arc::strong_count(reader.reader.as_ref().unwrap()),
         2049
     );
 
@@ -443,29 +443,28 @@ fn from_bytes_reads_vec_and_static_slice() {
 
 #[test]
 fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
-    use std::cell::RefCell;
     use std::io::{Cursor, Read, Seek, SeekFrom};
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     use crate::rcompress::Compression;
     use crate::riofs::file::header::{HEADER_EXTRA_LEN, HEADER_LEN};
 
     struct TrackingReader<R> {
         inner: R,
-        read_sizes: Rc<RefCell<Vec<usize>>>,
-        seeks: Rc<RefCell<usize>>,
+        read_sizes: Arc<Mutex<Vec<usize>>>,
+        seeks: Arc<Mutex<usize>>,
     }
 
     impl<R: Read> Read for TrackingReader<R> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            self.read_sizes.borrow_mut().push(buf.len());
+            self.read_sizes.lock().unwrap().push(buf.len());
             self.inner.read(buf)
         }
     }
 
     impl<R: Seek> Seek for TrackingReader<R> {
         fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-            *self.seeks.borrow_mut() += 1;
+            *self.seeks.lock().unwrap() += 1;
             self.inner.seek(pos)
         }
     }
@@ -496,8 +495,8 @@ fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
     let raw_bytes = std::fs::read(&path).expect("read generated root file");
     let _ = std::fs::remove_file(&path);
 
-    let read_sizes = Rc::new(RefCell::new(Vec::new()));
-    let seeks = Rc::new(RefCell::new(0));
+    let read_sizes = Arc::new(Mutex::new(Vec::new()));
+    let seeks = Arc::new(Mutex::new(0));
 
     // Verify Display on RootFileReader::from_reader
     let probe_reader = RootFileReader::from_reader(Cursor::new(Vec::<u8>::new()));
@@ -505,19 +504,19 @@ fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
 
     let tracker = TrackingReader {
         inner: Cursor::new(raw_bytes),
-        read_sizes: Rc::clone(&read_sizes),
-        seeks: Rc::clone(&seeks),
+        read_sizes: Arc::clone(&read_sizes),
+        seeks: Arc::clone(&seeks),
     };
 
     let mut file = RootFile::from_reader(tracker).expect("open via from_reader");
 
     // Header read requests exact header length (76 bytes), not BufReader's 8192 bytes.
     assert_eq!(
-        read_sizes.borrow()[0],
+        read_sizes.lock().unwrap()[0],
         (HEADER_LEN + HEADER_EXTRA_LEN) as usize
     );
-    assert!(read_sizes.borrow().iter().all(|&sz| sz != 8192));
-    assert!(*seeks.borrow() > 0);
+    assert!(read_sizes.lock().unwrap().iter().all(|&sz| sz != 8192));
+    assert!(*seeks.lock().unwrap() > 0);
 
     let hist = file.get_th1d("sub/nested/h1").expect("read nested hist");
     assert_eq!(hist.values(), &[1.0, 0.0, 4.0]);
@@ -533,7 +532,7 @@ fn from_reader_tracks_unbuffered_reads_with_tree_hist_and_subdirs() {
 
     // Underlying reader handle is shared across tree/branch clones without re-opening.
     let inner_reader = file.reader().unwrap();
-    assert!(Rc::strong_count(inner_reader.reader.as_ref().unwrap()) >= 1);
+    assert!(Arc::strong_count(inner_reader.reader.as_ref().unwrap()) >= 1);
 }
 
 #[test]

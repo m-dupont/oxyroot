@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::rbytes::StreamerInfoContext;
 use crate::rdict::StreamerInfo;
@@ -6,23 +6,23 @@ use crate::root::traits::Named;
 
 #[derive(Default, Clone, Debug)]
 pub(crate) struct RootFileStreamerInfoContext {
-    pub(crate) list: Rc<Vec<StreamerInfo>>,
+    pub(crate) list: Arc<Vec<StreamerInfo>>,
 }
 
 impl RootFileStreamerInfoContext {
     pub(crate) fn new() -> Self {
         Self {
-            list: Rc::new(Vec::new()),
+            list: Arc::new(Vec::new()),
         }
     }
 
     pub(crate) fn push(&mut self, info: StreamerInfo) {
         // `StreamerInfo` implements `Clone`, so clone-on-write is safe when
-        // another clone of this context shares the `Rc` (no panic, no aliasing).
-        Rc::make_mut(&mut self.list).push(info);
+        // another clone of this context shares the `Arc` (no panic, no aliasing).
+        Arc::make_mut(&mut self.list).push(info);
     }
 
-    pub(crate) fn list(&self) -> &Rc<Vec<StreamerInfo>> {
+    pub(crate) fn list(&self) -> &Arc<Vec<StreamerInfo>> {
         &self.list
     }
 

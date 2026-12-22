@@ -10,7 +10,7 @@ use crate::rtree::branch::tbranch_props::TBranchProps;
 use crate::rtree::leaf::Leaf;
 use crate::rtree::tree::tio_features::TioFeatures;
 use crate::{Branch, rbase};
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) use projection::{
     MultiLeafFieldKind, MultiLeafProjection, MultiLeafSchemaEntry, extract_dynamic_count_name,
@@ -73,7 +73,7 @@ pub struct TBranch {
 
     pub(crate) branches: Vec<Branch>,
     pub(crate) leaves: Vec<Leaf>,
-    pub(crate) baskets: Rc<Vec<Basket>>,
+    pub(crate) baskets: Arc<Vec<Basket>>,
 
     /// length of baskets on file
     pub(crate) basket_bytes: Vec<i32>,
@@ -234,7 +234,7 @@ impl TBranch {
                     .with_title(leaf.title().to_string()),
                 entries: self.entries,
                 leaves: vec![leaf.clone()],
-                baskets: Rc::clone(&self.baskets),
+                baskets: Arc::clone(&self.baskets),
                 basket_bytes: self.basket_bytes.clone(),
                 basket_entry: self.basket_entry.clone(),
                 basket_seek: self.basket_seek.clone(),

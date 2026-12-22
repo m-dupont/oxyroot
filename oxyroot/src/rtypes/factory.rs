@@ -22,7 +22,7 @@ pub(crate) type FactoryBuilderValue = fn() -> Box<dyn FactoryItemRead>;
 
 trait_set! {
     /// Trait of values stored in the Factory
-    pub trait FactoryItemRead = Any + Unmarshaler + traits::Named;
+    pub trait FactoryItemRead = Any + Unmarshaler + traits::Named + Send + Sync;
     pub trait FactoryItemWrite = Marshaler + traits::Named + RVersioner ;
 }
 

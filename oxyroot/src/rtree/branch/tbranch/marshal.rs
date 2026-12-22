@@ -11,7 +11,7 @@ use crate::rtree::basket::Basket;
 use crate::rtree::leaf::Leaf;
 use crate::{Branch, Marshaler, RBuffer, Unmarshaler, factory_fn_register_impl, rvers};
 use log::trace;
-use std::rc::Rc;
+use std::sync::Arc;
 
 impl Named for TBranch {
     fn name(&self) -> &'_ str {
@@ -110,7 +110,7 @@ impl Unmarshaler for TBranch {
             {
                 let mut baskets = r.read_object_into::<ReaderObjArray>()?;
                 if !baskets.objs.is_empty() {
-                    self.baskets = Rc::new(
+                    self.baskets = Arc::new(
                         baskets
                             .take_objs()
                             .into_iter()
@@ -231,7 +231,7 @@ impl Unmarshaler for TBranch {
             {
                 let mut baskets = r.read_object_into::<ReaderObjArray>()?;
                 if !baskets.objs.is_empty() {
-                    self.baskets = Rc::new(
+                    self.baskets = Arc::new(
                         baskets
                             .take_objs()
                             .into_iter()
