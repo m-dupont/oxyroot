@@ -232,6 +232,11 @@ oxyroot can write branches containing:
 #![deny(unused_must_use)]
 // #![deny(unused_imports)]
 
+// Ban `unwrap()` (and `unwrap`/`expect` inside fallible functions) in production
+// library code. Gated on `not(test)` so unit tests, integration tests and
+// examples keep using `.unwrap()` freely; the `lib` target compiled by
+// `cargo clippy --all-targets` is what gets linted.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::unwrap_in_result))]
 // Show which crate feature enables conditionally compiled APIs in documentation.
 #![cfg_attr(doc_cfg, feature(doc_cfg))]
 
