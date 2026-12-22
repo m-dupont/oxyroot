@@ -14,9 +14,21 @@ fn main() -> oxyroot::Result<()> {
     // Print branch names, C++ types, and oxyroot Rust interpretations.
     tree.show();
 
-    let ones: Vec<i32> = tree.branch("one").unwrap().as_iter::<i32>()?.collect();
-    let twos: Vec<f32> = tree.branch("two").unwrap().as_iter::<f32>()?.collect();
-    let threes: Vec<String> = tree.branch("three").unwrap().as_iter::<String>()?.collect();
+    let ones: Vec<i32> = tree
+        .branch("one")
+        .unwrap()
+        .as_iter::<i32>()?
+        .collect::<oxyroot::Result<Vec<_>>>()?;
+    let twos: Vec<f32> = tree
+        .branch("two")
+        .unwrap()
+        .as_iter::<f32>()?
+        .collect::<oxyroot::Result<Vec<_>>>()?;
+    let threes: Vec<String> = tree
+        .branch("three")
+        .unwrap()
+        .as_iter::<String>()?
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     for ((o, t), s) in ones.iter().zip(twos.iter()).zip(threes.iter()) {
         println!("one={o}, two={t}, three={s:?}");

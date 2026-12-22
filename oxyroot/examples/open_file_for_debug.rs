@@ -32,7 +32,7 @@ fn main() -> anyhow::Result<()> {
     let tree = RootFile::open(file).unwrap().get_tree("tree")?;
     // let mut Photon_E = tree.branch("branch1.").unwrap().as_iter::<String>()?;
 
-    let v = MyDetectorData::from_tree(&tree)?.collect::<Vec<_>>();
+    let v = MyDetectorData::from_tree(&tree)?.collect::<oxyroot::Result<Vec<_>>>()?;
     println!("{:?}", v.len());
     println!("{:?}", v);
 

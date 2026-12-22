@@ -101,7 +101,7 @@ where
         branch
             .as_iter::<T>()
             .unwrap()
-            .map(|x| Box::new(x) as Box<dyn Dumpable>),
+            .map(|x| Box::new(x.unwrap()) as Box<dyn Dumpable>),
     );
     bo
 }

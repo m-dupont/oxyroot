@@ -25,7 +25,7 @@ fn main() {
         .unwrap()
         .as_iter::<Vec<i32>>()
         .unwrap();
-    let v = photon_e.collect::<Vec<_>>();
+    let v = photon_e.collect::<oxyroot::Result<Vec<_>>>().unwrap();
     println!("{:?}", v.len());
     println!("{:?}", v);
     // assert_eq!(photon_e.count(), 2421);

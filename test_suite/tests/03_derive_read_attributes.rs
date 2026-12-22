@@ -42,7 +42,7 @@ fn test_a_i32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in RTest::from_tree(&tree)?.zip(gent_it()) {
-        t.eq_wtest(&tt);
+        t?.eq_wtest(&tt);
     }
     Ok(())
 }
@@ -93,7 +93,7 @@ fn test_local_prefix_i32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in RTest::from_tree(&tree)?.zip(gent_it()) {
-        t.eq_wtest(&tt);
+        t?.eq_wtest(&tt);
     }
     Ok(())
 }
@@ -143,7 +143,7 @@ fn test_global_prefix_i32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in RTest::from_tree(&tree)?.zip(gent_it()) {
-        t.eq_wtest(&tt);
+        t?.eq_wtest(&tt);
     }
     Ok(())
 }
@@ -198,7 +198,7 @@ fn test_global_prefix_absolute_name_i32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in RTest::from_tree(&tree)?.zip(gent_it()) {
-        t.eq_wtest(&tt);
+        t?.eq_wtest(&tt);
     }
     Ok(())
 }

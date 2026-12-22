@@ -89,7 +89,7 @@ fn open_simple_root() -> Result<()> {
         .branch("one")
         .unwrap()
         .as_iter::<i32>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(one, [1, 2, 3, 4]);
 
@@ -97,7 +97,7 @@ fn open_simple_root() -> Result<()> {
         .branch("two")
         .unwrap()
         .as_iter::<f32>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(two, [1.1, 2.2, 3.3, 4.4]);
 
@@ -111,7 +111,7 @@ fn open_simple_root() -> Result<()> {
         .branch("three")
         .unwrap()
         .as_iter::<String>()?
-        .collect::<Vec<_>>();
+        .collect::<oxyroot::Result<Vec<_>>>()?;
 
     assert_eq!(three, ["uno", "dos", "tres", "quatro"]);
 

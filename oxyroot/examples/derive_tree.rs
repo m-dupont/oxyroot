@@ -51,7 +51,8 @@ fn main() -> oxyroot::Result<()> {
         let tree = file.get_tree("particles")?;
         tree.show();
 
-        let read_back: Vec<ParticleView> = ParticleView::from_tree(&tree)?.collect();
+        let read_back: Vec<ParticleView> =
+            ParticleView::from_tree(&tree)?.collect::<oxyroot::Result<Vec<_>>>()?;
         assert_eq!(read_back.len(), 2);
         assert_eq!(read_back[0].pdg_code, 11);
         assert_eq!(read_back[1].pdg_code, -13);

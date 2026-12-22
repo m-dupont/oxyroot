@@ -45,7 +45,7 @@ fn main() -> oxyroot::Result<()> {
             .unwrap()
             .as_iter::<i32>()
             .unwrap()
-            .collect();
+            .collect::<oxyroot::Result<Vec<_>>>()?;
         assert_eq!(ids.len(), 10);
         println!("first id = {}", ids[0]);
     }

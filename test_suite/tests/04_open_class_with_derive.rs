@@ -12,6 +12,7 @@ fn t04_01_read_tree_points() -> anyhow::Result<()> {
 
     let tree = RootFile::open(file)?.get_tree("myTree")?;
     for (i, p) in Points::from_tree(&tree)?.enumerate() {
+        let p = p?;
         assert_eq!(p.x, i as i32);
         assert_eq!(p.y, (i * i) as i32);
     }
@@ -31,6 +32,7 @@ fn t04_02_write_tree_points_prefix() -> anyhow::Result<()> {
 
     let tree = RootFile::open(file)?.get_tree("myTree")?;
     for (i, p) in Points::from_tree(&tree)?.enumerate() {
+        let p = p?;
         assert_eq!(p.x, i as i32);
         assert_eq!(p.y, (i * i) as i32);
     }
@@ -49,6 +51,7 @@ fn t04_03_write_tree_pointsvector() -> anyhow::Result<()> {
 
     let tree = RootFile::open(file)?.get_tree("myTree")?;
     for (i, p) in Points::from_tree(&tree)?.enumerate() {
+        let p = p?;
         let xx = vec![i as i32; i];
         let yy: Vec<_> = (0..i as i32).collect();
         assert_eq!(p.x, xx);
@@ -75,6 +78,7 @@ fn t04_04_write_twopoints() -> anyhow::Result<()> {
 
     let tree = RootFile::open(file)?.get_tree("myTree")?;
     for (i, p) in TwoPoints::from_tree(&tree)?.enumerate() {
+        let p = p?;
         assert_eq!(p.p1.x, i as i32);
         assert_eq!(p.p2.y, (i * i) as i32);
     }
@@ -99,6 +103,7 @@ fn t04_04_write_twopoints_slicable_uneeded_noerror() -> anyhow::Result<()> {
 
     let tree = RootFile::open(file)?.get_tree("myTree")?;
     for (i, p) in TwoPoints::from_tree(&tree)?.enumerate() {
+        let p = p?;
         assert_eq!(p.p1.x, i as i32);
         assert_eq!(p.p2.y, (i * i) as i32);
     }
@@ -125,7 +130,7 @@ fn t04_05_write_severalpoints() -> anyhow::Result<()> {
     let tree = RootFile::open(file)?.get_tree("myTree")?;
 
     for p in SeveralPoints::from_tree(&tree)? {
-        for (i, pp) in p.points.iter().enumerate() {
+        for (i, pp) in p?.points.iter().enumerate() {
             assert_eq!(pp.x, i as i32);
             assert_eq!(pp.y, (i * i) as i32);
         }

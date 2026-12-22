@@ -30,7 +30,7 @@ fn test_a_i32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in Test::from_tree(&tree)?.zip(gent_it()) {
-        assert_eq!(t, tt);
+        assert_eq!(t?, tt);
     }
     Ok(())
 }
@@ -65,7 +65,7 @@ fn test_a_i32_b_i16() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in Test::from_tree(&tree)?.zip(gent_it()) {
-        assert_eq!(t, tt);
+        assert_eq!(t?, tt);
     }
     Ok(())
 }
@@ -101,7 +101,7 @@ fn test_a_i32_b_i16_c_veci32() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in Test::from_tree(&tree)?.zip(gent_it()) {
-        assert_eq!(t, tt);
+        assert_eq!(t?, tt);
     }
     Ok(())
 }
@@ -142,7 +142,7 @@ fn test_a_i32_b_i16_c_veci32_d_string() -> anyhow::Result<()> {
     let file = out_file;
     let tree = RootFile::open(file)?.get_tree("tree")?;
     for (t, tt) in Test::from_tree(&tree)?.zip(gent_it()) {
-        assert_eq!(t, tt);
+        assert_eq!(t?, tt);
     }
     Ok(())
 }

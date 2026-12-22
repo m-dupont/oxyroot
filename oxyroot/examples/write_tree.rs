@@ -28,13 +28,21 @@ fn main() -> oxyroot::Result<()> {
         let tree = file.get_tree("events")?;
         tree.show();
 
-        let ids: Vec<i32> = tree.branch("id").unwrap().as_iter::<i32>()?.collect();
-        let tags: Vec<String> = tree.branch("tag").unwrap().as_iter::<String>()?.collect();
+        let ids: Vec<i32> = tree
+            .branch("id")
+            .unwrap()
+            .as_iter::<i32>()?
+            .collect::<oxyroot::Result<Vec<_>>>()?;
+        let tags: Vec<String> = tree
+            .branch("tag")
+            .unwrap()
+            .as_iter::<String>()?
+            .collect::<oxyroot::Result<Vec<_>>>()?;
         let hits: Vec<Vec<i32>> = tree
             .branch("hits")
             .unwrap()
             .as_iter::<Vec<i32>>()?
-            .collect();
+            .collect::<oxyroot::Result<Vec<_>>>()?;
 
         assert_eq!(ids, vec![0, 1, 2, 3, 4]);
         assert_eq!(tags, vec!["evt_0", "evt_1", "evt_2", "evt_3", "evt_4"]);

@@ -29,8 +29,8 @@ fn test_a_i32() -> anyhow::Result<()> {
     let tree = RootFile::open(file)?.get_tree("tree")?;
     let it_a = tree.branch("a").unwrap().as_iter::<i32>()?;
     for (t, a) in Test::from_tree(&tree)?.zip(it_a) {
-        let tt = Test { a };
-        assert_eq!(t, tt);
+        let tt = Test { a: a? };
+        assert_eq!(t?, tt);
     }
     Ok(())
 }
@@ -62,9 +62,12 @@ fn test_a_i32_b_i16() -> anyhow::Result<()> {
     let tree = RootFile::open(file)?.get_tree("tree")?;
     let it_a = tree.branch("a").unwrap().as_iter::<i32>()?;
     let it_b = tree.branch("b").unwrap().as_iter::<i16>()?;
-    let it = it_a.zip(it_b).map(|(a, b)| Test { a, b });
+    let it = it_a.zip(it_b).map(|(a, b)| Test {
+        a: a.unwrap(),
+        b: b.unwrap(),
+    });
     for (tr, tc) in Test::from_tree(&tree)?.zip(it) {
-        assert_eq!(tr, tc);
+        assert_eq!(tr?, tc);
     }
     Ok(())
 }
@@ -98,9 +101,13 @@ fn test_a_i32_b_i16_c_veci32() -> anyhow::Result<()> {
     let it_a = tree.branch("a").unwrap().as_iter::<i32>()?;
     let it_b = tree.branch("b").unwrap().as_iter::<i16>()?;
     let it_c = tree.branch("c").unwrap().as_iter::<Vec<i32>>()?;
-    let it = it_a.zip(it_b).zip(it_c).map(|((a, b), c)| Test { a, b, c });
+    let it = it_a.zip(it_b).zip(it_c).map(|((a, b), c)| Test {
+        a: a.unwrap(),
+        b: b.unwrap(),
+        c: c.unwrap(),
+    });
     for (tr, tc) in Test::from_tree(&tree)?.zip(it) {
-        assert_eq!(tr, tc);
+        assert_eq!(tr?, tc);
     }
     Ok(())
 }
@@ -143,9 +150,14 @@ fn test_a_i32_b_i16_c_veci32_d_string() -> anyhow::Result<()> {
         .zip(it_b)
         .zip(it_c)
         .zip(it_d)
-        .map(|(((a, b), c), d)| Test { a, b, c, d });
+        .map(|(((a, b), c), d)| Test {
+            a: a.unwrap(),
+            b: b.unwrap(),
+            c: c.unwrap(),
+            d: d.unwrap(),
+        });
     for (tr, tc) in Test::from_tree(&tree)?.zip(it) {
-        assert_eq!(tr, tc);
+        assert_eq!(tr?, tc);
     }
     Ok(())
 }

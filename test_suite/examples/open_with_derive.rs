@@ -19,7 +19,7 @@ fn main() -> anyhow::Result<()> {
     let tree = RootFile::open(file).unwrap().get_tree("myTree")?;
     // let mut Photon_E = tree.branch("branch1.").unwrap().as_iter::<String>()?;
 
-    let v = TwoPoints::from_tree(&tree)?.collect::<Vec<_>>();
+    let v = TwoPoints::from_tree(&tree)?.collect::<oxyroot::Result<Vec<_>>>()?;
     println!("{:?}", v.len());
     for (i, vv) in v.iter().enumerate() {
         // Fields are read here so the compiler sees them as used (the derive
