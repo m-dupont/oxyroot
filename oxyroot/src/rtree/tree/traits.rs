@@ -249,6 +249,14 @@ where
     /// `#[derive(WriteToTree)]` macro generates its own per-field
     /// `to_branch_tree` implementation instead, calling this path only for
     /// primitive field types (which `new_branch` keeps unsplit).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidName`](crate::Error::InvalidName) when no branch
+    /// name is supplied. The whole-struct entry point
+    /// [`WriteToTree::to_tree`] passes `None`, so a caller that reaches this
+    /// blanket implementation through `to_tree` (i.e. a type that does not
+    /// `#[derive(WriteToTree)]`) gets an error instead of a panic.
     fn to_branch_tree<'a>(
         it: impl IntoIterator<Item = T, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
@@ -257,7 +265,12 @@ where
     where
         Self: Sized + 'a,
     {
-        tree.new_branch(branch_name.unwrap(), it);
+        let Some(branch_name) = branch_name else {
+            return Err(crate::Error::InvalidName(
+                "WriteToTree::to_branch_tree requires a branch name".to_string(),
+            ));
+        };
+        tree.new_branch(branch_name, it);
         Ok(())
     }
 }
