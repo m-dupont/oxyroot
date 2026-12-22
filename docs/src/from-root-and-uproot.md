@@ -53,7 +53,11 @@ pts = f["events"]["pt"].array(library="np")
 # use oxyroot::RootFile;
 let mut f = RootFile::open("data.root")?;
 let tree = f.get_tree("events")?;
-let pts: Vec<f64> = tree.branch("pt").unwrap().as_iter::<f64>()?.collect();
+let pts: Vec<f64> = tree
+    .branch("pt")
+    .unwrap()
+    .as_iter::<f64>()?
+    .collect::<oxyroot::Result<_>>()?;
 # Ok::<(), oxyroot::Error>(())
 ```
 

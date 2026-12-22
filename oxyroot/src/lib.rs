@@ -39,7 +39,7 @@ use oxyroot::RootFile;
 let s = "examples/from_uproot/data/simple.root";
 let tree = RootFile::open(s).expect("Can not open file").get_tree("tree").unwrap();
 let one = tree.branch("one").unwrap().as_iter::<i32>().expect("wrong type");
-one.for_each(|v| println!("v = {v}"));
+one.for_each(|v| println!("v = {}", v.unwrap()));
 ```
 
 # Example: Read custom struct from branches
@@ -53,7 +53,7 @@ struct MyStruct {
      s: String,  // will be read from branch "s" as String
 }
 let tree = RootFile::open("in.root").unwrap().get_tree("tree").unwrap();
-MyStruct::from_tree(&tree).unwrap().for_each(|m: MyStruct| { /* do something with m */ });
+MyStruct::from_tree(&tree).unwrap().for_each(|m| { let _m: MyStruct = m.unwrap(); });
 ```
 
 More information and examples here: [`ReadFromTree`].
@@ -144,7 +144,7 @@ let s = "tests/stl_containers/stl_containers.root";
 let tree = RootFile::open(s).expect("Can not open file").get_tree("tree").unwrap();
 let vector_int32 = tree.branch("vector_int32")
                    .unwrap().as_iter::<Vec<i32>>().expect("wrong type")
-                   .collect::<Vec<_>>();
+                   .collect::<oxyroot::Result<Vec<_>>>().unwrap();
 assert_eq!(
     vector_int32,
     [

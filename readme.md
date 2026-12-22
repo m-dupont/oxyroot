@@ -65,16 +65,22 @@ file.close().unwrap();
 // Read
 let mut file = RootFile::open("/tmp/simple.root").unwrap();
 let tree = file.get_tree("mytree").unwrap();
-let vals: Vec<i32> = tree.branch("it").unwrap().as_iter::<i32>().unwrap().collect();
+let vals: Vec<i32> = tree
+    .branch("it")
+    .unwrap()
+    .as_iter::<i32>()
+    .unwrap()
+    .collect::<oxyroot::Result<Vec<_>>>()
+    .unwrap();
 assert_eq!(vals.len(), 15);
 ```
 
-For fallible iteration that propagates basket I/O, decompression, and decode errors instead of panicking, use `Branch::try_as_iter::<T>()` (checked type) or `Branch::try_as_iter_unchecked::<T>()` (unchecked type), both yielding `Result<T>` per entry:
+Both `Branch::as_iter::<T>()` (checked type) and `Branch::as_iter_unchecked::<T>()` (unchecked type) are fallible by default and yield `Result<T>` per entry so basket I/O, decompression, and decode errors propagate instead of panicking:
 
 ```rust,no_run
 # let tree: oxyroot::ReaderTree = todo!();
 let mut values: Vec<oxyroot::Result<f64>> = Vec::new();
-for result in tree.branch("pt").unwrap().try_as_iter::<f64>().unwrap() {
+for result in tree.branch("pt").unwrap().as_iter::<f64>().unwrap() {
     values.push(result);
 }
 ```
@@ -112,7 +118,7 @@ See [`oxyroot/examples/derive_tree.rs`](oxyroot/examples/derive_tree.rs) and [`o
 |---|---|---|---|
 | Open file | `TFile::Open("f.root")` | `uproot.open("f.root")` | `RootFile::open("f.root")?` |
 | Open from bytes / reader | `TMemFile` | `uproot.open(io.BytesIO(buf))` | `RootFile::from_bytes(buf)?` / `RootFile::from_reader(r)?` |
-| Read `TTree` branch | `t->SetBranchAddress(...)` | `f["tree"]["x"].array()` | `tree.branch("x").unwrap().as_iter::<f64>()?` / `.try_as_iter::<f64>()?` (fallible) |
+| Read `TTree` branch | `t->SetBranchAddress(...)` | `f["tree"]["x"].array()` | `tree.branch("x").unwrap().as_iter::<f64>()?` (yields `Result<f64>`) |
 | Read `TH1D` | `f->Get<TH1D>("h")` | `f["h"]` | `file.get_th1d("h")?` or `file.get::<TH1D>("h")?` |
 | Interior bins | `h->GetBinContent(1..=N)` (1-based) | `h.values()` (0-based) | `h.values()` / `h.bin_content(0..N)` (0-based) |
 | Underflow / overflow | `GetBinContent(0)` / `GetBinContent(N+1)` | `h.values(flow=True)` | `h.underflow()` / `h.overflow()` / `h.values_with_flow()` |

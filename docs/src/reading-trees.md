@@ -36,8 +36,16 @@ let mut file = RootFile::from_reader(Cursor::new(bytes))?;
 
 ```rust,no_run
 # let tree: oxyroot::ReaderTree = todo!();
-let ones: Vec<i32> = tree.branch("one").unwrap().as_iter::<i32>()?.collect();
-let threes: Vec<String> = tree.branch("three").unwrap().as_iter::<String>()?.collect();
+let ones: Vec<i32> = tree
+    .branch("one")
+    .unwrap()
+    .as_iter::<i32>()?
+    .collect::<oxyroot::Result<Vec<_>>>()?;
+let threes: Vec<String> = tree
+    .branch("three")
+    .unwrap()
+    .as_iter::<String>()?
+    .collect::<oxyroot::Result<Vec<_>>>()?;
 # Ok::<(), oxyroot::Error>(())
 ```
 
@@ -58,18 +66,20 @@ For variable-length C arrays (`T*`) whose length is stored in another counter br
 
 ```rust,no_run
 # let tree: oxyroot::ReaderTree = todo!();
-let pts: Vec<oxyroot::Slice<f32>> = tree.branch("Muon_pt").unwrap().as_iter()?.collect();
+let pts: Vec<oxyroot::Slice<f32>> = tree
+    .branch("Muon_pt")
+    .unwrap()
+    .as_iter()?
+    .collect::<oxyroot::Result<Vec<_>>>()?;
 # Ok::<(), oxyroot::Error>(())
 ```
 
 ### Fallible Iteration (No Panics)
 
-`Branch::as_iter` and `Branch::as_iter_unchecked` check (or skip) the C++ type upfront, then **panic** if a corrupt basket, decompression error, or decode failure occurs during iteration. For fallible iteration that propagates errors as `Err(...)` instead:
+Both branch iterators propagate basket I/O, decompression, and unmarshaling errors as `Err(...)` instead of panicking:
 
-- **`Branch::try_as_iter::<T>()`** — checks type compatibility and yields `oxyroot::Result<T>` per entry.
-- **`Branch::try_as_iter_unchecked::<T>()`** — skips the type check and yields `oxyroot::Result<T>` per entry.
-
-Both propagate basket I/O, decompression, and unmarshaling errors as `Err(...)` rather than panicking:
+- **`Branch::as_iter::<T>()`** — checks type compatibility upfront (returning `Err(Error::TypeMismatch { .. })` on mismatch) and yields `oxyroot::Result<T>` per entry.
+- **`Branch::as_iter_unchecked::<T>()`** — skips the upfront type check and yields `oxyroot::Result<T>` per entry directly.
 
 ```rust,no_run
 use oxyroot::RootFile;
@@ -77,7 +87,7 @@ use oxyroot::RootFile;
 fn main() -> oxyroot::Result<()> {
     let mut file = RootFile::open("events.root")?;
     let tree = file.get_tree("events")?;
-    for value in tree.branch("pt").unwrap().try_as_iter::<f64>()? {
+    for value in tree.branch("pt").unwrap().as_iter::<f64>()? {
         let pt = value?;
         println!("{pt}");
     }
@@ -107,6 +117,7 @@ struct Event {
 let mut file = RootFile::open("HZZ.root")?;
 let tree = file.get_tree("events")?;
 for event in Event::from_tree(&tree)? {
+    let event = event?;
     println!("n_jet={}, pts={:?}", event.n_jet, event.pt.inner());
 }
 # Ok::<(), oxyroot::Error>(())

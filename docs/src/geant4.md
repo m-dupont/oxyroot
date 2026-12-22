@@ -62,10 +62,10 @@ use oxyroot::RootFile;
 let mut file = RootFile::open("col_wise.root")?;
 let tree = file.get_tree("nt_multi")?;
 
-let i_vals: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
-let d_vals: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect();
-let s_vals: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect();
-let vec_i: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
+let i_vals: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
+let d_vals: Vec<f64> = tree.branch("d").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
+let s_vals: Vec<String> = tree.branch("s").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
+let vec_i: Vec<Vec<i32>> = tree.branch("vi").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
 
 // Geant4 writes std::vector<std::string> columns as '\n'-joined strings
 let vec_s: Vec<Vec<String>> = tree
@@ -73,13 +73,14 @@ let vec_s: Vec<Vec<String>> = tree
     .unwrap()
     .as_iter::<String>()?
     .map(|joined| {
-        if joined.is_empty() {
+        let joined = joined?;
+        Ok(if joined.is_empty() {
             Vec::new()
         } else {
             joined.split('\n').map(str::to_owned).collect()
-        }
+        })
     })
-    .collect();
+    .collect::<oxyroot::Result<_>>()?;
 # let _ = (i_vals, d_vals, s_vals, vec_i, vec_s);
 # Ok::<(), oxyroot::Error>(())
 ```
@@ -145,10 +146,10 @@ let mut file = RootFile::open("row_wise.root")?;
 let tree = file.get_tree("rw_nt")?;
 
 // Struct-based reading (requires `features = ["derive"]`)
-let rows: Vec<Row> = Row::from_tree(&tree)?.collect();
+let rows: Vec<Row> = Row::from_tree(&tree)?.collect::<oxyroot::Result<_>>()?;
 
 // Or column-by-column directly
-let vi_slices: Vec<Slice<i32>> = tree.branch("vi").unwrap().as_iter()?.collect();
+let vi_slices: Vec<Slice<i32>> = tree.branch("vi").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
 # let _ = (rows, vi_slices);
 # Ok::<(), oxyroot::Error>(())
 ```
@@ -197,7 +198,7 @@ let hist = file.get_th1d("histos/h_sub")?;
 println!("entries={}, values={:?}", hist.entries(), hist.values());
 
 let tree = file.get_tree("ntuples/nt_sub")?;
-let col_i: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect();
+let col_i: Vec<i32> = tree.branch("i").unwrap().as_iter()?.collect::<oxyroot::Result<_>>()?;
 # let _ = col_i;
 # Ok::<(), oxyroot::Error>(())
 ```
