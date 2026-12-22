@@ -36,6 +36,10 @@ use std::sync::LazyLock;
 ///   fixed shape, so a variable-length last dimension is never silently
 ///   parsed as fixed.
 pub fn leaf_dim(s: &str) -> Option<Vec<i32>> {
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "compile-time constant regex literal")
+    )]
     static RE_FIXED_DIM_GROUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([1-9][0-9]*)\]").expect("valid static regex"));
 

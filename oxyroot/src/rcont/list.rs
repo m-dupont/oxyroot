@@ -74,6 +74,13 @@ impl ReaderList {
     ///
     /// Panics when `i` is out of bounds or the item at `i` is not a `T`;
     /// use [`get`](#method.get) for the non-panicking variant.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "legacy panicking wrapper for ReaderList::at"
+        )
+    )]
     pub fn at<T: 'static>(&self, i: usize) -> &T {
         self.get(i)
             .expect("ReaderList::at: index out of bounds or item is not the requested type")

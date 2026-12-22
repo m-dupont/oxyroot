@@ -7,6 +7,19 @@ pub enum ReadFromTreeResult<T> {
 }
 
 impl<T> ReadFromTreeResult<T> {
+    /// Extract the single value from [`ReadFromTreeResult::OneValue`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if this result holds a [`ReadFromTreeResult::Slice`] variant.
+    /// Use [`try_unwrap`](#method.try_unwrap) for fallible extraction.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "legacy panicking wrapper for ReadFromTreeResult::unwrap"
+        )
+    )]
     pub fn unwrap(self) -> T {
         match self {
             ReadFromTreeResult::OneValue(v) => v,
@@ -16,6 +29,19 @@ impl<T> ReadFromTreeResult<T> {
         }
     }
 
+    /// Extract the slice from [`ReadFromTreeResult::Slice`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if this result holds a [`ReadFromTreeResult::OneValue`] variant.
+    /// Use [`try_unwrap_slice`](#method.try_unwrap_slice) for fallible extraction.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "legacy panicking wrapper for ReadFromTreeResult::unwrap_slice"
+        )
+    )]
     pub fn unwrap_slice(self) -> Slice<T> {
         match self {
             ReadFromTreeResult::OneValue(_v) => panic!("should not be here "),
@@ -55,6 +81,14 @@ impl<T> ReadFromTreeResult<T> {
 /// structs with named fields, with branch mapping customizable via `#[oxyroot(...)]`
 /// attributes (`rename`, `branch_prefix`, `absolute_name`, `slicable`).
 pub trait ReadFromTree<'a> {
+    /// Stream all entries of the `branch_name` column from `tree`, wrapping each
+    /// entry in a [`ReadFromTreeResult::OneValue`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if reading, decompressing, or unmarshaling an entry fails during
+    /// iteration (for example on a corrupted basket or missing file reader). Use
+    /// [`ReadFromTree::try_from_branch_tree`] for fallible iteration.
     fn from_branch_tree(
         tree: &'a crate::ReaderTree,
         branch_name: BranchName,
@@ -62,6 +96,14 @@ pub trait ReadFromTree<'a> {
     where
         Self: Sized;
 
+    /// Stream all entries of the `branch_name` column from `tree`, wrapping each
+    /// entry in a [`ReadFromTreeResult::OneValue`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if reading, decompressing, or unmarshaling an entry fails during
+    /// iteration (for example on a corrupted basket or missing file reader). Use
+    /// [`ReadFromTree::try_from_branch_tree_sliced`] for fallible iteration.
     fn from_branch_tree_sliced(
         tree: &'a crate::ReaderTree,
         branch_name: BranchName,
@@ -120,6 +162,13 @@ pub trait ReadFromTree<'a> {
     ///
     /// Panics if reading, decompressing, or unmarshaling an entry fails during
     /// iteration. Use [`ReadFromTree::try_from_tree`] for fallible iteration.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "legacy panicking wrapper for ReadFromTree::from_tree"
+        )
+    )]
     fn from_tree(tree: &'a crate::ReaderTree) -> crate::Result<impl Iterator<Item = Self>>
     where
         Self: Sized,
@@ -159,6 +208,13 @@ impl<'a, T> ReadFromTree<'a> for T
 where
     T: UnmarshalerInto<Item = T> + 'a,
 {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "legacy panicking wrapper for ReadFromTree::from_branch_tree"
+        )
+    )]
     fn from_branch_tree(
         tree: &'a crate::ReaderTree,
         branch_name: BranchName,
@@ -171,6 +227,13 @@ where
     }
 
     /// this implementation exists to satisfy the compiler whcih need a concrete return type.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "legacy panicking wrapper for ReadFromTree::from_branch_tree_sliced"
+        )
+    )]
     fn from_branch_tree_sliced(
         tree: &'a ReaderTree,
         branch_name: BranchName,

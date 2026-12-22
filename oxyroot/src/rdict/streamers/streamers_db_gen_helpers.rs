@@ -36,6 +36,13 @@ impl ElementStrings {
         self.fSize
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "build_streamer is invoked by generated streamer DB code with validated metadata"
+        )
+    )]
     pub(crate) fn build_streamer(&self, mut streamer_element: StreamerElement) -> Streamer {
         match self.etype() {
             Enum::Named(named) => match named {

@@ -478,6 +478,13 @@ impl Branch {
     /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
     /// (for example on a corrupted basket or missing file reader). Use
     /// [`Branch::try_as_iter`] for fallible iteration.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "legacy panicking wrapper for Branch::try_as_iter"
+        )
+    )]
     pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = T> + 'a>
     where
         T: UnmarshalerInto<Item = T> + 'a,
@@ -497,6 +504,13 @@ impl Branch {
     /// Panics if reading, decompressing, or unmarshaling an entry fails during iteration
     /// (for example on a type mismatch, corrupted basket, or missing file reader). Use
     /// [`Branch::try_as_iter_unchecked`] for fallible iteration.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "legacy panicking wrapper for Branch::try_as_iter_unchecked"
+        )
+    )]
     pub fn as_iter_unchecked<'a, T>(&'a self) -> impl Iterator<Item = T> + 'a
     where
         T: UnmarshalerInto<Item = T> + 'a,

@@ -54,6 +54,13 @@ impl DbStreamer {
 pub static DBSTREAMER: LazyLock<DbStreamer> = LazyLock::new(|| {
     let mut db = DbStreamer::new();
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "built-in generated streamer DB initialization is infallible"
+        )
+    )]
     populate_db(&mut db).expect("built-in streamer DB must be valid");
     crate::rhist::streamers::populate_hist_streamers(&mut db);
 

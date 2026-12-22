@@ -11,5 +11,9 @@ use regex::Regex;
 
 pub(crate) fn vector_type_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
+    #[cfg_attr(
+        not(test),
+        expect(clippy::expect_used, reason = "compile-time constant regex literal")
+    )]
     RE.get_or_init(|| Regex::new(r"vector<([A-Za-z_0123456789 ]+)>").expect("valid static regex"))
 }

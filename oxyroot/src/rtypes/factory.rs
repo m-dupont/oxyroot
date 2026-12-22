@@ -122,6 +122,13 @@ impl<'a> Factory<'a> {
         }
     }
 
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "duplicate factory key is an invariant violation"
+        )
+    )]
     pub(crate) fn add(&mut self, s: &'a str, f: FactoryBuilderValue) {
         trace!("FACTORY: add: {}", s);
         let ret = self.map.insert(s, f);

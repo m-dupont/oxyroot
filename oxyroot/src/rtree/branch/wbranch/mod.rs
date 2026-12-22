@@ -66,6 +66,13 @@ where
 struct NeverMarshalerIter;
 
 impl MarshalerIter for NeverMarshalerIter {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "never-called placeholder iterator for split child branch"
+        )
+    )]
     fn marshal_next(
         &mut self,
         _w: &mut WBuffer,
@@ -512,7 +519,9 @@ impl<'a> WBranch<'a> {
         };
         if self.branch.tbranch().entry_offset_len == 0 {
             let nev_size = self.basket.as_ref().map(|b| b.basket.nev_size).unwrap_or(0);
-            if n > nev_size && let Some(b) = self.basket.as_mut() {
+            if n > nev_size
+                && let Some(b) = self.basket.as_mut()
+            {
                 b.basket.nev_size = n;
             }
         }

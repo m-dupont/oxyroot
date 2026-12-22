@@ -17,6 +17,13 @@ use std::fmt::Debug;
 struct NeverSplitFieldIter;
 
 impl SplitFieldIter for NeverSplitFieldIter {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::panic,
+            reason = "never-called placeholder iterator for split parent branch"
+        )
+    )]
     fn fill_next(
         &mut self,
         _split: &WSplitBranch<'_>,

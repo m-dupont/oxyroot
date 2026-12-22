@@ -325,9 +325,17 @@ impl TBranch {
             if let Some(leave) = self.leaves.first() {
                 trace!("leave = {:?}", leave);
 
+                #[cfg_attr(
+                    not(test),
+                    expect(clippy::expect_used, reason = "compile-time constant regex literal")
+                )]
                 static RE_TITLE_HAS_DIMS: LazyLock<Regex> = LazyLock::new(|| {
                     Regex::new(r"^([^\[\]]*)(\[[^\[\]]+\])+").expect("valid static regex")
                 });
+                #[cfg_attr(
+                    not(test),
+                    expect(clippy::expect_used, reason = "compile-time constant regex literal")
+                )]
                 static RE_ITEM_DIM_PATTERN: LazyLock<Regex> =
                     LazyLock::new(|| Regex::new(r"\[([1-9][0-9]*)\]").expect("valid static regex"));
 

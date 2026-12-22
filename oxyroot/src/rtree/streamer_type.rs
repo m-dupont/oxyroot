@@ -4,6 +4,10 @@ use log::trace;
 use regex::Regex;
 use std::sync::LazyLock;
 
+#[cfg_attr(
+    not(test),
+    expect(clippy::expect_used, reason = "compile-time constant regex literal")
+)]
 static RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(\b([A-Za-z_0-9]+)(\s*::\s*[A-Za-z_][A-Za-z_0-9]*)*\b(\s*\*)*|<|>|,)")
         .expect("valid static regex")
