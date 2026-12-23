@@ -9,7 +9,7 @@ use crate::rtree::leaf::{Leaf, TLeaf};
 use crate::rtree::tree::WriterTree;
 use crate::rtree::wbasket::{BasketBytesWritten, WBasket};
 use crate::{Branch, Marshaler, Named, Object, RootFile, rvers};
-use log::trace;
+use log::{Level, log_enabled, trace};
 use std::fmt::Debug;
 mod split;
 
@@ -282,7 +282,22 @@ impl<'a> WBranch<'a> {
             .as_mut()
             .ok_or_else(|| crate::riofs::Error::Format("wbranch basket not initialized".into()))?;
 
-        let ident = format!("{}.a{}", self.branch.name(), self.branch.tbranch().entries);
+        // The per-entry log identifier is only consumed by the `trace!`
+        // below, which the `log` crate short-circuits BEFORE formatting when
+        // the Trace level is disabled. Build the identifier ONLY when Trace
+        // is actually enabled, so the hot write path performs ZERO
+        // `format!`/heap allocation per entry when tracing is off, while
+        // keeping the emitted trace line byte-identical when it is on.
+        let trace_enabled = log_enabled!(Level::Trace);
+        let ident = if trace_enabled {
+            Some(format!(
+                "{}.a{}",
+                self.branch.name(),
+                self.branch.tbranch().entries
+            ))
+        } else {
+            None
+        };
         let tbranch = self.branch.tbranch_mut();
 
         // Pull the next item through the leaf first (it may return None). The
@@ -309,7 +324,9 @@ impl<'a> WBranch<'a> {
                 }
 
                 let sz_new = basket.wbuf.len();
-                trace!(";WBranch.write.{ident}.sz_new:{:?}", sz_new);
+                if let Some(ident) = &ident {
+                    trace!(";WBranch.write.{ident}.sz_new:{:?}", sz_new);
+                }
 
                 if sz_new + n as usize >= tbranch.basket_size as usize {
                     self.flush(file)?;

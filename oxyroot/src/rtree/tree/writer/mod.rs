@@ -430,12 +430,20 @@ impl<'a> WriterTree<'a> {
                 f(StateCallBack::Before);
             }
             for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
-                // Read the branch name up front: the mutable borrow below
-                // lives for the whole `write` call (the `writer_mut` borrow
-                // of `b` must be released before the next iteration).
-                let name = b.branch().name().to_string();
-                for f in self.callbacks.iter_mut() {
-                    f(StateCallBack::Branch(name.clone()));
+                // The callback branch name is only consumed by registered
+                // callbacks: build it (a per-entry heap allocation) ONLY when
+                // at least one callback is registered, so the hot write path
+                // performs zero string allocation per branch when there are
+                // none (the common case). When callbacks ARE registered the
+                // name and its per-callback clone are unchanged.
+                if !self.callbacks.is_empty() {
+                    // Read the branch name up front: the mutable borrow below
+                    // lives for the whole `write` call (the `writer_mut` borrow
+                    // of `b` must be released before the next iteration).
+                    let name = b.branch().name().to_string();
+                    for f in self.callbacks.iter_mut() {
+                        f(StateCallBack::Branch(name.clone()));
+                    }
                 }
                 match b.writer_mut().write(self, file, seek_pdir)? {
                     None => *d = true,
