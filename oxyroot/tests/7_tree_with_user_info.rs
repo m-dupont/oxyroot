@@ -12,7 +12,9 @@ fn tree_with_user_info_with_map() -> Result<()> {
     let user_info = user_info.unwrap();
     assert_eq!(user_info.len(), 2);
 
-    let m = user_info.at::<oxyroot::rcont::TMap>(0);
+    let m = user_info
+        .get::<oxyroot::rcont::TMap>(0)
+        .expect("user_info item 0 is a TMap");
 
     let key = oxyroot::rcont::tmap::Key::String("key!".to_string());
     let value = m.get::<oxyroot::rbase::TObjString>(&key);
@@ -20,7 +22,9 @@ fn tree_with_user_info_with_map() -> Result<()> {
     let value = value.unwrap();
     assert_eq!(value.to_string(), "value!");
 
-    let s = user_info.at::<oxyroot::rbase::TObjString>(1);
+    let s = user_info
+        .get::<oxyroot::rbase::TObjString>(1)
+        .expect("user_info item 1 is a TObjString");
     assert_eq!(s.to_string(), "info!");
 
     Ok(())
