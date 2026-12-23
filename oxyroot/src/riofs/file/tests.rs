@@ -62,7 +62,7 @@ fn streamer_info_context_push_with_clone_does_not_panic() {
 /// an Err instead of panicking on `.expect("ERROR")`.
 #[test]
 fn root_file_reader_default_read_at_returns_error() {
-    let mut reader = RootFileReader::default();
+    let reader = RootFileReader::default();
     let err = reader.read_at(0, 4).unwrap_err();
     assert!(
         matches!(err, crate::Error::InvalidFileMode(_)),
@@ -76,7 +76,7 @@ fn root_file_reader_default_read_at_returns_error() {
 #[test]
 fn root_file_reader_clone_shares_fd() {
     // Path relative to the oxyroot crate directory (CWD for `cargo test -p oxyroot --lib`).
-    let mut reader =
+    let reader =
         RootFileReader::new("examples/from_uproot/data/simple.root").expect("open test file");
 
     // Sanity: a ROOT file starts with the magic bytes b"root".

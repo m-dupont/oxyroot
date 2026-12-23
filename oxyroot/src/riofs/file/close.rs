@@ -61,7 +61,7 @@ impl RootFile {
     }
 
     pub(crate) fn read_at(&self, start: u64, len: u64) -> Result<Vec<u8>> {
-        let mut reader = self.reader()?.clone();
+        let reader = self.reader()?.clone();
         reader.read_at(start, len)
     }
 

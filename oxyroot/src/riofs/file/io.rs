@@ -156,7 +156,7 @@ impl RootFileReader {
         }
     }
 
-    pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
+    pub(crate) fn read_at(&self, start: u64, len: u64) -> Result<Vec<u8>> {
         let reader = self
             .reader
             .as_ref()

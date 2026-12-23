@@ -567,7 +567,7 @@ fn read_single_basket_header(path: &std::path::Path, name: &str) -> (i32, i32, i
         name
     );
 
-    let mut reader = tb.reader().clone().expect("child branch reader");
+    let reader = tb.reader().clone().expect("child branch reader");
     let payload = reader
         .read_at(tb.basket_seek[0] as u64, tb.basket_bytes[0] as u64)
         .expect("read basket payload");
