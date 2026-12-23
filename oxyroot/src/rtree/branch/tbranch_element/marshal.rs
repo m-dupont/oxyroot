@@ -25,7 +25,7 @@ impl Unmarshaler for TBranchElement {
         r.read_object(&mut self.branch)?;
 
         if self.branch.write_basket as usize >= self.branch.max_baskets as usize {
-            return Err(crate::rbytes::Error::Misc(format!(
+            return Err(crate::rbytes::Error::Format(format!(
                 ";TBranchElement.unmarshal.{beg}: write_basket ({}) >= max_baskets ({})",
                 self.branch.write_basket, self.branch.max_baskets
             )));
@@ -85,13 +85,13 @@ impl Unmarshaler for TBranchElement {
 
             let _bcount1 = r.read_object_any_into()?;
             if _bcount1.is_some() {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     ";TBranchElement.unmarshal.{beg}: unexpected non-null fBranchCount object"
                 )));
             }
             let _bcount2 = r.read_object_any_into()?;
             if _bcount2.is_some() {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     ";TBranchElement.unmarshal.{beg}: unexpected non-null fBranchCount2 object"
                 )));
             }

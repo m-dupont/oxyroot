@@ -15,7 +15,7 @@ impl RootFile {
                 .subdirs
                 .iter()
                 .find(|d| d.dir().named().name() == seg)
-                .ok_or_else(|| Error::KeyNotInFile {
+                .ok_or_else(|| Error::KeyNotFound {
                     key: seg.clone(),
                     file: self.id.clone(),
                 })?;
@@ -31,7 +31,7 @@ impl RootFile {
                 .subdirs
                 .iter_mut()
                 .find(|d| d.dir().named().name() == seg)
-                .ok_or_else(|| Error::KeyNotInFile {
+                .ok_or_else(|| Error::KeyNotFound {
                     key: seg.clone(),
                     file: file_id.clone(),
                 })?;
@@ -69,7 +69,7 @@ impl RootFile {
                             obj_class: "TDirectoryFile".to_string(),
                         });
                     } else {
-                        return Err(Error::KeyNotInFile {
+                        return Err(Error::KeyNotFound {
                             key: seg.clone(),
                             file: file_id,
                         });
@@ -77,7 +77,7 @@ impl RootFile {
                 }
                 Ok(())
             }
-            RootFileInner::None => Err(Error::FileIsNotOpened),
+            RootFileInner::None => Err(Error::InvalidFileMode("file is not opened".to_string())),
         }
     }
 

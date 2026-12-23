@@ -262,7 +262,7 @@ impl Unmarshaler for ReaderTree {
             // tree.aliases
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null aliases is not supported".to_string(),
                 ));
             }
@@ -272,7 +272,7 @@ impl Unmarshaler for ReaderTree {
             //tree.indexValues
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null indexValues is not supported".to_string(),
                 ));
             }
@@ -282,7 +282,7 @@ impl Unmarshaler for ReaderTree {
             //tree.index
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null index is not supported".to_string(),
                 ));
             }
@@ -292,7 +292,7 @@ impl Unmarshaler for ReaderTree {
             //tree.treeindex
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null treeindex is not supported".to_string(),
                 ));
             }
@@ -300,7 +300,7 @@ impl Unmarshaler for ReaderTree {
             //tree.friends
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null friends is not supported".to_string(),
                 ));
             }
@@ -311,7 +311,7 @@ impl Unmarshaler for ReaderTree {
             let v = r.read_object_any_into()?;
             if let Some(v) = v {
                 let list = *v.downcast::<ReaderList>().map_err(|_| {
-                    crate::rbytes::Error::Misc(
+                    crate::rbytes::Error::Format(
                         "TTree::unmarshal: userInfo is not a TList".to_string(),
                     )
                 })?;
@@ -328,7 +328,7 @@ impl Unmarshaler for ReaderTree {
             //tree.branchRef
             let v = r.read_object_any_into()?;
             if v.is_some() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "TTree::unmarshal: non-null branchRef is not supported".to_string(),
                 ));
             }
@@ -364,8 +364,8 @@ mod tests {
         let mut r = crate::RBuffer::new(&buf, 0);
         let err = t.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -391,8 +391,8 @@ mod tests {
         let mut r = crate::RBuffer::new(&buf, 0);
         let err = t.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 }

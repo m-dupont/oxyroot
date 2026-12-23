@@ -2,7 +2,7 @@ use crate::Marshaler;
 use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
-use crate::rbytes::{self, Error::Misc};
+use crate::rbytes::{self, Error};
 use crate::rbytes::{RVersioner, Unmarshaler};
 use crate::rdict::streamers::db::ID;
 use crate::rdict::streamers::streamer_types;
@@ -116,7 +116,7 @@ impl Unmarshaler for StreamerElement {
         self.arr_dim = r.read_i32()?;
 
         if hdr.vers == 1 {
-            return Err(Misc(
+            return Err(Error::Format(
                 "TStreamerElement version 1 is not supported".to_string(),
             ));
         } else {

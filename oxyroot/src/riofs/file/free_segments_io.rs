@@ -16,10 +16,11 @@ impl RootFile {
             self.header.n_bytes_free as u64,
         )?;
         if buf.len() != self.header.n_bytes_free as usize {
-            return Err(Error::CantReadAmountOfBytesFromFile {
-                requested: self.header.n_bytes_free as usize,
-                read: buf.len(),
-            });
+            return Err(Error::Format(format!(
+                "cannot read amount of bytes from file: requested {}, read {}",
+                self.header.n_bytes_free,
+                buf.len()
+            )));
         }
 
         let mut r = RBuffer::new(&buf, 0);
@@ -45,11 +46,11 @@ impl RootFile {
 
     pub(crate) fn read_streamer_info(&mut self) -> Result<()> {
         if self.header.seek_info <= 0 || self.header.seek_info >= self.end() {
-            return Err(Error::InvalidPointerToStreamerInfo {
-                seek: self.header.seek_info,
-                min_allowed: 0,
-                max_allowed: self.end(),
-            });
+            return Err(Error::Format(format!(
+                "invalid pointer to streamer info: seek {}, allowed range (0, {})",
+                self.header.seek_info,
+                self.end()
+            )));
         }
 
         let buf = self.read_at(
@@ -58,10 +59,11 @@ impl RootFile {
         )?;
 
         if buf.len() != self.header.n_bytes_info as usize {
-            return Err(Error::CantReadAmountOfBytesFromFile {
-                requested: self.header.n_bytes_info as usize,
-                read: buf.len(),
-            });
+            return Err(Error::Format(format!(
+                "cannot read amount of bytes from file: requested {}, read {}",
+                self.header.n_bytes_info,
+                buf.len()
+            )));
         }
 
         let si_key = RBuffer::new(&buf, 0).read_object_into::<Key>()?;

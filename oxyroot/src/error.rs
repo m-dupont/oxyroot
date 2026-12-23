@@ -1,14 +1,16 @@
 /// Result type alias using [`Error`].
 pub type Result<T> = core::result::Result<T, Error>;
 
-/// Unified error type returned by public `oxyroot` APIs.
+/// Unified error type returned by `oxyroot` APIs.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum Error {
     /// Underlying I/O error.
     Io(std::io::Error),
-    /// Compression or decompression error (invalid level, unsupported codec, etc.).
-    Compression(crate::rcompress::Error),
+    /// The requested compression algorithm is not supported.
+    UnsupportedCompressionAlgorithm(i32),
+    /// Compression level must be in `1..=9`.
+    InvalidCompressionLevel(u8),
     /// Requested Rust type does not match the branch's ROOT type.
     TypeMismatch { expected: String, given: String },
     /// Requested branch was not found in the `TTree`.
@@ -25,6 +27,30 @@ pub enum Error {
     InvalidFileMode(String),
     /// Invalid ROOT object or key name (e.g. containing `'/'` or invalid cycle syntax).
     InvalidName(String),
+    /// Object schema version read from the file is higher than the maximum supported version.
+    VersionTooHigh {
+        class: String,
+        version_read: i16,
+        max_expected: i16,
+    },
+    /// Object schema version read from the file is lower than the minimum supported version.
+    VersionTooLow {
+        class: String,
+        version_read: i16,
+        min_expected: i16,
+    },
+    /// A streamer construct `oxyroot` cannot marshal, unmarshal, or generate a `TStreamerInfo` for.
+    Unsupported(String),
+    /// Requested streamer class was not found in the streamer database.
+    StreamerClassNotFound(String),
+    /// Class name is not registered in the object factory.
+    ClassNameNotRegisteredInFactory(String),
+    /// Invalid UTF-8 encountered while decoding a string from a ROOT buffer.
+    Utf8(std::str::Utf8Error),
+    /// Integer conversion failed while decoding or encoding a ROOT structure.
+    TryFromInt(std::num::TryFromIntError),
+    /// Slice-to-array conversion failed while reading from a buffer.
+    TryFromSlice(std::array::TryFromSliceError),
     /// Binary format, streamer metadata, or decoding error.
     Format(String),
 }
@@ -33,7 +59,15 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(e) => write!(f, "I/O error: {e}"),
-            Self::Compression(e) => write!(f, "compression error: {e}"),
+            Self::UnsupportedCompressionAlgorithm(alg) => {
+                write!(f, "compression algorithm {alg} is not supported")
+            }
+            Self::InvalidCompressionLevel(level) => {
+                write!(
+                    f,
+                    "compression level {level} is out of range (expected 1..=9)"
+                )
+            }
             Self::TypeMismatch { expected, given } => {
                 write!(f, "type mismatch: expected `{expected}`, got `{given}`")
             }
@@ -55,6 +89,32 @@ impl std::fmt::Display for Error {
             ),
             Self::InvalidFileMode(msg) => write!(f, "invalid file mode: {msg}"),
             Self::InvalidName(msg) => write!(f, "invalid name: {msg}"),
+            Self::VersionTooHigh {
+                class,
+                version_read,
+                max_expected,
+            } => write!(
+                f,
+                "version {version_read} for `{class}` is higher than maximum supported {max_expected}"
+            ),
+            Self::VersionTooLow {
+                class,
+                version_read,
+                min_expected,
+            } => write!(
+                f,
+                "version {version_read} for `{class}` is lower than minimum supported {min_expected}"
+            ),
+            Self::Unsupported(msg) => write!(f, "unsupported ROOT construct: {msg}"),
+            Self::StreamerClassNotFound(name) => {
+                write!(f, "can not find streamer class: {name}")
+            }
+            Self::ClassNameNotRegisteredInFactory(name) => {
+                write!(f, "class name not registered in factory: {name}")
+            }
+            Self::Utf8(e) => write!(f, "invalid UTF-8: {e}"),
+            Self::TryFromInt(e) => write!(f, "integer conversion error: {e}"),
+            Self::TryFromSlice(e) => write!(f, "slice conversion error: {e}"),
             Self::Format(msg) => write!(f, "ROOT format error: {msg}"),
         }
     }
@@ -64,13 +124,22 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(e) => Some(e),
-            Self::Compression(e) => Some(e),
-            Self::TypeMismatch { .. }
+            Self::Utf8(e) => Some(e),
+            Self::TryFromInt(e) => Some(e),
+            Self::TryFromSlice(e) => Some(e),
+            Self::UnsupportedCompressionAlgorithm(_)
+            | Self::InvalidCompressionLevel(_)
+            | Self::TypeMismatch { .. }
             | Self::BranchNotFound { .. }
             | Self::KeyNotFound { .. }
             | Self::KeyClassMismatch { .. }
             | Self::InvalidFileMode(_)
             | Self::InvalidName(_)
+            | Self::VersionTooHigh { .. }
+            | Self::VersionTooLow { .. }
+            | Self::Unsupported(_)
+            | Self::StreamerClassNotFound(_)
+            | Self::ClassNameNotRegisteredInFactory(_)
             | Self::Format(_) => None,
         }
     }
@@ -82,64 +151,21 @@ impl From<std::io::Error> for Error {
     }
 }
 
-impl From<crate::rcompress::Error> for Error {
-    fn from(e: crate::rcompress::Error) -> Self {
-        Self::Compression(e)
+impl From<std::str::Utf8Error> for Error {
+    fn from(e: std::str::Utf8Error) -> Self {
+        Self::Utf8(e)
     }
 }
 
-impl From<crate::rbytes::Error> for Error {
-    fn from(e: crate::rbytes::Error) -> Self {
-        Self::Format(e.to_string())
+impl From<std::num::TryFromIntError> for Error {
+    fn from(e: std::num::TryFromIntError) -> Self {
+        Self::TryFromInt(e)
     }
 }
 
-impl From<crate::riofs::Error> for Error {
-    fn from(e: crate::riofs::Error) -> Self {
-        match e {
-            crate::riofs::Error::Io(io) => Self::Io(io),
-            crate::riofs::Error::RCompress(comp) => Self::Compression(comp),
-            crate::riofs::Error::KeyNotInFile { key, file } => Self::KeyNotFound { key, file },
-            crate::riofs::Error::ObjectNotInDirectory(key) => Self::KeyNotFound {
-                key,
-                file: String::new(),
-            },
-            crate::riofs::Error::KeyClassMismatch {
-                key,
-                key_class,
-                obj_class,
-            } => Self::KeyClassMismatch {
-                key,
-                key_class,
-                obj_class,
-            },
-            crate::riofs::Error::FileIsOpenedWriteOnly => {
-                Self::InvalidFileMode("file is opened write-only".to_string())
-            }
-            crate::riofs::Error::FileIsOpenedReadOnly => {
-                Self::InvalidFileMode("file is opened read-only".to_string())
-            }
-            crate::riofs::Error::FileIsNotOpened => {
-                Self::InvalidFileMode("file is not opened".to_string())
-            }
-            crate::riofs::Error::NameContainsSlash(s) => {
-                Self::InvalidName(format!("name must not contain '/': {s}"))
-            }
-            crate::riofs::Error::CantDecodeNameCycle(s) => {
-                Self::InvalidName(format!("cannot decode namecycle: {s}"))
-            }
-            crate::riofs::Error::Format(msg) => Self::Format(msg),
-            other @ (crate::riofs::Error::TryFromSlice
-            | crate::riofs::Error::FileHasAnIncorrectHeaderLength
-            | crate::riofs::Error::CantReadDirectoryInfo { .. }
-            | crate::riofs::Error::Rbytes(_)
-            | crate::riofs::Error::CantLoadKeyPayload(_)
-            | crate::riofs::Error::DirectoryNegativeSeekKeys(_)
-            | crate::riofs::Error::CantReadAmountOfBytesFromFile { .. }
-            | crate::riofs::Error::InvalidPointerToStreamerInfo { .. }
-            | crate::riofs::Error::RTypes(_)
-            | crate::riofs::Error::Rdict(_)) => Self::Format(other.to_string()),
-        }
+impl From<std::array::TryFromSliceError> for Error {
+    fn from(e: std::array::TryFromSliceError) -> Self {
+        Self::TryFromSlice(e)
     }
 }
 
@@ -148,84 +174,70 @@ mod tests {
     use super::Error;
     use std::error::Error as StdError;
 
-    /// Compile-time assertion helper: the type `E` must implement
-    /// `std::error::Error`, `std::fmt::Debug` and `std::fmt::Display`.
-    fn assert_std_error<E>()
-    where
-        E: std::error::Error + std::fmt::Debug + std::fmt::Display,
-    {
+    /// Compile-time assertion helper: `T` must implement
+    /// `std::error::Error + Send + Sync + 'static`.
+    fn assert_error_traits<T: std::error::Error + Send + Sync + 'static>() {}
+
+    #[test]
+    fn error_implements_standard_traits() {
+        assert_error_traits::<Error>();
     }
 
     #[test]
-    fn every_error_enum_implements_display_and_std_error() {
-        assert_std_error::<crate::error::Error>();
-        assert_std_error::<crate::riofs::Error>();
-        assert_std_error::<crate::rbytes::Error>();
-        assert_std_error::<crate::rdict::Error>();
-        assert_std_error::<crate::rtypes::error::Error>();
-        assert_std_error::<crate::rcompress::Error>();
-        assert_std_error::<crate::rcolors::Error>();
-    }
-
-    #[test]
-    fn unified_error_conversions_display_and_source() {
+    fn unified_error_display_and_source() {
         let io_err = Error::from(std::io::Error::new(std::io::ErrorKind::NotFound, "missing"));
         assert!(matches!(io_err, Error::Io(_)));
         assert!(io_err.source().is_some());
         assert!(io_err.to_string().contains("I/O error"));
 
-        let comp_err = Error::from(crate::rcompress::Error::InvalidCompressionLevel(12));
-        assert!(matches!(
-            comp_err,
-            Error::Compression(crate::rcompress::Error::InvalidCompressionLevel(12))
-        ));
-        assert!(comp_err.source().is_some());
-        assert!(comp_err.to_string().contains("compression error"));
+        let comp_alg = Error::UnsupportedCompressionAlgorithm(3);
+        assert!(comp_alg.source().is_none());
+        assert!(!comp_alg.to_string().is_empty());
+        assert!(comp_alg.to_string().contains('3'));
 
-        let rbytes_err = Error::from(crate::rbytes::Error::Misc("bad frame".to_string()));
-        assert!(matches!(rbytes_err, Error::Format(_)));
-        assert!(rbytes_err.source().is_none());
-        assert!(rbytes_err.to_string().contains("bad frame"));
+        let comp_lvl = Error::InvalidCompressionLevel(12);
+        assert!(comp_lvl.source().is_none());
+        assert!(!comp_lvl.to_string().is_empty());
+        assert!(comp_lvl.to_string().contains("12"));
 
-        let riofs_io = Error::from(crate::riofs::Error::Io(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "denied",
-        )));
-        assert!(matches!(riofs_io, Error::Io(_)));
-
-        let riofs_comp = Error::from(crate::riofs::Error::RCompress(
-            crate::rcompress::Error::UnsupportedCompressionAlgorithm(3),
-        ));
-        assert!(matches!(
-            riofs_comp,
-            Error::Compression(crate::rcompress::Error::UnsupportedCompressionAlgorithm(3))
-        ));
-
-        let missing_key = Error::from(crate::riofs::Error::KeyNotInFile {
+        let missing_key = Error::KeyNotFound {
             key: "h1".to_string(),
             file: "out.root".to_string(),
-        });
-        assert!(matches!(missing_key, Error::KeyNotFound { .. }));
+        };
         assert_eq!(missing_key.to_string(), "key `h1` not found in `out.root`");
 
-        let mismatch = Error::from(crate::riofs::Error::KeyClassMismatch {
+        let mismatch = Error::KeyClassMismatch {
             key: "h1".to_string(),
             key_class: "TH1D".to_string(),
             obj_class: "TTree".to_string(),
-        });
-        assert!(matches!(mismatch, Error::KeyClassMismatch { .. }));
+        };
         assert!(mismatch.to_string().contains("TH1D"));
 
-        let mode = Error::from(crate::riofs::Error::FileIsOpenedReadOnly);
-        assert!(matches!(mode, Error::InvalidFileMode(_)));
+        let mode = Error::InvalidFileMode("file is opened read-only".to_string());
         assert!(mode.to_string().contains("read-only"));
 
-        let name = Error::from(crate::riofs::Error::NameContainsSlash("a/b".to_string()));
-        assert!(matches!(name, Error::InvalidName(_)));
+        let name = Error::InvalidName("name must not contain '/': a/b".to_string());
         assert!(name.to_string().contains("a/b"));
 
-        let header = Error::from(crate::riofs::Error::FileHasAnIncorrectHeaderLength);
-        assert!(matches!(header, Error::Format(_)));
-        assert!(header.source().is_none());
+        let fmt = Error::Format("bad frame".to_string());
+        assert!(fmt.source().is_none());
+        assert!(fmt.to_string().contains("bad frame"));
+
+        let utf8_bytes = std::hint::black_box([0xffu8]);
+        let utf8_err = Error::from(std::str::from_utf8(&utf8_bytes).unwrap_err());
+        assert!(matches!(utf8_err, Error::Utf8(_)));
+        assert!(utf8_err.source().is_some());
+        assert!(!utf8_err.to_string().is_empty());
+
+        let int_err = Error::from(u8::try_from(300i32).unwrap_err());
+        assert!(matches!(int_err, Error::TryFromInt(_)));
+        assert!(int_err.source().is_some());
+        assert!(!int_err.to_string().is_empty());
+
+        let slice: &[u8] = &[1, 2];
+        let slice_err = Error::from(<[u8; 4]>::try_from(slice).unwrap_err());
+        assert!(matches!(slice_err, Error::TryFromSlice(_)));
+        assert!(slice_err.source().is_some());
+        assert!(!slice_err.to_string().is_empty());
     }
 }

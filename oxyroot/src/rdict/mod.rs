@@ -1,7 +1,7 @@
 /// Mod rdict contains the definition of ROOT streamers and facilities
 /// to generate new streamers meta data from user types.
 mod error;
-pub use error::Error;
+pub(crate) use error::Error;
 
 mod checksum;
 pub(crate) use checksum::set_streamer_info_checksum;

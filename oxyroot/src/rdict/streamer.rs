@@ -1,5 +1,5 @@
 use crate::Marshaler;
-use crate::rbytes::Error::Misc;
+use crate::rbytes::Error;
 use crate::rbytes::RVersioner;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rdict::StreamerElement;
@@ -88,7 +88,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
                     .map_err(|_| downcast_err(&class))?,
             ),
             _ => {
-                return Err(Misc(format!(
+                return Err(Error::Format(format!(
                     "Unknow type or write code for {}",
                     value.class()
                 )));
@@ -101,7 +101,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Streamer {
 /// Error returned when a factory object reports a `TStreamer*` class name but
 /// cannot be downcast to the matching oxyroot streamer variant.
 fn downcast_err(class: &str) -> crate::rbytes::Error {
-    Misc(format!("failed to downcast `{class}` factory object"))
+    Error::Format(format!("failed to downcast `{class}` factory object"))
 }
 
 impl Streamer {

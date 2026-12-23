@@ -358,12 +358,10 @@ pub(crate) fn sync_stl_max_len(branch: &mut WBranch<'_>, max_len: i32) -> crate:
             el.set_maximum(max_len);
             Ok(())
         }
-        None => Err(crate::riofs::Error::Rbytes(crate::rbytes::Error::Misc(
-            format!(
-                "WBranch: split Vec<Inner> column '{}' is not a TBranchElement, \
-                 cannot sync its ROOT fMaximum",
-                branch.branch().name()
-            ),
+        None => Err(crate::Error::Format(format!(
+            "WBranch: split Vec<Inner> column '{}' is not a TBranchElement, \
+             cannot sync its ROOT fMaximum",
+            branch.branch().name()
         ))),
     }
 }

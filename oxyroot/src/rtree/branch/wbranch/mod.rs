@@ -270,7 +270,7 @@ impl<'a> WBranch<'a> {
         // creation (see `init_error`): `WriterTree::write` maps it to
         // `crate::Error::Format`.
         if let Some(err) = self.init_error.take() {
-            return Err(crate::riofs::Error::Rdict(err));
+            return Err(err);
         }
         // trace!(";WBranch.write.call:{:?}", true);
         if self.basket.is_none() {
@@ -384,9 +384,7 @@ impl<'a> WBranch<'a> {
     {
         let basket = self.ensure_split_basket(split, file, seek_pdir)?;
         let sz_old = basket.wbuf.len();
-        let n = item
-            .marshal_field_path(path, &mut basket.wbuf)
-            .map_err(crate::riofs::Error::Rbytes)? as i32;
+        let n = item.marshal_field_path(path, &mut basket.wbuf)? as i32;
         basket.update(sz_old as i64)?;
         self.finish_split_field_write(n, split, file, seek_pdir)
     }
@@ -408,10 +406,7 @@ impl<'a> WBranch<'a> {
     ) -> crate::riofs::Result<i32> {
         let basket = self.ensure_split_basket(split, file, seek_pdir)?;
         let sz_old = basket.wbuf.len();
-        let (_n_elems, written) = basket
-            .wbuf
-            .write_stl_vec_len(count)
-            .map_err(crate::riofs::Error::Rbytes)?;
+        let (_n_elems, written) = basket.wbuf.write_stl_vec_len(count)?;
         basket.update(sz_old as i64)?;
         self.finish_split_field_write(written as i32, split, file, seek_pdir)
     }
@@ -441,9 +436,7 @@ impl<'a> WBranch<'a> {
         let member_idx = self.split_member_idx();
         let basket = self.ensure_split_basket(split, file, seek_pdir)?;
         let sz_old = basket.wbuf.len();
-        let n = item
-            .marshal_vec_element_field(vec_path, member_idx, &mut basket.wbuf)
-            .map_err(crate::riofs::Error::Rbytes)? as i32;
+        let n = item.marshal_vec_element_field(vec_path, member_idx, &mut basket.wbuf)? as i32;
         basket.update(sz_old as i64)?;
         self.finish_split_field_write(n, split, file, seek_pdir)
     }
@@ -637,7 +630,7 @@ impl<'a> WBranch<'a> {
         // Surface a deferred streamer-builder error captured at branch
         // creation (see `init_error`), same as in `write`.
         if let Some(err) = self.init_error.take() {
-            return Err(crate::riofs::Error::Rdict(err));
+            return Err(err);
         }
         trace!(";WBranch.flush.call:{:?}", true);
         // A branch with no basket has nothing to flush: skip it instead of

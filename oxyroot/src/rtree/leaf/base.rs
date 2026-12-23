@@ -103,7 +103,7 @@ impl Unmarshaler for TLeaf {
                         .downcast::<LeafElement>()
                         .map(|l| l.tleaf.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "not yet implemented: TLeaf.unmarshal pointer is not a TLeafElement"
                                     .to_string(),
                             )
@@ -112,7 +112,7 @@ impl Unmarshaler for TLeaf {
                         .downcast::<LeafI>()
                         .map(|l| l.tleaf.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TLeaf.unmarshal pointer is not a TLeafI".to_string(),
                             )
                         })?,
@@ -120,7 +120,7 @@ impl Unmarshaler for TLeaf {
                         .downcast::<LeafS>()
                         .map(|l| l.tleaf.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TLeaf.unmarshal pointer is not a TLeafS".to_string(),
                             )
                         })?,
@@ -128,7 +128,7 @@ impl Unmarshaler for TLeaf {
                         .downcast::<LeafB>()
                         .map(|l| l.tleaf.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TLeaf.unmarshal pointer is not a TLeafB".to_string(),
                             )
                         })?,
@@ -136,7 +136,7 @@ impl Unmarshaler for TLeaf {
                         .downcast::<LeafL>()
                         .map(|l| l.tleaf.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TLeaf.unmarshal pointer is not a TLeafL".to_string(),
                             )
                         })?,
@@ -144,12 +144,12 @@ impl Unmarshaler for TLeaf {
                         .downcast::<TLeaf>()
                         .map(|l| l.named.name().to_string())
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TLeaf.unmarshal pointer is not a TLeaf".to_string(),
                             )
                         })?,
                     other => {
-                        return Err(crate::rbytes::Error::Misc(format!(
+                        return Err(crate::rbytes::Error::Format(format!(
                             "can not read ptr:{other}"
                         )));
                     }
@@ -201,7 +201,7 @@ impl Marshaler for TLeaf {
                 w.write_object_nil()?;
             }
             Some(c) => {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     ";TLeaf.marshal.count:{:?}",
                     c
                 )));

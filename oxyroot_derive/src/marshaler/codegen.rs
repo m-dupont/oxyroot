@@ -456,7 +456,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
 
     let expanded = quote! {
         impl oxyroot::Marshaler for #name {
-            fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::MarshallerResult<i64> {
+            fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
                 let beg = w.pos();
                 #(#marshal_stmts)*
                 Ok(w.pos() - beg)
@@ -466,10 +466,10 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 &self,
                 index: usize,
                 w: &mut oxyroot::WBuffer,
-            ) -> oxyroot::MarshallerResult<i64> {
+            ) -> oxyroot::Result<i64> {
                 match index {
                     #(#marshal_field_arms,)*
-                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                    _ => Err(oxyroot::Error::Format(format!(
                         "{} has no field #{} (only {} fields)",
                         #class_name,
                         index,
@@ -482,7 +482,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 &self,
                 path: &[usize],
                 w: &mut oxyroot::WBuffer,
-            ) -> oxyroot::MarshallerResult<i64> {
+            ) -> oxyroot::Result<i64> {
                 match path {
                     // Single-element path FIRST (Lot 7c-1): marshals ANY
                     // field — including an unsplit nested-struct leaf — via
@@ -490,7 +490,7 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                     // is non-empty for the recursive arms below.
                     [index] => self.marshal_field(*index, w),
                     #(#marshal_field_path_arms,)*
-                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                    _ => Err(oxyroot::Error::Format(format!(
                         "{}: unsupported field path {:?} \
                          (nested field paths must descend through a nested \
                          struct field)",
@@ -518,10 +518,10 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 &self,
                 path: &[usize],
                 w: &mut oxyroot::WBuffer,
-            ) -> oxyroot::MarshallerResult<(usize, i64)> {
+            ) -> oxyroot::Result<(usize, i64)> {
                 match path {
                     #(#marshal_vec_len_arms,)*
-                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                    _ => Err(oxyroot::Error::Format(format!(
                         "{}: unsupported split Vec<Inner> length path {:?} \
                          (paths must address a `Vec<Inner>` field, at top level or \
                          through a nested struct field)",
@@ -543,10 +543,10 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 vec_path: &[usize],
                 elem_idx: usize,
                 w: &mut oxyroot::WBuffer,
-            ) -> oxyroot::MarshallerResult<i64> {
+            ) -> oxyroot::Result<i64> {
                 match vec_path {
                     #(#marshal_vec_elem_arms,)*
-                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                    _ => Err(oxyroot::Error::Format(format!(
                         "{}: unsupported split Vec<Inner> element path \
                          {:?}[{}] (paths must address a `Vec<Inner>` field, at \
                          top level or through a nested struct field)",
@@ -570,10 +570,10 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
                 slice: &[Self],
                 field_idx: usize,
                 w: &mut oxyroot::WBuffer,
-            ) -> oxyroot::MarshallerResult<i64> {
+            ) -> oxyroot::Result<i64> {
                 match field_idx {
                     #(#marshal_slice_field_arms,)*
-                    _ => Err(oxyroot::MarshallerError::Misc(format!(
+                    _ => Err(oxyroot::Error::Format(format!(
                         "{}: field #{} is not splittable as a `kSTLMemberNode` \
                          column (only primitive scalars, `[T; N]` of primitives and \
                          `String` element fields are supported)",

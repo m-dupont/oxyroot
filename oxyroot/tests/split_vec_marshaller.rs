@@ -500,7 +500,7 @@ fn split_vec_defaults_return_err_for_manual_impls() {
     struct ManualSplit;
 
     impl oxyroot::Marshaler for ManualSplit {
-        fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::MarshallerResult<i64> {
+        fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
             // `WBuffer::write_i32` is crate-private, so a manual impl outside
             // the crate writes through a public `Marshaler` instead.
             1i32.marshal(w)

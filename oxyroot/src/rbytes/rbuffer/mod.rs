@@ -27,11 +27,11 @@ impl<'a> Rbuff<'a> {
     //     Ok(buf)
     // }
 
-    /// Returns an `Err(Error::Misc)` instead of panicking when fewer
+    /// Returns an `Err(Error::Format)` instead of panicking when fewer
     /// than `n` bytes remain in the buffer (truncated/malformed input).
     fn check_extract_n(&self, n: usize) -> Result<()> {
         if self.c.checked_add(n).is_none_or(|end| end > self.p.len()) {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbuffer: unexpected end of buffer: requested {} bytes at offset {}, only {} available",
                 n,
                 self.c,

@@ -65,8 +65,8 @@ fn root_file_reader_default_read_at_returns_error() {
     let mut reader = RootFileReader::default();
     let err = reader.read_at(0, 4).unwrap_err();
     assert!(
-        matches!(err, crate::riofs::Error::FileIsNotOpened),
-        "expected FileIsNotOpened, got {err:?}"
+        matches!(err, crate::Error::InvalidFileMode(_)),
+        "expected InvalidFileMode, got {err:?}"
     );
 }
 
@@ -123,10 +123,7 @@ fn compression_api_validation_and_getters() {
     ] {
         let err = f.set_compression(bad).unwrap_err();
         assert!(
-            matches!(
-                err,
-                crate::Error::Compression(crate::CompressionError::InvalidCompressionLevel(_))
-            ),
+            matches!(err, crate::Error::InvalidCompressionLevel(_)),
             "{bad:?} -> {err:?}"
         );
         assert_eq!(f.raw_compression(), 0);
@@ -163,10 +160,7 @@ fn compression_api_validation_and_getters() {
         Ok(_) => panic!("invalid compression level must fail"),
         Err(e) => e,
     };
-    assert!(matches!(
-        err,
-        crate::Error::Compression(crate::CompressionError::InvalidCompressionLevel(20))
-    ));
+    assert!(matches!(err, crate::Error::InvalidCompressionLevel(20)));
     assert!(
         !bad_path.exists(),
         "invalid compression must not create file"
@@ -568,8 +562,8 @@ fn root_file_writer_write_at_without_writer_returns_error() {
     let mut w = crate::riofs::file::io::RootFileWriter::default();
     let err = w.write_at(b"x", 0).unwrap_err();
     assert!(
-        matches!(err, Error::FileIsNotOpened),
-        "expected FileIsNotOpened, got {err:?}"
+        matches!(err, Error::InvalidFileMode(_)),
+        "expected InvalidFileMode, got {err:?}"
     );
 }
 

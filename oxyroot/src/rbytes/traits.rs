@@ -204,7 +204,7 @@ pub trait Marshaler {
     where
         Self: Sized,
     {
-        Err(Error::Misc(format!(
+        Err(Error::Format(format!(
             "type '{}' does not support split field marshaling",
             Self::class_name()
         )))
@@ -276,7 +276,7 @@ pub trait Marshaler {
     {
         match path {
             [index] => self.marshal_field(*index, w),
-            _ => Err(Error::Misc(format!(
+            _ => Err(Error::Format(format!(
                 "type '{}' does not support nested split field path {:?}",
                 Self::class_name(),
                 path
@@ -315,7 +315,7 @@ pub trait Marshaler {
     where
         Self: Sized,
     {
-        Err(Error::Misc(format!(
+        Err(Error::Format(format!(
             "type '{}' does not support split Vec<Inner> length path {:?}",
             Self::class_name(),
             path
@@ -355,7 +355,7 @@ pub trait Marshaler {
     where
         Self: Sized,
     {
-        Err(Error::Misc(format!(
+        Err(Error::Format(format!(
             "type '{}' does not support split Vec<Inner> element path {:?}[{}]",
             Self::class_name(),
             vec_path,
@@ -382,7 +382,7 @@ pub trait Marshaler {
         Self: Sized,
     {
         let _ = slice;
-        Err(Error::Misc(format!(
+        Err(Error::Format(format!(
             "type '{}' does not support split Vec<Inner> slice field {}",
             Self::class_name(),
             field_idx

@@ -8,18 +8,22 @@ pub fn decode_name_cycle(namecycle: &str) -> Result<(&str, u16), Error> {
         1 => Ok((toks[0], 9999)),
         2 => {
             if toks[0].is_empty() {
-                return Err(Error::CantDecodeNameCycle(namecycle.to_string()));
+                return Err(Error::InvalidName(format!(
+                    "cannot decode namecycle: {namecycle}"
+                )));
             }
             let cycle = match toks[1] {
                 "" | "*" => 9999,
-                s => s
-                    .parse::<u16>()
-                    .map_err(|_| Error::CantDecodeNameCycle(namecycle.to_string()))?,
+                s => s.parse::<u16>().map_err(|_| {
+                    Error::InvalidName(format!("cannot decode namecycle: {namecycle}"))
+                })?,
             };
             Ok((toks[0], cycle))
         }
 
-        _ => Err(Error::CantDecodeNameCycle(namecycle.to_string())),
+        _ => Err(Error::InvalidName(format!(
+            "cannot decode namecycle: {namecycle}"
+        ))),
     }
 }
 

@@ -1,24 +1,6 @@
+use crate::{Error, Result};
 use num_derive::FromPrimitive;
 use num_derive::ToPrimitive;
-
-#[derive(Debug)]
-pub enum Error {
-    CantMakeColorNamedFromInteger(i16),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::CantMakeColorNamedFromInteger(i) => {
-                write!(f, "can not make a ColorNamed from integer {}", i)
-            }
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone)]
 pub enum Color {
@@ -72,7 +54,8 @@ pub enum ColorNamed {
 
 impl ColorNamed {
     pub fn from_i16(i: i16) -> Result<Self> {
-        num::FromPrimitive::from_i16(i).ok_or(Error::CantMakeColorNamedFromInteger(i))
+        num::FromPrimitive::from_i16(i)
+            .ok_or_else(|| Error::Format(format!("can not make a ColorNamed from integer {i}")))
     }
 
     // pub fn to_i16(&self) -> Result<i16> {

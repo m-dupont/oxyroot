@@ -1,4 +1,4 @@
-use crate::rbytes::Error::Misc;
+use crate::rbytes::Error;
 use crate::rbytes::{RVersioner, WBuffer, ensure_maximum_supported_version};
 use crate::rdict::StreamerElement;
 use crate::rmeta::{ESTLType, Enum, EnumNamed};
@@ -593,10 +593,9 @@ impl Marshaler for StreamerSTL {
         );
         trace!(";StreamerSTL.marshal.a{beg}.buf.pos_element:{:?}", w.pos());
         w.write_object(&self.element)?;
-        w.write_i32(self.vtype.to_i32().ok_or(Misc(format!(
-            "cant convert vtype ({:?}) to i32 ",
-            self.vtype
-        )))?)?;
+        w.write_i32(self.vtype.to_i32().ok_or_else(|| {
+            Error::Format(format!("cant convert vtype ({:?}) to i32 ", self.vtype))
+        })?)?;
         w.write_i32(self.ctype.to_i32())?;
         trace!(";StreamerSTL.marshal.a{beg}.buf.value:{:?}", &w.p()[len..]);
         trace!(
@@ -835,8 +834,8 @@ mod tests {
         let mut stl = StreamerSTL::default();
         let err = stl.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::RMeta(_)),
-            "expected Error::RMeta, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 }

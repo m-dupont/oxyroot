@@ -128,7 +128,7 @@ impl Unmarshaler for H1 {
                 let n = buf_size as usize;
                 let max_possible = (r.len() as usize) / std::mem::size_of::<f64>();
                 if n > max_possible {
-                    return Err(crate::rbytes::Error::Misc(format!(
+                    return Err(crate::rbytes::Error::Format(format!(
                         "rhist: TH1 fBufferSize {n} exceeds remaining buffer capacity"
                     )));
                 }

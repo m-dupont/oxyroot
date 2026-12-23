@@ -71,19 +71,19 @@ impl Unmarshaler for TMap {
         trace!(";TMap.unmarshal.nobjs={}", nobjs);
 
         if nobjs < 0 {
-            return Err(crate::rbytes::Error::Misc(format!(
+            return Err(crate::rbytes::Error::Format(format!(
                 "TMap::unmarshal: negative entry count {nobjs}"
             )));
         }
 
         for _ in 0..nobjs {
             let key = r.read_object_any_into()?.ok_or_else(|| {
-                crate::rbytes::Error::Misc("TMap::unmarshal: null key object".to_string())
+                crate::rbytes::Error::Format("TMap::unmarshal: null key object".to_string())
             })?;
             trace!(";TMap.unmarshal.key={:?}", key);
 
             let value = r.read_object_any_into()?.ok_or_else(|| {
-                crate::rbytes::Error::Misc("TMap::unmarshal: null value object".to_string())
+                crate::rbytes::Error::Format("TMap::unmarshal: null value object".to_string())
             })?;
 
             match key.class() {
@@ -91,14 +91,14 @@ impl Unmarshaler for TMap {
                     let key = key
                         .downcast_ref::<crate::rbase::TObjString>()
                         .map_err(|_| {
-                            crate::rbytes::Error::Misc(
+                            crate::rbytes::Error::Format(
                                 "TMap::unmarshal: key is not a TObjString".to_string(),
                             )
                         })?;
                     self.objs.insert(Key::String(key.to_string()), value);
                 }
                 _ => {
-                    return Err(crate::rbytes::Error::Misc(format!(
+                    return Err(crate::rbytes::Error::Format(format!(
                         "TMap::unmarshal: unsupported key class `{}`",
                         key.class()
                     )));
@@ -191,7 +191,7 @@ mod tests {
         out
     }
 
-    /// A negative entry count must return `Err(Error::Misc)` instead of
+    /// A negative entry count must return `Err(Error::Format)` instead of
     /// looping forever or panicking.
     #[test]
     fn tmap_negative_count_returns_error() {
@@ -206,8 +206,8 @@ mod tests {
         let mut m = TMap::default();
         let err = m.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -242,7 +242,7 @@ mod tests {
     }
 
     /// An entry whose key class is not `TObjString` must return
-    /// `Err(Error::Misc)` instead of hitting `unimplemented!()`. The key
+    /// `Err(Error::Format)` instead of hitting `unimplemented!()`. The key
     /// frame is a well-formed empty `TList` (registered; unmarshals to a
     /// `ReaderList` whose class is "TList"), so the unsupported-key arm is
     /// reached.
@@ -292,12 +292,12 @@ mod tests {
         let mut m = TMap::default();
         let err = m.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
-    /// A null key object (tag 0) must return `Err(Error::Misc)` instead of
+    /// A null key object (tag 0) must return `Err(Error::Format)` instead of
     /// unwrapping `None`.
     #[test]
     fn tmap_null_key_returns_error() {
@@ -315,8 +315,8 @@ mod tests {
         let mut m = TMap::default();
         let err = m.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 }

@@ -14,8 +14,8 @@ fn tbranch_element_unmarshal_truncated_returns_error() {
     let mut tbe = TBranchElement::new("TObject".to_string(), TBranch::default());
     let err = tbe.unmarshal(&mut r).unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // a few bytes only: the inner TBranch read must fail with Err
@@ -25,8 +25,8 @@ fn tbranch_element_unmarshal_truncated_returns_error() {
         .unmarshal(&mut r)
         .unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 
@@ -97,8 +97,8 @@ fn tbranch_element_unmarshal_invalid_basket_counts_returns_error() {
         .unmarshal(&mut r)
         .unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
     assert!(
         err.to_string().contains("write_basket"),
@@ -209,8 +209,8 @@ fn tbranch_element_unmarshal_non_null_bcount_returns_error() {
         .unmarshal(&mut r)
         .unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
     assert!(
         err.to_string().contains("fBranchCount"),
@@ -324,8 +324,8 @@ fn write_object_ref_unregistered_key_returns_error() {
     let mut w = WBuffer::new(0);
     let err = w.write_object_ref(RefKey::Id(9999)).unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
     assert!(
         err.to_string().contains("not registered"),
@@ -604,8 +604,8 @@ fn unmarshal_never_panics_on_unimplemented_btype() {
             .unmarshal(&mut r)
             .unwrap_err();
         assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "btype {btype}: expected Error::Misc, got {err:?}"
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "btype {btype}: expected Error::Format, got {err:?}"
         );
     }
 }

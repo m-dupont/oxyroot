@@ -1,5 +1,5 @@
-pub use error::Error;
-pub use error::Result;
+pub(crate) use error::Error;
+pub(crate) use error::Result;
 
 pub mod consts;
 mod error;

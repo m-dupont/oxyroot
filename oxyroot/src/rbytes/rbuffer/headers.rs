@@ -1,5 +1,4 @@
 use crate::rbytes::Error;
-use crate::rbytes::Error::Misc;
 use crate::rbytes::Header;
 use crate::rbytes::Result;
 use crate::rbytes::consts::{kByteCountMask, kClassMask, kMapOffset, kNewClassTag, kNullTag};
@@ -39,7 +38,7 @@ impl<'a> RBuffer<'a> {
                 return Ok(());
             }
             if tag == 1 {
-                return Err(Misc(
+                return Err(Error::Format(
                     "rbytes: tag == 1 means 'self'; not implemented yet".to_string(),
                 ));
             }
@@ -61,7 +60,7 @@ impl<'a> RBuffer<'a> {
                 let end_pos = start + ((bcnt as i64) & !kByteCountMask);
                 return self.skip_to_end_pos(end_pos);
             }
-            return Err(Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: cannot skip class '{}' without byte count",
                 cname
             )));
@@ -72,7 +71,7 @@ impl<'a> RBuffer<'a> {
             return self.skip_to_end_pos(end_pos);
         }
 
-        Err(Misc(
+        Err(Error::Format(
             "rbytes: cannot skip object reference without byte count".to_string(),
         ))
     }
@@ -80,7 +79,7 @@ impl<'a> RBuffer<'a> {
         let cur = self.pos();
         let max_pos = self.offset as i64 + self.r.p.len() as i64;
         if end_pos < cur || end_pos > max_pos {
-            return Err(Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: invalid skip end position {end_pos} (cur={cur}, max={max_pos})"
             )));
         }
@@ -156,7 +155,7 @@ impl<'a> RBuffer<'a> {
             }
 
             if tag == 1 {
-                return Err(Misc(
+                return Err(Error::Format(
                     "rbytes: tag == 1 means 'self'; not implemented yet".to_string(),
                 ));
             }
@@ -196,7 +195,7 @@ impl<'a> RBuffer<'a> {
                         self.skip_to_end_pos(end)?;
                         return Ok(None);
                     }
-                    return Err(e.into());
+                    return Err(e);
                 }
             };
 
@@ -210,7 +209,7 @@ impl<'a> RBuffer<'a> {
                 self.refs.insert(start + kMapOffset, Func(*fct));
                 // todo!()
             } else {
-                return Err(Error::Misc(
+                return Err(Error::Format(
                     "RBuffer::read_object_any_into: version 0 object-any tag is not supported"
                         .to_string(),
                 ));
@@ -232,7 +231,7 @@ impl<'a> RBuffer<'a> {
                 // self.refs.insert(beg + kMapOffset, Obj(&obj));
                 // todo!()
             } else {
-                return Err(Misc(
+                return Err(Error::Format(
                     "RBuffer::read_object_any_into: version 0 object-any tag is not supported"
                         .to_string(),
                 ));
@@ -257,13 +256,13 @@ impl<'a> RBuffer<'a> {
                         self.skip_to_end_pos(end)?;
                         return Ok(None);
                     }
-                    return Err(Misc(format!(
+                    return Err(Error::Format(format!(
                         "rbytes: class '{}' is not registered in factory",
                         cname
                     )));
                 }
                 None => {
-                    return Err(Misc(format!(
+                    return Err(Error::Format(format!(
                         "rbytes: unknown factory reference tag {}",
                         uref
                     )));
@@ -312,7 +311,7 @@ impl<'a> RBuffer<'a> {
         let expected_end = hdr.pos + 4 + hdr.len as i64;
 
         if self.pos() != expected_end {
-            return Err(Misc(format!(
+            return Err(Error::Format(format!(
                 "header byte count mismatch for {}: expected pos {}, got {}",
                 hdr._name,
                 expected_end,
@@ -337,7 +336,7 @@ impl<'a> RBuffer<'a> {
             return Ok(());
         }
 
-        Err(Misc(format!(
+        Err(Error::Format(format!(
             "RBuffer::skip_version: unsupported version {version} for class `{class}`"
         )))
     }

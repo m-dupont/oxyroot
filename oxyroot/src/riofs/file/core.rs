@@ -129,8 +129,7 @@ impl RootFile {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::Error::Compression`] wrapping
-    /// [`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)
+    /// Returns [`crate::Error::InvalidCompressionLevel`]
     /// if the compression level is not in `1..=9`, or [`crate::Error::Io`] if
     /// the file cannot be created.
     pub fn create_with_compression<P>(path: P, compression: Compression) -> crate::Result<Self>
@@ -236,8 +235,7 @@ impl RootFile {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::Error::Compression`] wrapping
-    /// [`CompressionError::InvalidCompressionLevel`](crate::CompressionError::InvalidCompressionLevel)
+    /// Returns [`crate::Error::InvalidCompressionLevel`]
     /// if the compression level is not in `1..=9`.
     pub fn set_compression(&mut self, compression: Compression) -> crate::Result<()> {
         self.header.compression = compression.to_root_code()?;

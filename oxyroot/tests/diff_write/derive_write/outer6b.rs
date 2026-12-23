@@ -551,7 +551,7 @@ fn write_outer6b_case(
     //
     // `decode_inner` is a free function (not a closure) so the fn item
     // is `Copy` and can be passed by value to both collection members.
-    fn decode_inner(r: &mut oxyroot::RBuffer) -> oxyroot::MarshallerResult<Inner6b> {
+    fn decode_inner(r: &mut oxyroot::RBuffer) -> oxyroot::Result<Inner6b> {
         let id = r.read_i32()?;
         let lf = r.read_struct_nested_member(|r| {
             Ok(Leaf6b {
@@ -582,7 +582,7 @@ fn write_outer6b_case(
                 it,
             })
         })
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()?;
+        .collect::<oxyroot::Result<Vec<_>>>()?;
     assert_eq!(vals.len(), n_entries as usize, "value count");
     for (i, v) in vals.iter().enumerate() {
         let e = outer6b_value(i as i32);

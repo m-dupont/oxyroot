@@ -69,13 +69,13 @@ where
             self.inner.push(r.read_object_into::<T>()?);
             let after = r.pos();
             let consumed = usize::try_from(after - before).map_err(|_| {
-                crate::rbytes::Error::Misc(format!(
+                crate::rbytes::Error::Format(format!(
                     "Slice::unmarshal: element consumed a negative byte count ({})",
                     after - before
                 ))
             })?;
             if consumed == 0 || consumed > len {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     "Slice::unmarshal: element consumed {consumed} bytes but only {len} remain"
                 )));
             }
@@ -159,7 +159,7 @@ mod tests {
         Ok(())
     }
 
-    /// An element that consumes zero bytes must return `Err(Error::Misc)`
+    /// An element that consumes zero bytes must return `Err(Error::Format)`
     /// instead of looping forever or underflowing.
     #[test]
     fn slice_zero_progress_returns_error() {
@@ -175,8 +175,8 @@ mod tests {
         let mut s = Slice::<i32>::default();
         let err = s.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -187,8 +187,8 @@ mod tests {
         let mut s = Slice::<i32>::default();
         let err = s.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -215,8 +215,8 @@ mod tests {
         let mut s = SizedSlice::<i32>::new(2);
         let err = s.unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 }

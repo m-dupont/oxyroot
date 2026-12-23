@@ -13,12 +13,12 @@ fn temp_root_path(tag: &str) -> PathBuf {
 #[test]
 fn try_from_non_branch_factory_object_returns_error() {
     // a factory object that is neither TBranch nor TBranchElement (here
-    // a TNamed) must convert to Err(rbytes::Error::Misc(_)) naming the
+    // a TNamed) must convert to Err(rbytes::Error::Format(_)) naming the
     // unexpected class instead of panicking.
     let named: Box<dyn FactoryItemRead> = Box::new(crate::rbase::Named::default());
     let err = Branch::try_from(named).unwrap_err();
     match err {
-        crate::rbytes::Error::Misc(msg) => {
+        crate::rbytes::Error::Format(msg) => {
             assert!(
                 msg.contains("TNamed"),
                 "error must mention the unexpected class `TNamed`, got: {msg}"
@@ -28,7 +28,7 @@ fn try_from_non_branch_factory_object_returns_error() {
                 "error must describe the unsupported class, got: {msg}"
             );
         }
-        other => panic!("expected rbytes::Error::Misc, got: {other:?}"),
+        other => panic!("expected rbytes::Error::Format, got: {other:?}"),
     }
 }
 

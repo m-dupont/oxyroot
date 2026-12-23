@@ -19,8 +19,8 @@ fn tbranch_unmarshal_truncated_returns_error() {
     let mut r = RBuffer::new(&[], 0);
     let err = TBranch::default().unmarshal(&mut r).unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // a few bytes only: the TNamed sub-object read must fail with Err
@@ -28,8 +28,8 @@ fn tbranch_unmarshal_truncated_returns_error() {
     let mut r = RBuffer::new(&buf, 0);
     let err = TBranch::default().unmarshal(&mut r).unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 
@@ -93,8 +93,8 @@ fn tbranch_marshal_with_baskets_returns_error() {
     let mut w = WBuffer::new(0);
     let err = branch.marshal(&mut w).unwrap_err();
     assert!(
-        matches!(err, crate::rbytes::Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, crate::rbytes::Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 

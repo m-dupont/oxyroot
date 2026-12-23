@@ -44,12 +44,12 @@ impl WBuffer {
         // an oversized record can never silently truncate or corrupt
         // `kByteCountMask`.
         let cnt_usize = usize::try_from(cnt).map_err(|e| {
-            Error::Misc(format!(
+            Error::Format(format!(
                 "WBuffer.set_header: negative byte count {cnt}: {e}"
             ))
         })?;
         let cnt_u32 = encode_byte_count(cnt_usize)
-            .map_err(|e| Error::Misc(format!("WBuffer.set_header: byte count {cnt}: {e}")))?;
+            .map_err(|e| Error::Format(format!("WBuffer.set_header: byte count {cnt}: {e}")))?;
         let w = cnt_u32.to_be_bytes();
         self.write_in_place(&w, hdr.pos as usize)?;
         // trace!(";WBuffer.set_header.{cur}.buf:{:?}", self.p());
@@ -127,7 +127,7 @@ impl WBuffer {
         let ref64 = match self.refs_p.get(&key) {
             Some(ref64) => *ref64,
             None => {
-                return Err(Error::Misc(format!(
+                return Err(Error::Format(format!(
                     "WBuffer.write_object_ref: target key {key:?} is not registered in the \
                      reference table (the referenced object must be serialized first, through \
                      WBuffer::write_object_any under the same key)"

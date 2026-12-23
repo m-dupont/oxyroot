@@ -68,7 +68,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Branch {
                 .downcast::<TBranch>()
                 .map(|b| Branch::Base(*b))
                 .map_err(|_| {
-                    crate::rbytes::Error::Misc(
+                    crate::rbytes::Error::Format(
                         "failed to downcast TBranch factory object".to_string(),
                     )
                 }),
@@ -76,11 +76,11 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Branch {
                 .downcast::<TBranchElement>()
                 .map(|b| Branch::Element(*b))
                 .map_err(|_| {
-                    crate::rbytes::Error::Misc(
+                    crate::rbytes::Error::Format(
                         "failed to downcast TBranchElement factory object".to_string(),
                     )
                 }),
-            other => Err(crate::rbytes::Error::Misc(format!(
+            other => Err(crate::rbytes::Error::Format(format!(
                 "unsupported branch class `{other}` (expected `TBranch` or `TBranchElement`)"
             ))),
         }
@@ -457,7 +457,7 @@ impl Branch {
                 expected: self.item_type_name(),
             })
         } else {
-            Ok(self.try_get_basket(|r| r.read_object_into::<T>().map_err(Into::into)))
+            Ok(self.try_get_basket(|r| r.read_object_into::<T>()))
         }
     }
 
@@ -470,7 +470,7 @@ impl Branch {
     where
         T: UnmarshalerInto<Item = T> + 'a,
     {
-        self.try_get_basket(|r| r.read_object_into::<T>().map_err(Into::into))
+        self.try_get_basket(|r| r.read_object_into::<T>())
     }
 
     pub(crate) fn _streamer_type(&self) -> Option<i32> {

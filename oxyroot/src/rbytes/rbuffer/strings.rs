@@ -54,7 +54,7 @@ impl<'a> RBuffer<'a> {
         let m0 = self.read_u8()?;
         let m1 = self.read_u8()?;
         if m0 != 0 || m1 != 0x0A {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_stl_string_member: expected 00 0A marker, got {m0:02x} {m1:02x}"
             )));
         }
@@ -71,7 +71,7 @@ impl<'a> RBuffer<'a> {
         // The masked count must cover exactly the string block consumed.
         let consumed = self.r.c - beg;
         if consumed != cnt {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_stl_string_member: byte count {cnt} != consumed {consumed}"
             )));
         }
@@ -110,7 +110,7 @@ impl<'a> RBuffer<'a> {
         // Class version of the nested struct (ROOT WriteVersion: plain i16).
         let version = self.read_i16()?;
         if version != 1 {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_struct_nested_member: expected class version 1, got {version}"
             )));
         }
@@ -121,7 +121,7 @@ impl<'a> RBuffer<'a> {
         // (version field + the nested member sequence).
         let consumed = self.r.c - beg;
         if consumed != cnt {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_struct_nested_member: byte count {cnt} != consumed {consumed}"
             )));
         }
@@ -194,14 +194,14 @@ impl<'a> RBuffer<'a> {
 
         let version = self.read_u16()?;
         if version != 0x000A {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_stl_vec_header: expected version 0x000A, got {version:04x}"
             )));
         }
 
         let n = self.read_i32()?;
         if n < 0 {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_stl_vec_header: negative element count {n}"
             )));
         }
@@ -219,7 +219,7 @@ impl<'a> RBuffer<'a> {
         let cnt = (count_raw & !(kByteCountMask as u32)) as usize;
         let expected = 2 + 4 + body;
         if cnt != expected {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "rbytes: read_stl_vec: byte count {cnt} != expected {expected}"
             )));
         }

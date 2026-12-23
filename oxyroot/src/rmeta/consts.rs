@@ -1,19 +1,8 @@
+use crate::{Error, Result};
 use num;
 use num_derive::FromPrimitive;
 use num_derive::ToPrimitive;
 use std::cmp::Ordering;
-
-#[derive(Debug)]
-pub enum CantMakeError {
-    EnumNamedFromInteger(i32),
-    /// `EnumNamed::from_string` received an unknown or malformed type string.
-    EnumNamedFromString(String),
-    IntegerFromEnumNamed(EnumNamed),
-    ESTLTypeFromInteger(i32),
-    EReadWriteFromInteger(i32),
-}
-
-pub type Result<T> = std::result::Result<T, CantMakeError>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Enum {
@@ -131,11 +120,13 @@ pub enum EnumNamed {
 
 impl EnumNamed {
     pub fn from_i32(i: i32) -> Result<Self> {
-        num::FromPrimitive::from_i32(i).ok_or(CantMakeError::EnumNamedFromInteger(i))
+        num::FromPrimitive::from_i32(i)
+            .ok_or_else(|| Error::Format(format!("can not make EnumNamed from integer {i}")))
     }
 
     pub fn to_i32(self) -> Result<i32> {
-        num::ToPrimitive::to_i32(&self).ok_or(CantMakeError::IntegerFromEnumNamed(self))
+        num::ToPrimitive::to_i32(&self)
+            .ok_or_else(|| Error::Format(format!("can not make integer from EnumNamed {self:?}")))
     }
 
     pub fn from_string(s: &str) -> Result<Self> {
@@ -186,9 +177,11 @@ impl EnumNamed {
             // (kObject). The strict guard requires both the `vector<` prefix
             // and the closing `>` so that every nesting level is accepted
             // while malformed names (e.g. "vector<int") still fall through to
-            // the `Err(CantMakeError::EnumNamedFromString(_))` arm below.
+            // the `Err(Error::Format(_))` arm below.
             s if s.starts_with("vector<") && s.ends_with('>') => Ok(EnumNamed::Object),
-            _ => Err(CantMakeError::EnumNamedFromString(s.to_string())),
+            _ => Err(Error::Format(format!(
+                "can not make EnumNamed from string `{s}`"
+            ))),
         }
     }
 }
@@ -222,7 +215,8 @@ pub enum ESTLType {
 
 impl ESTLType {
     pub fn from_i32(i: i32) -> Result<Self> {
-        num::FromPrimitive::from_i32(i).ok_or(CantMakeError::ESTLTypeFromInteger(i))
+        num::FromPrimitive::from_i32(i)
+            .ok_or_else(|| Error::Format(format!("can not make ESTLType from integer {i}")))
     }
 
     // pub fn to_i32(&self) -> Result<i32> {
@@ -288,7 +282,8 @@ pub enum EReadWrite {
 
 impl EReadWrite {
     pub fn from_i32(i: i32) -> Result<Self> {
-        num::FromPrimitive::from_i32(i).ok_or(CantMakeError::EReadWriteFromInteger(i))
+        num::FromPrimitive::from_i32(i)
+            .ok_or_else(|| Error::Format(format!("can not make EReadWrite from integer {i}")))
     }
 
     pub fn to_i32(self) -> i32 {
@@ -330,7 +325,8 @@ impl PartialOrd<i32> for EReadWrite {
 
 #[cfg(test)]
 mod tests {
-    use crate::rmeta::{CantMakeError, EReadWrite, EnumNamed};
+    use crate::Error;
+    use crate::rmeta::{EReadWrite, EnumNamed};
 
     #[test]
     fn compare_eread_write() {
@@ -387,7 +383,7 @@ mod tests {
     #[test]
     fn from_string_unknown_or_malformed_returns_error() {
         // unknown or malformed type strings must return
-        // Err(CantMakeError::EnumNamedFromString(_)) instead of panicking.
+        // Err(Error::Format(_)) instead of panicking.
         for name in [
             "vector<int",
             "vector<vector<int32_t",
@@ -396,13 +392,12 @@ mod tests {
         ] {
             let err = EnumNamed::from_string(name).unwrap_err();
             let got = match &err {
-                CantMakeError::EnumNamedFromString(s) => Some(s.clone()),
+                Error::Format(s) => Some(s.clone()),
                 _ => None,
             };
-            assert_eq!(
-                got.as_deref(),
-                Some(name),
-                "{:?} must map to Err(EnumNamedFromString({:?})), got {:?}",
+            assert!(
+                got.as_deref().is_some_and(|s| s.contains(name)),
+                "{:?} must map to Err(Error::Format(_)) mentioning {:?}, got {:?}",
                 name,
                 name,
                 err
@@ -450,15 +445,15 @@ mod tests {
         }
         // strictness: a malformed name without a closing '>' must NOT be
         // accepted by the vector guard; from_string returns
-        // Err(CantMakeError::EnumNamedFromString(_)) on such inputs instead
+        // Err(Error::Format(_)) on such inputs instead
         // of panicking.
         assert!(matches!(
             EnumNamed::from_string("vector<int"),
-            Err(CantMakeError::EnumNamedFromString(_))
+            Err(Error::Format(_))
         ));
         assert!(matches!(
             EnumNamed::from_string("vector<vector<int32_t"),
-            Err(CantMakeError::EnumNamedFromString(_))
+            Err(Error::Format(_))
         ));
         // the well-formed forms of the same names DO satisfy the guard
         assert!("vector<int32_t>".starts_with("vector<") && "vector<int32_t>".ends_with('>'));

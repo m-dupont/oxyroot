@@ -8,9 +8,7 @@ use crate::diff_write::common::*;
 #[cfg(feature = "derive")]
 use anyhow::{Context, Result};
 #[cfg(feature = "derive")]
-use oxyroot::{
-    Marshaler, MarshallerKind, MarshallerResult, NestedStructInfo, StructField, StructVecElement,
-};
+use oxyroot::{Marshaler, MarshallerKind, NestedStructInfo, StructField, StructVecElement};
 #[cfg(feature = "derive")]
 use std::fs;
 
@@ -131,7 +129,7 @@ fn write_custom_struct_new_branch_default_split() -> Result<()> {
                 mask: [r.read_u16()?, r.read_u16()?],
             })
         })
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()?;
+        .collect::<oxyroot::Result<Vec<_>>>()?;
     assert_eq!(unsplit_vals.len(), 40, "unsplit value count");
     for (i, v) in unsplit_vals.iter().enumerate() {
         let e = default_split_evt_value(i as i32);
@@ -156,7 +154,7 @@ fn write_custom_struct_new_branch_default_split() -> Result<()> {
                 })?,
             })
         })
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()?;
+        .collect::<oxyroot::Result<Vec<_>>>()?;
     assert_eq!(bad_vals.len(), 40, "bad value count");
     for (i, v) in bad_vals.iter().enumerate() {
         let e = vec_bad_struct_value(i as i32);
@@ -542,7 +540,7 @@ struct VecBadSub {
 
 #[cfg(feature = "derive")]
 impl Marshaler for VecBadStruct {
-    fn marshal(&self, w: &mut oxyroot::WBuffer) -> MarshallerResult<i64> {
+    fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
         let n = Marshaler::marshal(&self.b, w)?;
         oxyroot::WBuffer::write_struct_vec_nested_member(w, &self.hits[..])?;
         Ok(n)
@@ -621,7 +619,7 @@ impl Marshaler for VecBadStruct {
 
 #[cfg(feature = "derive")]
 impl Marshaler for VecBadInner {
-    fn marshal(&self, w: &mut oxyroot::WBuffer) -> MarshallerResult<i64> {
+    fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
         let n = Marshaler::marshal(&self.c, w)?;
         oxyroot::WBuffer::write_struct_nested_member(w, &self.sub)?;
         Ok(n)
@@ -671,7 +669,7 @@ impl Marshaler for VecBadInner {
 
 #[cfg(feature = "derive")]
 impl Marshaler for VecBadSub {
-    fn marshal(&self, w: &mut oxyroot::WBuffer) -> MarshallerResult<i64> {
+    fn marshal(&self, w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
         Marshaler::marshal(&self.d, w)
     }
     fn kind() -> MarshallerKind {

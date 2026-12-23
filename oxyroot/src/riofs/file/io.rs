@@ -157,7 +157,10 @@ impl RootFileReader {
     }
 
     pub(crate) fn read_at(&mut self, start: u64, len: u64) -> Result<Vec<u8>> {
-        let reader = self.reader.as_ref().ok_or(Error::FileIsNotOpened)?;
+        let reader = self
+            .reader
+            .as_ref()
+            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?;
         let mut buf = vec![0; len as usize];
         reader.read_exact_at(&mut buf, start)?;
         Ok(buf)
@@ -185,11 +188,11 @@ impl RootFileWriter {
     pub(crate) fn write_at(&mut self, buf: &[u8], start: u64) -> Result<()> {
         self.writer
             .as_mut()
-            .ok_or(Error::FileIsNotOpened)?
+            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?
             .seek(SeekFrom::Start(start))?;
         self.writer
             .as_mut()
-            .ok_or(Error::FileIsNotOpened)?
+            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?
             .write_all(buf)?;
         Ok(())
     }

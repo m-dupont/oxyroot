@@ -34,8 +34,8 @@ fn check_header_mismatch() -> Result<()> {
     r.skip(10)?;
     let err = r.check_header(&hdr).unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
     Ok(())
 }
@@ -216,24 +216,24 @@ fn rbuffer_truncated_input_returns_error() {
     let mut r = RBuffer::new(&buf, 0);
     let err = r.read_i32().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // read_array_u8 for more bytes than available.
     let mut r = RBuffer::new(&buf, 0);
     let err = r.read_array_u8(10).unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // read_string with a length byte declaring more bytes than available.
     let mut r = RBuffer::new(&[200, b'h', b'i'], 0);
     let err = r.read_string().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // Exactly-at-boundary reads still succeed.
@@ -283,8 +283,8 @@ fn read_stl_string_member_rejects_bad_count() {
     let mut r = RBuffer::new(&bytes, 0);
     let err = r.read_stl_string_member().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // also reject a missing 00 0A marker
@@ -292,8 +292,8 @@ fn read_stl_string_member_rejects_bad_count() {
     let mut r = RBuffer::new(&bytes, 0);
     let err = r.read_stl_string_member().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 
@@ -398,8 +398,8 @@ fn read_stl_vec_rejects_corrupt_streams() {
     let mut r = RBuffer::new(&bytes, 0);
     let err = r.read_stl_vec_i32().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // bad byte count (declares 7 instead of 6)
@@ -407,8 +407,8 @@ fn read_stl_vec_rejects_corrupt_streams() {
     let mut r = RBuffer::new(&bytes, 0);
     let err = r.read_stl_vec_i32().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // negative element count (-1)
@@ -416,8 +416,8 @@ fn read_stl_vec_rejects_corrupt_streams() {
     let mut r = RBuffer::new(&bytes, 0);
     let err = r.read_stl_vec_i32().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 
@@ -477,7 +477,7 @@ fn read_struct_nested_array_member_roundtrips_and_rejects_corruption() {
             })
         })
         .unwrap_err();
-    assert!(matches!(err, Error::Misc(_)), "got {err:?}");
+    assert!(matches!(err, Error::Format(_)), "got {err:?}");
 }
 
 /// `read_struct_vec_nested_member` must decode the object-wise
@@ -538,10 +538,10 @@ fn read_struct_vec_nested_member_roundtrips_and_rejects_corruption() {
             })
         })
         .unwrap_err();
-    assert!(matches!(err, Error::Misc(_)), "got {err:?}");
+    assert!(matches!(err, Error::Format(_)), "got {err:?}");
 }
 
-/// `skip_version` must return an `Err(Error::Misc)` instead of an
+/// `skip_version` must return an `Err(Error::Format)` instead of an
 /// `unimplemented!()` panic when the class version is `<= 1` and the
 /// class is known (unsupported legacy framing).
 #[test]
@@ -550,16 +550,16 @@ fn skip_version_unsupported_returns_error() {
     let mut r = RBuffer::new(&[0x00, 0x01], 0);
     let err = r.skip_version("TClass").unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 
     // version 0 likewise
     let mut r = RBuffer::new(&[0x00, 0x00], 0);
     let err = r.skip_version("TClass").unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }
 
@@ -611,7 +611,7 @@ fn read_object_any_version0_new_class_returns_error() {
     let mut r = RBuffer::new(&buf, 0);
     let err = r.read_object_any_into().unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
 }

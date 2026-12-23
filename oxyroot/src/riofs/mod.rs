@@ -9,6 +9,6 @@ pub mod utils;
 pub(crate) use key::Key;
 pub use key::KeyInfo;
 
-pub use error::Error;
-pub use error::Result;
+pub(crate) use error::Error;
+pub(crate) use error::Result;
 pub use file::{Directory, ReadableObject, WritableObject};

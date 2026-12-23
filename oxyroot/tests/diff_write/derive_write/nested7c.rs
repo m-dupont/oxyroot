@@ -567,7 +567,7 @@ fn write_nested7c_case(
 
     // `[Hit7c; 2]` unsplit leaf: N consecutive per-element class-buffer
     // frames per entry.
-    let decode_hit = |r: &mut oxyroot::RBuffer| -> oxyroot::MarshallerResult<Hit7c> {
+    let decode_hit = |r: &mut oxyroot::RBuffer| -> oxyroot::Result<Hit7c> {
         let det = r.read_i32()?;
         let edep = r.read_f32()?;
         let tag = r.read_stl_string_member()?;
@@ -580,7 +580,7 @@ fn write_nested7c_case(
             let b = r.read_struct_nested_member(decode_hit)?;
             Ok([a, b])
         })
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()
+        .collect::<oxyroot::Result<Vec<_>>>()
         .context("pair[2] basket")?;
     assert_eq!(pairs.len(), n_entries as usize, "pair count");
     for (i, got) in pairs.iter().enumerate() {

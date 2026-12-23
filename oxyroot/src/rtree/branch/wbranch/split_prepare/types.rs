@@ -315,8 +315,7 @@ where
             // entry: the recursive leaf children marshal their own bytes
             // from the same item through `marshal_field_path` (the frame is
             // not written here, only the descriptor lookup validates).
-            item.marshal_field_path(&full_path, &mut WBuffer::new(0))
-                .map_err(crate::riofs::Error::Rbytes)?;
+            item.marshal_field_path(&full_path, &mut WBuffer::new(0))?;
             let mut total = 0i32;
             for c in children.iter_mut() {
                 let n = write_split_child(0, c, item, &full_path, split, file, seek_pdir)?;
@@ -334,9 +333,7 @@ where
             // relative to the TOP struct item (the same convention as
             // `SplitChild::Leaf::path`), so the count and the columns are
             // marshaled through it directly instead of the growing `base`.
-            let (count, _) = item
-                .marshal_vec_len(path, &mut WBuffer::new(0))
-                .map_err(crate::riofs::Error::Rbytes)?;
+            let (count, _) = item.marshal_vec_len(path, &mut WBuffer::new(0))?;
             // ROOT keeps `fMaximum` up to date while filling
             // (`TBranchElement.cxx:1493`); the columns are synced on flush.
             *max_len = (*max_len).max(i32::try_from(count).unwrap_or(i32::MAX));

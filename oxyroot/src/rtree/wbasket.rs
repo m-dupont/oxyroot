@@ -170,7 +170,7 @@ impl Marshaler for WBasket {
         w.write_i32(self.basket.buf_size)?;
 
         if self.basket.iobits.0 != 0 {
-            return Err(crate::rbytes::Error::Misc(format!(
+            return Err(crate::rbytes::Error::Format(format!(
                 "WBasket::marshal: non-zero fIOBits ({}) is not supported",
                 self.basket.iobits.0
             )));
@@ -223,7 +223,7 @@ mod tests {
         assert!(wb.marshal(&mut w).is_ok());
     }
 
-    /// A non-zero `fIOBits` must return `Err(crate::rbytes::Error::Misc)`
+    /// A non-zero `fIOBits` must return `Err(crate::rbytes::Error::Format)`
     /// instead of hitting the `unimplemented!()` panic.
     #[test]
     fn wbasket_marshal_nonzero_iobits_returns_error() {
@@ -233,8 +233,8 @@ mod tests {
         let mut w = WBuffer::new(0);
         let err = wb.marshal(&mut w).unwrap_err();
         assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 }

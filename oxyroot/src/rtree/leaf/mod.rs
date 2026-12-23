@@ -85,7 +85,7 @@ impl Marshaler for Leaf {
             // Leaf::L(_) => {}
             Leaf::O(i) => i.marshal(w),
             Leaf::C(i) => i.marshal(w),
-            _ => Err(crate::rbytes::Error::Misc(format!(
+            _ => Err(crate::rbytes::Error::Format(format!(
                 "not yet implemented: Leaf::marshal for {:?}",
                 self
             ))),
@@ -295,7 +295,7 @@ impl Leaf {
         // `FillLeavesMember` member-wise sequence), everything else goes
         // through the framed `LeafElement` path.
         match self {
-            Leaf::Base(_) => Err(crate::rbytes::Error::Misc(
+            Leaf::Base(_) => Err(crate::rbytes::Error::Format(
                 "not yet implemented: Leaf::write_to_buffer for TLeaf (Base)".to_string(),
             )),
             // A flat custom struct (`MarshallerKind::Struct`) is written per
@@ -381,44 +381,44 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Leaf {
             "TLeaf" => obj
                 .downcast::<TLeaf>()
                 .map(|o| Leaf::Base(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafI" => obj
                 .downcast::<LeafI>()
                 .map(|o| Leaf::I(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafS" => obj
                 .downcast::<LeafS>()
                 .map(|o| Leaf::S(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafF" => obj
                 .downcast::<LeafF>()
                 .map(|o| Leaf::F(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafD" => obj
                 .downcast::<LeafD>()
                 .map(|o| Leaf::D(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafB" => obj
                 .downcast::<LeafB>()
                 .map(|o| Leaf::B(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafL" => obj
                 .downcast::<LeafL>()
                 .map(|o| Leaf::L(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafO" => obj
                 .downcast::<LeafO>()
                 .map(|o| Leaf::O(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafC" => obj
                 .downcast::<LeafC>()
                 .map(|o| Leaf::C(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
             "TLeafElement" => obj
                 .downcast::<LeafElement>()
                 .map(|o| Leaf::Element(*o))
-                .map_err(|_| crate::rbytes::Error::Misc(leaf_downcast_err(&cls))),
-            other => Err(crate::rbytes::Error::Misc(format!(
+                .map_err(|_| crate::rbytes::Error::Format(leaf_downcast_err(&cls))),
+            other => Err(crate::rbytes::Error::Format(format!(
                 "unsupported leaf class `{other}` (expected a TLeaf* class)"
             ))),
         }

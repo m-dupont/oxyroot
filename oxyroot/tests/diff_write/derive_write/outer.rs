@@ -160,7 +160,7 @@ fn write_outer_case(
     //
     // `decode_middle` is a free function (not a closure) so the fn item
     // is `Copy` and can be passed by value to both nested members.
-    fn decode_middle(r: &mut oxyroot::RBuffer) -> oxyroot::MarshallerResult<Inner> {
+    fn decode_middle(r: &mut oxyroot::RBuffer) -> oxyroot::Result<Inner> {
         let id = r.read_i32()?;
         let leaf = r.read_struct_nested_member(|r| {
             Ok(Leaf {
@@ -190,7 +190,7 @@ fn write_outer_case(
             let n = r.read_i32()?;
             Ok(Outer { first, second, n })
         })
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()?;
+        .collect::<oxyroot::Result<Vec<_>>>()?;
     assert_eq!(vals.len(), n_entries as usize, "value count");
     for (i, v) in vals.iter().enumerate() {
         let e = outer_value(i as i32);

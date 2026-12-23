@@ -138,7 +138,7 @@ fn split_nested_roundtrip_through_reader() {
         // `write_struct_nested_array_member` class-buffer frames
         // (`read_struct_nested_member` verifies the masked count and
         // the class version).
-        let decode_hit = |r: &mut crate::RBuffer| -> oxyroot::MarshallerResult<ProbeHit> {
+        let decode_hit = |r: &mut crate::RBuffer| -> oxyroot::Result<ProbeHit> {
             let det = r.read_i32()?;
             let edep = r.read_f32()?;
             let tag = r.read_stl_string_member()?;
@@ -151,7 +151,7 @@ fn split_nested_roundtrip_through_reader() {
                 let b = r.read_struct_nested_member(decode_hit)?;
                 Ok([a, b])
             })
-            .collect::<oxyroot::MarshallerResult<Vec<_>>>()
+            .collect::<oxyroot::Result<Vec<_>>>()
             .expect("pair[2] basket");
         assert_eq!(read_pair.len(), 3);
         for (i, got) in read_pair.iter().enumerate() {
@@ -178,7 +178,7 @@ fn split_nested_roundtrip_through_reader() {
         let primary = parent.branch("primary").expect("primary branch");
         let read_primary: Vec<ProbeHit> = primary
             .get_basket(|r| r.read_struct_nested_member(decode_hit))
-            .collect::<oxyroot::MarshallerResult<Vec<_>>>()
+            .collect::<oxyroot::Result<Vec<_>>>()
             .expect("primary basket");
         assert_eq!(read_primary.len(), 3);
         for (i, got) in read_primary.iter().enumerate() {
@@ -190,7 +190,7 @@ fn split_nested_roundtrip_through_reader() {
         // Mirror decode of the unsplit `mid` whole-struct frame (the
         // nested `Mid` carries a nested `Hit` member: the recursion
         // writes the same frame per level).
-        let decode_mid = |r: &mut crate::RBuffer| -> oxyroot::MarshallerResult<ProbeMid> {
+        let decode_mid = |r: &mut crate::RBuffer| -> oxyroot::Result<ProbeMid> {
             let mid_id = r.read_i32()?;
             let inner = r.read_struct_nested_member(decode_hit)?;
             Ok(ProbeMid { mid_id, inner })
@@ -198,7 +198,7 @@ fn split_nested_roundtrip_through_reader() {
         let mid = parent.branch("mid").expect("mid branch");
         let read_mid: Vec<ProbeMid> = mid
             .get_basket(|r| r.read_struct_nested_member(decode_mid))
-            .collect::<oxyroot::MarshallerResult<Vec<_>>>()
+            .collect::<oxyroot::Result<Vec<_>>>()
             .expect("mid basket");
         assert_eq!(read_mid.len(), 3);
         for (i, got) in read_mid.iter().enumerate() {
@@ -243,7 +243,7 @@ fn split_nested_roundtrip_through_reader() {
         let parent = tree.branch("evt").expect("branch evt");
 
         // `[Inner; 2]` stays an unsplit leaf at any split level.
-        let decode_hit = |r: &mut crate::RBuffer| -> oxyroot::MarshallerResult<ProbeHit> {
+        let decode_hit = |r: &mut crate::RBuffer| -> oxyroot::Result<ProbeHit> {
             let det = r.read_i32()?;
             let edep = r.read_f32()?;
             let tag = r.read_stl_string_member()?;
@@ -256,7 +256,7 @@ fn split_nested_roundtrip_through_reader() {
                 let b = r.read_struct_nested_member(decode_hit)?;
                 Ok([a, b])
             })
-            .collect::<oxyroot::MarshallerResult<Vec<_>>>()
+            .collect::<oxyroot::Result<Vec<_>>>()
             .expect("pair[2] basket");
         assert_eq!(read_pair.len(), 3);
         for (i, got) in read_pair.iter().enumerate() {

@@ -191,7 +191,7 @@ fn streamer_info_marshal_writes_v9() {
     );
 }
 
-/// `Streamer::try_from` must return `Err(rbytes::Error::Misc)` for a
+/// `Streamer::try_from` must return `Err(rbytes::Error::Format)` for a
 /// factory object whose class is not a `TStreamer*` variant (here a
 /// `TNamed`), never panic: the unknown-class arm reports the class name.
 #[test]
@@ -200,7 +200,7 @@ fn streamer_try_from_unknown_class_returns_error() {
         Box::new(crate::rbase::Named::default());
     let err = Streamer::try_from(named).unwrap_err();
     match err {
-        crate::rbytes::Error::Misc(msg) => {
+        crate::rbytes::Error::Format(msg) => {
             assert!(
                 msg.contains("TNamed"),
                 "error must report the unknown class, got `{msg}`"
@@ -211,7 +211,7 @@ fn streamer_try_from_unknown_class_returns_error() {
 }
 
 /// A `TStreamerInfo` payload whose `fElements` object-any slot is a null
-/// pointer (`kNullTag`) must be rejected with `Err(rbytes::Error::Misc)`
+/// pointer (`kNullTag`) must be rejected with `Err(rbytes::Error::Format)`
 /// instead of panicking on the former `.expect("something is wrong")`.
 #[test]
 fn streamer_info_unmarshal_null_elements_returns_error() {
@@ -241,7 +241,7 @@ fn streamer_info_unmarshal_null_elements_returns_error() {
     let mut si = StreamerInfo::default();
     let err = crate::rbytes::Unmarshaler::unmarshal(&mut si, &mut r).unwrap_err();
     match err {
-        crate::rbytes::Error::Misc(msg) => {
+        crate::rbytes::Error::Format(msg) => {
             assert!(
                 msg.contains("null fElements"),
                 "error must report the null fElements, got `{msg}`"
@@ -286,7 +286,7 @@ fn visitor_depth_limit_and_unsupported_stl_return_error() {
 }
 
 /// A `TStreamerElement` record at version 1 must be rejected with
-/// `Err(rbytes::Error::Misc)` (ROOT v1 uses `ReadStaticArray` for
+/// `Err(rbytes::Error::Format)` (ROOT v1 uses `ReadStaticArray` for
 /// `fMaxIndex`, a different on-disk encoding) instead of panicking.
 #[test]
 fn streamer_element_unmarshal_v1_returns_error() {
@@ -304,7 +304,7 @@ fn streamer_element_unmarshal_v1_returns_error() {
     let mut decoded = StreamerElement::default();
     let err = crate::rbytes::Unmarshaler::unmarshal(&mut decoded, &mut r).unwrap_err();
     match err {
-        crate::rbytes::Error::Misc(msg) => {
+        crate::rbytes::Error::Format(msg) => {
             assert!(
                 msg.contains("version 1"),
                 "error must report the unsupported version 1, got `{msg}`"

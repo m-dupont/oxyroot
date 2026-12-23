@@ -84,7 +84,7 @@ where
 
     let si = DBSTREAMER
         .get(typename, vers)
-        .ok_or_else(|| crate::rdict::error::Error::CanNotFoundClass(typename.to_string()))?;
+        .ok_or_else(|| crate::rdict::error::Error::StreamerClassNotFound(typename.to_string()))?;
 
     trace!(";streamer_info_from.si: {:?}", si);
 
@@ -110,7 +110,7 @@ pub(crate) fn streamer_info(name: &str, vers: i16) -> Result<StreamerInfo> {
 pub(crate) fn try_streamer_info(name: &str, vers: i16) -> Result<StreamerInfo> {
     match DBSTREAMER.get(name, vers) {
         Some(si) => Ok(si),
-        None => Err(crate::rdict::error::Error::CanNotFoundClass(
+        None => Err(crate::rdict::error::Error::StreamerClassNotFound(
             name.to_string(),
         )),
     }
@@ -127,14 +127,14 @@ mod tests {
     fn streamer_info_unknown_class_returns_error() {
         let err = streamer_info("NonExistentClass_H5", -1).unwrap_err();
         assert!(
-            matches!(err, crate::rdict::error::Error::CanNotFoundClass(ref name) if name == "NonExistentClass_H5"),
+            matches!(err, crate::rdict::error::Error::StreamerClassNotFound(ref name) if name == "NonExistentClass_H5"),
             "expected CanNotFoundClass(\"NonExistentClass_H5\"), got {err:?}"
         );
 
         // `try_streamer_info` keeps the same non-panicking behavior.
         let err = try_streamer_info("NonExistentClass_H5", -1).unwrap_err();
         assert!(
-            matches!(err, crate::rdict::error::Error::CanNotFoundClass(_)),
+            matches!(err, crate::rdict::error::Error::StreamerClassNotFound(_)),
             "expected CanNotFoundClass, got {err:?}"
         );
     }

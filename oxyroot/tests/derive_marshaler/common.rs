@@ -25,7 +25,7 @@ pub(crate) struct FlatAll {
 pub(crate) struct ManualMarshaler;
 
 impl oxyroot::Marshaler for ManualMarshaler {
-    fn marshal(&self, _w: &mut oxyroot::WBuffer) -> oxyroot::MarshallerResult<i64> {
+    fn marshal(&self, _w: &mut oxyroot::WBuffer) -> oxyroot::Result<i64> {
         Ok(0)
     }
     fn kind() -> oxyroot::MarshallerKind {

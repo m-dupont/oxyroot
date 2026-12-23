@@ -368,7 +368,7 @@ impl WBuffer {
     /// container size as an `Int_t`), rather than silently truncating.
     pub fn write_stl_vec_len(&mut self, len: usize) -> Result<(usize, i64)> {
         let n = i32::try_from(len).map_err(|e| {
-            Error::Misc(format!(
+            Error::Format(format!(
                 "WBuffer.write_stl_vec_len: element count {len} does not fit an i32 \
                  (ROOT kSTLNode column count): {e}"
             ))

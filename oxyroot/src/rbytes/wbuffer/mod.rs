@@ -61,7 +61,7 @@ pub struct WBuffer {
 /// explicit so no oversized record can ever be written.
 pub(crate) fn encode_byte_count(cnt: usize) -> Result<u32> {
     if cnt >= K_MAX_MAP_COUNT {
-        return Err(Error::Misc(format!(
+        return Err(Error::Format(format!(
             "encode_byte_count: byte count {cnt} >= K_MAX_MAP_COUNT {:?} (ROOT TBufferFile::SetByteCount kMaxMapCount bound)",
             K_MAX_MAP_COUNT
         )));

@@ -39,8 +39,10 @@ impl RootFile {
     pub(crate) fn reader(&self) -> Result<&RootFileReader> {
         match &self.inner {
             RootFileInner::Reader(r) => Ok(r),
-            RootFileInner::Writer(_) => Err(Error::FileIsOpenedWriteOnly),
-            _ => Err(Error::FileIsNotOpened),
+            RootFileInner::Writer(_) => Err(Error::InvalidFileMode(
+                "file is opened write-only".to_string(),
+            )),
+            _ => Err(Error::InvalidFileMode("file is not opened".to_string())),
         }
     }
 
@@ -51,8 +53,10 @@ impl RootFile {
     pub(crate) fn writer(&mut self) -> Result<&mut RootFileWriter> {
         match &mut self.inner {
             RootFileInner::Writer(w) => Ok(w),
-            RootFileInner::Reader(_) => Err(Error::FileIsOpenedReadOnly),
-            _ => Err(Error::FileIsNotOpened),
+            RootFileInner::Reader(_) => Err(Error::InvalidFileMode(
+                "file is opened read-only".to_string(),
+            )),
+            _ => Err(Error::InvalidFileMode("file is not opened".to_string())),
         }
     }
 
@@ -74,7 +78,10 @@ impl RootFile {
         use std::io::Write;
         match &mut self.inner {
             RootFileInner::Writer(w) => {
-                let buf = w.writer.as_mut().ok_or(Error::FileIsNotOpened)?;
+                let buf = w
+                    .writer
+                    .as_mut()
+                    .ok_or_else(|| Error::InvalidFileMode("file is not opened".to_string()))?;
                 buf.flush()?;
                 Ok(())
             }

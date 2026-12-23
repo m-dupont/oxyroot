@@ -1,7 +1,7 @@
 use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
-use crate::rbytes::{self, Error::Misc};
+use crate::rbytes::{self, Error};
 use crate::rbytes::{RVersioner, Unmarshaler};
 use crate::rcont;
 use crate::rdict::Streamers;
@@ -140,7 +140,7 @@ impl Unmarshaler for StreamerInfo {
         self.clsver = r.read_i32()?;
 
         let objs: Box<dyn FactoryItemRead> = r.read_object_any_into()?.ok_or_else(|| {
-            Misc(format!(
+            Error::Format(format!(
                 "TStreamerInfo `{}` has null fElements",
                 self.named.name()
             ))
@@ -149,7 +149,7 @@ impl Unmarshaler for StreamerInfo {
         let objarr = *objs
             .downcast::<rcont::objarray::ReaderObjArray>()
             .map_err(|_| {
-                Misc(format!(
+                Error::Format(format!(
                     "TStreamerInfo `{}` fElements is not a TObjArray",
                     self.named.name()
                 ))

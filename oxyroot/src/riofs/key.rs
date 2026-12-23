@@ -152,7 +152,7 @@ impl Unmarshaler for Key {
         let obj_len = r.read_i32()?;
         let timestamp = r.read_u32()? as i64;
         let datetime = DateTime::from_timestamp(timestamp, 0).ok_or_else(|| {
-            crate::rbytes::Error::Misc(format!("KEY: invalid datetime timestamp {}", timestamp))
+            crate::rbytes::Error::Format(format!("KEY: invalid datetime timestamp {}", timestamp))
         })?;
         let key_len = r.read_i16()? as i32;
         let cycle = r.read_i16()?;
@@ -205,7 +205,7 @@ impl Marshaler for Key {
         w.write_i32(self.n_bytes)?;
 
         if self.n_bytes < 0 {
-            return Err(crate::rbytes::Error::Misc(format!(
+            return Err(crate::rbytes::Error::Format(format!(
                 "KEY::marshal: n_bytes < 0 ({})",
                 self.n_bytes
             )));
@@ -554,7 +554,7 @@ impl Key {
 
     pub(crate) fn write_to_file(&self, w: &mut RootFileWriter) -> Result<()> {
         if self.left > 0 {
-            return Err(riofs::Error::CantLoadKeyPayload(format!(
+            return Err(riofs::Error::Format(format!(
                 "KEY::write_to_file: left > 0 ({})",
                 self.left
             )));
@@ -634,7 +634,10 @@ mod tests {
 
         let mut w = WBuffer::new(0);
         let err = key.marshal(&mut w).unwrap_err();
-        assert!(matches!(err, crate::rbytes::Error::Misc(_)), "got {err:?}");
+        assert!(
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "got {err:?}"
+        );
     }
 
     /// Unmarshaling a truncated KEY buffer must return an Err (the RBuffer
@@ -649,6 +652,9 @@ mod tests {
         let mut key = Key::default();
         let mut r = RBuffer::new(&buf, 0);
         let err = key.unmarshal(&mut r).unwrap_err();
-        assert!(matches!(err, crate::rbytes::Error::Misc(_)), "got {err:?}");
+        assert!(
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "got {err:?}"
+        );
     }
 }

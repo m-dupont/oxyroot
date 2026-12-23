@@ -269,7 +269,6 @@ mod rvers;
 mod utils;
 
 pub use rcompress::Compression;
-pub use rcompress::Error as CompressionError;
 pub use rhist::{TAxis, TH1D};
 pub use riofs::KeyInfo;
 pub use riofs::file::RootFile;
@@ -289,9 +288,7 @@ pub use rbytes::Unmarshaler;
 pub use rbytes::UnmarshalerInto;
 pub use rbytes::rbuffer::RBuffer;
 
-pub use rbytes::Error as MarshallerError;
 pub use rbytes::Marshaler;
-pub use rbytes::Result as MarshallerResult;
 
 #[doc(hidden)]
 pub use rbytes::MarshallerKind;

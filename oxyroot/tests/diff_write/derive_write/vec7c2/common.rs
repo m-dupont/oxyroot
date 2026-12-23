@@ -125,7 +125,7 @@ enum ColKind {
 /// `kSTLMemberNode` column of an entry with an empty vector) yields no
 /// value instead of an error: oxyroot records the basket offset of every
 /// entry, so an empty entry is a valid 0-byte basket slice.
-fn decode_col(r: &mut oxyroot::RBuffer, kind: ColKind) -> oxyroot::MarshallerResult<Vec<ColVal>> {
+fn decode_col(r: &mut oxyroot::RBuffer, kind: ColKind) -> oxyroot::Result<Vec<ColVal>> {
     if r.is_empty() {
         return Ok(Vec::new());
     }
@@ -183,7 +183,7 @@ fn col_vals(tree: &oxyroot::ReaderTree, name: &str, kind: ColKind) -> Result<Vec
         .with_context(|| format!("no child branch {name}"))?;
     let out = b
         .get_basket(|r| decode_col(r, kind))
-        .collect::<oxyroot::MarshallerResult<Vec<_>>>()?;
+        .collect::<oxyroot::Result<Vec<_>>>()?;
     Ok(out)
 }
 

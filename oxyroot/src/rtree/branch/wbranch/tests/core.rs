@@ -114,9 +114,9 @@ fn typed_marshaler_iter_exhaustion_is_stable() {
 
 /// A manual `Marshaler` struct whose `StructField` metadata is invalid
 /// (unknown `root_type`) must NOT panic in `WriterTree::new_branch`
-/// (which keeps its infallible `-> ()` signature): the `rdict::Error`
-/// is deferred to `WBranch::write` and surfaces as
-/// `Err(crate::Error::Format(_))` from `WriterTree::write`.
+/// (which keeps its infallible `-> ()` signature): the streamer-builder
+/// error is deferred to `WBranch::write` and surfaces as
+/// `Err(crate::Error::Unsupported(_))` from `WriterTree::write`.
 #[test]
 fn new_branch_with_invalid_struct_field_defers_error_to_write() {
     use crate::rbytes::{MarshallerKind, StructField};
@@ -124,7 +124,7 @@ fn new_branch_with_invalid_struct_field_defers_error_to_write() {
 
     // A minimal manual struct Marshaler carrying one field with an
     // unsupported root_type ("Complex128"): the streamer builder rejects
-    // it with `rdict::Error::Unsupported`.
+    // it with `crate::Error::Unsupported`.
     struct BadStruct;
     impl Marshaler for BadStruct {
         fn marshal(&self, _w: &mut WBuffer) -> crate::rbytes::Result<i64> {
@@ -163,8 +163,8 @@ fn new_branch_with_invalid_struct_field_defers_error_to_write() {
     let _ = std::fs::remove_file(&path);
 
     assert!(
-        matches!(err, crate::Error::Format(_)),
-        "expected crate::Error::Format, got {err:?}"
+        matches!(err, crate::Error::Unsupported(_)),
+        "expected crate::Error::Unsupported, got {err:?}"
     );
     assert!(
         err.to_string().contains("Complex128"),

@@ -105,7 +105,10 @@ impl TDirectoryFile {
             return Ok(());
         }
         if self.seek_keys < 0 {
-            return Err(Error::DirectoryNegativeSeekKeys(self.seek_keys));
+            return Err(Error::Format(format!(
+                "directory has negative seek_keys {}",
+                self.seek_keys
+            )));
         }
 
         let data = reader.read_at(self.seek_keys as u64, self.n_bytes_keys as u64)?;
@@ -155,7 +158,7 @@ impl TDirectoryFile {
             .iter()
             .filter(|k| k.name() == name)
             .max_by_key(|k| k.cycle())
-            .ok_or_else(|| Error::KeyNotInFile {
+            .ok_or_else(|| Error::KeyNotFound {
                 key: name.to_string(),
                 file: reader.to_string(),
             })?;
@@ -197,7 +200,9 @@ impl TDirectoryFile {
         );
 
         if (nbytesname as u64 + min_dir_record + begin) > (file.end() as u64) {
-            return Err(crate::riofs::error::Error::FileHasAnIncorrectHeaderLength);
+            return Err(Error::Format(
+                "file has an incorrect header length".to_string(),
+            ));
         }
 
         let read_len = nbytes.min((file.end() as u64) - begin);
@@ -231,11 +236,10 @@ impl TDirectoryFile {
         dir.dir.named.title = r.read_string()?.to_string();
 
         if dir.n_bytes_name < 10 || dir.n_bytes_name > 1000 {
-            return Err(crate::riofs::error::Error::CantReadDirectoryInfo {
-                n_bytes_name_read: dir.n_bytes_name,
-                n_bytes_name_min_allowed: 10,
-                n_bytes_name_max_allowed: 1000,
-            });
+            return Err(Error::Format(format!(
+                "cannot read directory info: n_bytes_name {} out of allowed range [10, 1000]",
+                dir.n_bytes_name
+            )));
         }
 
         Ok(dir)
@@ -376,7 +380,7 @@ impl TDirectoryFile {
 
         let key = match keys.len() {
             0 => {
-                return Err(Error::KeyNotInFile {
+                return Err(Error::KeyNotFound {
                     key: name.to_string(),
                     file: file.to_string(),
                 });
@@ -393,7 +397,10 @@ impl TDirectoryFile {
         let obj = key.object(file, ctx)?;
 
         match obj {
-            None => Err(Error::ObjectNotInDirectory(namecycle.to_string())),
+            None => Err(Error::KeyNotFound {
+                key: namecycle.to_string(),
+                file: String::new(),
+            }),
             Some(o) => Ok(o),
         }
     }
@@ -444,13 +451,13 @@ impl Unmarshaler for TDirectoryFile {
         // A corrupt (out-of-range) timestamp must return an error instead of
         // panicking on `unwrap()`.
         let ctime = DateTime::from_timestamp(ctime as i64, 0).ok_or_else(|| {
-            crate::rbytes::Error::Misc(format!(
+            Error::Format(format!(
                 "TDirectoryFile::unmarshal: invalid ctime timestamp {}",
                 ctime as i64
             ))
         })?;
         let mtime = DateTime::from_timestamp(mtime as i64, 0).ok_or_else(|| {
-            crate::rbytes::Error::Misc(format!(
+            Error::Format(format!(
                 "TDirectoryFile::unmarshal: invalid mtime timestamp {}",
                 mtime as i64
             ))

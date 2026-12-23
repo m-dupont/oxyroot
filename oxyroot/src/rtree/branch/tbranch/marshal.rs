@@ -61,7 +61,7 @@ impl Unmarshaler for TBranch {
             self.max_baskets = r.read_i32()?;
 
             if self.write_basket as usize >= self.max_baskets as usize {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     ";TBranch.unmarshal.{}: write_basket ({}) >= max_baskets ({})",
                     _beg, self.write_basket, self.max_baskets
                 )));
@@ -176,7 +176,7 @@ impl Unmarshaler for TBranch {
             self.max_baskets = r.read_i32()?;
 
             if self.write_basket as usize >= self.max_baskets as usize {
-                return Err(crate::rbytes::Error::Misc(format!(
+                return Err(crate::rbytes::Error::Format(format!(
                     ";TBranch.unmarshal.{}: write_basket ({}) >= max_baskets ({})",
                     _beg, self.write_basket, self.max_baskets
                 )));
@@ -335,7 +335,7 @@ impl Unmarshaler for TBranch {
 
             trace!("self = {:?}", self);
         } else {
-            return Err(crate::rbytes::Error::Misc(format!(
+            return Err(crate::rbytes::Error::Format(format!(
                 "not yet implemented: TBranch.unmarshal unsupported version {}",
                 hdr.vers
             )));
@@ -458,7 +458,7 @@ impl Marshaler for TBranch {
         {
             let baskets = WriterObjArray::new();
             if !self.baskets.is_empty() {
-                return Err(crate::rbytes::Error::Misc(
+                return Err(crate::rbytes::Error::Format(
                     "not yet implemented: TBranch::marshal with baskets".to_string(),
                 ));
             }

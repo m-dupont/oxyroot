@@ -48,7 +48,7 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Basket {
         let cls = obj.class().to_string();
         obj.downcast::<Basket>()
             .map(|b| *b)
-            .map_err(|_| crate::rbytes::Error::Misc(format!("expected TBasket, got `{cls}`")))
+            .map_err(|_| crate::rbytes::Error::Format(format!("expected TBasket, got `{cls}`")))
     }
 }
 
@@ -228,10 +228,10 @@ impl Unmarshaler for Basket {
         trace!(";Basket.unmarshal.{}.beg.key: {:?}", _beg, self.key);
 
         if self.class() != "TBasket" {
-            return Err(Error::WrongClass {
-                expected: "TBasket".to_owned(),
-                found: self.class().to_owned(),
-            });
+            return Err(Error::Format(format!(
+                "wrong class: expected `TBasket`, found `{}`",
+                self.class()
+            )));
         }
 
         trace!(";Basket.unmarshal.{}.pos_after_header: {}", _beg, r.pos());
@@ -244,7 +244,7 @@ impl Unmarshaler for Basket {
         self.nev_size = r.read_i32()?;
 
         if self.nev_size < 0 {
-            return Err(Error::Misc(format!(
+            return Err(Error::Format(format!(
                 "not yet implemented: Basket.unmarshal negative nev_size ({})",
                 self.nev_size
             )));
@@ -294,14 +294,14 @@ impl Unmarshaler for Basket {
                     self.offsets.push(r.read_i32()?);
                 }
                 if 20 < flag && flag < 40 {
-                    return Err(Error::Misc(format!(
+                    return Err(Error::Format(format!(
                         "not yet implemented: Basket.unmarshal flag {} (20 < flag < 40)",
                         flag
                     )));
                 }
             }
             if flag > 40 {
-                return Err(Error::Misc(format!(
+                return Err(Error::Format(format!(
                     "not yet implemented: Basket.unmarshal flag {} (> 40 without generated offsets)",
                     flag
                 )));
@@ -309,7 +309,7 @@ impl Unmarshaler for Basket {
         } else if must_gen_offsets {
             self.offsets.clear();
             if flag <= 40 {
-                return Err(Error::Misc(format!(
+                return Err(Error::Format(format!(
                     ";Basket.unmarshal.{}.flag: {} <= 40",
                     _beg, flag
                 )));
@@ -392,8 +392,8 @@ mod tests {
         let mut r = RBuffer::new(&[], 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
 
         // TKey cut off mid-way (only half of the mandatory fields present)
@@ -401,16 +401,16 @@ mod tests {
         let mut r = RBuffer::new(&key[..key.len() / 2], 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
 
         // valid TKey but nothing after it: vers read hits end of buffer
         let mut r = RBuffer::new(&key, 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -422,8 +422,8 @@ mod tests {
         let mut r = RBuffer::new(&buf, 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
         assert!(
             err.to_string().contains("nev_size"),
@@ -440,8 +440,8 @@ mod tests {
         let mut r = RBuffer::new(&buf, 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
         assert!(err.to_string().contains("flag"), "unexpected error: {err}");
     }
@@ -455,8 +455,8 @@ mod tests {
         let mut r = RBuffer::new(&buf, 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -471,8 +471,8 @@ mod tests {
         let mut r = RBuffer::new(&buf, 0);
         let err = Basket::default().unmarshal(&mut r).unwrap_err();
         assert!(
-            matches!(err, Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
     }
 
@@ -520,15 +520,15 @@ mod try_from_tests {
     use crate::rtypes::FactoryItemRead;
 
     /// A `TNamed` factory object is not a `TBasket`: `Basket::try_from`
-    /// must return `Err(Error::Misc(_))` mentioning the actual class, never
+    /// must return `Err(Error::Format(_))` mentioning the actual class, never
     /// `panic!("expecting Basket")`.
     #[test]
     fn basket_try_from_wrong_class_returns_error() {
         let obj: Box<dyn FactoryItemRead> = Box::new(crate::rbase::Named::default());
         let err = Basket::try_from(obj).unwrap_err();
         assert!(
-            matches!(err, crate::rbytes::Error::Misc(_)),
-            "expected Error::Misc, got {err:?}"
+            matches!(err, crate::rbytes::Error::Format(_)),
+            "expected Error::Format, got {err:?}"
         );
         assert!(
             err.to_string().contains("TNamed"),

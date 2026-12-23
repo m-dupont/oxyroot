@@ -113,11 +113,11 @@ fn encode_byte_count_boundary_matches_root_ge_comparison() {
     // first disallowed value: rejected (ROOT's bound is `>=`, not `>`)
     assert!(matches!(
         encode_byte_count(K_MAX_MAP_COUNT),
-        Err(Error::Misc(_))
+        Err(Error::Format(_))
     ));
     assert!(matches!(
         encode_byte_count(K_MAX_MAP_COUNT + 1),
-        Err(Error::Misc(_))
+        Err(Error::Format(_))
     ));
 }
 
@@ -127,9 +127,12 @@ fn encode_byte_count_boundary_matches_root_ge_comparison() {
 fn encode_byte_count_rejects_huge_counts_without_truncation() {
     assert!(matches!(
         encode_byte_count(u32::MAX as usize),
-        Err(Error::Misc(_))
+        Err(Error::Format(_))
     ));
-    assert!(matches!(encode_byte_count(usize::MAX), Err(Error::Misc(_))));
+    assert!(matches!(
+        encode_byte_count(usize::MAX),
+        Err(Error::Format(_))
+    ));
 }
 
 /// `set_header` rejects a negative byte count (a `hdr.pos` ahead of the
@@ -146,7 +149,7 @@ fn set_header_rejects_negative_byte_count() {
     w.w.c = 0;
     hdr.pos = 16; // pretend the header lives at offset 16
     let r = w.set_header(hdr);
-    assert!(matches!(r, Err(Error::Misc(_))), "got {r:?}");
+    assert!(matches!(r, Err(Error::Format(_))), "got {r:?}");
 }
 
 /// `write_stl_string_member` must emit the ROOT 6.40.06 in-struct
@@ -462,8 +465,8 @@ fn write_stl_vec_len_rejects_an_oversized_count() {
     let mut w = WBuffer::new(0);
     let err = w.write_stl_vec_len(i32::MAX as usize + 1).unwrap_err();
     assert!(
-        matches!(err, Error::Misc(_)),
-        "expected Error::Misc, got {err:?}"
+        matches!(err, Error::Format(_)),
+        "expected Error::Format, got {err:?}"
     );
     assert!(w.p().is_empty(), "nothing is written on error");
 }
