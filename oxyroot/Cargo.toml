@@ -43,6 +43,7 @@ paste = "1.0"
 test-log = "0.2"
 anyhow.workspace = true
 env_logger.workspace = true
+criterion = { version = "0.5", features = ["html_reports"] }
 
 [features]
 zlib-ng = ["flate2/zlib-ng"]
@@ -54,6 +55,14 @@ features = ["derive"]
 rustdoc-args = ["--cfg", "doc_cfg"]
 
 
+
+[[bench]]
+name = "read"
+harness = false
+
+[[bench]]
+name = "write"
+harness = false
 
 [[example]]
 name = "open_file_for_debug"
