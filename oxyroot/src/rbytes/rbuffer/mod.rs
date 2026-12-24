@@ -121,11 +121,12 @@ pub struct RBuffer<'a> {
     pub(crate) r: Rbuff<'a>,
     pub(crate) offset: u32,
     // sictx: Option<&'a dyn StreamerInfoContext>,
-    pub(crate) refs: HashMap<i64, RBufferRefsItem>,
+    pub(crate) refs: Option<HashMap<i64, RBufferRefsItem>>,
     skip_header: Option<i32>,
 }
 
 impl<'a> RBuffer<'a> {
+    #[inline]
     pub fn new(data: &[u8], offset: u32) -> RBuffer<'_> {
         RBuffer {
             r: Rbuff { p: data, c: 0 },
@@ -148,10 +149,12 @@ impl<'a> RBuffer<'a> {
         self.len() <= 0
     }
 
+    #[inline]
     pub fn pos(&self) -> i64 {
         self.r.c as i64 + self.offset as i64
     }
 
+    #[inline]
     pub fn set_pos(&mut self, pos: i64) {
         let pos = pos - self.offset as i64;
         assert!(pos >= 0);
@@ -166,6 +169,19 @@ impl<'a> RBuffer<'a> {
     pub fn rewind(&mut self, s: i64) -> Result<()> {
         self.set_pos(self.pos() - s);
         Ok(())
+    }
+
+    /// `true` when this buffer has accumulated at least one reference entry.
+    #[inline]
+    pub(crate) fn has_refs(&self) -> bool {
+        self.refs.is_some()
+    }
+
+    /// Exchange the reference table with an owned `Option`, avoiding both a
+    /// `HashMap::new()` and a `Drop` walk when neither side has references.
+    #[inline]
+    pub(crate) fn swap_refs(&mut self, refs: &mut Option<HashMap<i64, RBufferRefsItem>>) {
+        std::mem::swap(&mut self.refs, refs);
     }
 
     pub fn set_skip_header(&mut self, skip_header: Option<i32>) {

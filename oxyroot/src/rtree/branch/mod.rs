@@ -28,6 +28,127 @@ pub(crate) enum BranchChunks {
     IrregularSized((i32, Vec<Vec<u8>>, i32)), // _,_, header_bytes
 }
 
+enum ActiveBasket {
+    Regular {
+        buf: Vec<u8>,
+        pos: i64,
+        remaining: i32,
+        refs: BasketRefs,
+    },
+    Irregular {
+        chunks: std::vec::IntoIter<Vec<u8>>,
+        header_bytes: i32,
+    },
+}
+
+type BasketRefs = Option<HashMap<i64, RBufferRefsItem>>;
+
+struct StreamingBasketIter<I, F, T> {
+    chunks: I,
+    active: Option<ActiveBasket>,
+    func: F,
+    marker: PhantomData<fn() -> T>,
+}
+
+impl<I, F, T> StreamingBasketIter<I, F, T>
+where
+    I: Iterator<Item = crate::Result<BranchChunks>>,
+    F: Fn(&mut RBuffer) -> crate::Result<T>,
+{
+    fn new(chunks: I, func: F) -> Self {
+        Self {
+            chunks,
+            active: None,
+            func,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<I, F, T> Iterator for StreamingBasketIter<I, F, T>
+where
+    I: Iterator<Item = crate::Result<BranchChunks>>,
+    F: Fn(&mut RBuffer) -> crate::Result<T>,
+{
+    type Item = crate::Result<T>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            match self.active.as_mut() {
+                Some(ActiveBasket::Regular {
+                    buf,
+                    pos,
+                    remaining,
+                    refs,
+                }) => {
+                    let (result, new_pos) = {
+                        let mut r = RBuffer::new(buf, 0);
+                        r.set_pos(*pos);
+                        if refs.is_some() {
+                            r.swap_refs(refs);
+                        }
+                        let result = (self.func)(&mut r);
+                        if r.has_refs() {
+                            r.swap_refs(refs);
+                        }
+                        (result, r.pos())
+                    };
+                    *pos = new_pos;
+                    *remaining -= 1;
+                    // Drop the basket buffer as soon as it is exhausted (or a
+                    // decode error stops it) so memory is freed promptly.
+                    if result.is_err() || *remaining == 0 {
+                        self.active = None;
+                    }
+                    return Some(result);
+                }
+                Some(ActiveBasket::Irregular {
+                    chunks,
+                    header_bytes,
+                }) => {
+                    let Some(entry_buf) = chunks.next() else {
+                        self.active = None;
+                        continue;
+                    };
+                    let result = {
+                        let mut r = RBuffer::new(&entry_buf, 0);
+                        r.set_skip_header(Some(*header_bytes));
+                        (self.func)(&mut r)
+                    };
+                    return Some(result);
+                }
+                None => match self.chunks.next()? {
+                    Err(e) => return Some(Err(e)),
+                    Ok(BranchChunks::RegularSized((n, _chunk_size, buf))) => {
+                        if n <= 0 {
+                            continue;
+                        }
+                        self.active = Some(ActiveBasket::Regular {
+                            buf,
+                            pos: 0,
+                            remaining: n,
+                            refs: None,
+                        });
+                    }
+                    Ok(BranchChunks::IrregularSized((_n, data_chuncked, header_bytes))) => {
+                        trace!(
+                            ";Branch.try_get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
+                            header_bytes
+                        );
+                        if data_chuncked.is_empty() {
+                            continue;
+                        }
+                        self.active = Some(ActiveBasket::Irregular {
+                            chunks: data_chuncked.into_iter(),
+                            header_bytes,
+                        });
+                    }
+                },
+            }
+        }
+    }
+}
+
 /// Yield items from `iter`, stopping immediately after the first `Err` so
 /// downstream consumers never observe shifted entries after a basket failure.
 pub(crate) fn stop_after_err<'a, T: 'a>(
@@ -302,47 +423,10 @@ impl Branch {
                 func(&mut r)
             }))
         } else {
-            Box::new(self.try_get_baskets_buffer().flat_map(move |chunk_res| {
-                let chunk = match chunk_res {
-                    Ok(c) => c,
-                    Err(e) => return vec![Err(e)],
-                };
-                match chunk {
-                    BranchChunks::RegularSized((n, _chunk_size, buf)) => {
-                        let mut r = RBuffer::new(&buf, 0);
-                        let cap = n.max(0) as usize;
-                        let mut v = Vec::with_capacity(cap);
-
-                        for _i in 0..n {
-                            match func(&mut r) {
-                                Ok(item) => v.push(Ok(item)),
-                                Err(e) => {
-                                    // Stop decoding this chunk on the first error so a
-                                    // misaligned cursor does not keep reading garbage.
-                                    v.push(Err(e));
-                                    break;
-                                }
-                            }
-                        }
-                        v
-                    }
-                    BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
-                        trace!(
-                            ";Branch.try_get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
-                            header_bytes
-                        );
-
-                        data_chuncked
-                            .iter()
-                            .map(|buf| {
-                                let mut r = RBuffer::new(buf, 0);
-                                r.set_skip_header(Some(header_bytes));
-                                func(&mut r)
-                            })
-                            .collect::<Vec<_>>()
-                    }
-                }
-            }))
+            Box::new(StreamingBasketIter::new(
+                self.try_get_baskets_buffer(),
+                func,
+            ))
         }
     }
 

@@ -56,7 +56,9 @@ impl<'a> RBuffer<'a> {
                     Ok(fct) => Func(*fct),
                     Err(_) => SkippedClass(cname.to_string()),
                 };
-                self.refs.insert(start + kMapOffset, ref_item);
+                self.refs
+                    .get_or_insert_with(Default::default)
+                    .insert(start + kMapOffset, ref_item);
                 let end_pos = start + ((bcnt as i64) & !kByteCountMask);
                 return self.skip_to_end_pos(end_pos);
             }
@@ -191,6 +193,7 @@ impl<'a> RBuffer<'a> {
                 Err(e) => {
                     if skip_unknown && let Some(end) = end_pos {
                         self.refs
+                            .get_or_insert_with(Default::default)
                             .insert(start + kMapOffset, SkippedClass(cname.to_string()));
                         self.skip_to_end_pos(end)?;
                         return Ok(None);
@@ -206,7 +209,9 @@ impl<'a> RBuffer<'a> {
                     kMapOffset,
                     start + kMapOffset
                 );
-                self.refs.insert(start + kMapOffset, Func(*fct));
+                self.refs
+                    .get_or_insert_with(Default::default)
+                    .insert(start + kMapOffset, Func(*fct));
                 // todo!()
             } else {
                 return Err(Error::Format(
@@ -249,7 +254,7 @@ impl<'a> RBuffer<'a> {
 
             // trace!(";rbuffer.ReadObjectAny.default.{}.uref: {}", tag64, uref);
 
-            let fct = match self.refs.get(&uref) {
+            let fct = match self.refs.as_ref().and_then(|m| m.get(&uref)) {
                 Some(Func(fct)) => fct,
                 Some(SkippedClass(cname)) => {
                     if skip_unknown && let Some(end) = end_pos {

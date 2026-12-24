@@ -1,6 +1,8 @@
-use super::{Branch, FactoryItemRead, TBranch};
+use super::{Branch, BranchChunks, FactoryItemRead, StreamingBasketIter, TBranch};
 use crate::error::Error;
+use crate::rbytes::rbuffer::RBufferRefsItem;
 use crate::{RootFile, WriterTree};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 fn temp_root_path(tag: &str) -> PathBuf {
@@ -37,7 +39,7 @@ fn as_iter_parity_regular_and_irregular_branches() {
     let path = temp_root_path("parity");
     let _ = std::fs::remove_file(&path);
 
-    let expected_ints = vec![-10_i32, 0, 42, 12345];
+    let expected_ints = (0..100).map(|i| i * 3 - 150).collect::<Vec<_>>();
     let expected_strs = vec![
         "".to_string(),
         "hello".to_string(),
@@ -47,9 +49,10 @@ fn as_iter_parity_regular_and_irregular_branches() {
 
     {
         let mut file = RootFile::create(&path).expect("create temp RootFile");
-        let mut tree = WriterTree::new("t");
+        let mut tree = WriterTree::new("t").with_basket_size(64);
         tree.new_branch("nums", expected_ints.clone());
         tree.new_branch("strs", expected_strs.clone());
+        tree.new_branch("vecs", vec![vec![1.0_f64, 2.5], vec![], vec![-3.0, 4.0]]);
         tree.write(&mut file).expect("write tree");
         file.finish().expect("finish file");
     }
@@ -70,6 +73,7 @@ fn as_iter_parity_regular_and_irregular_branches() {
             .expect("all unchecked i32 entries ok");
         assert_eq!(from_unchecked, from_as_iter);
         assert_eq!(from_as_iter, expected_ints);
+        assert!(nums.tbranch().basket_seek.len() > 1);
 
         let strs = tree.branch("strs").expect("strs branch");
         let s_as_iter: Vec<String> = strs
@@ -83,6 +87,14 @@ fn as_iter_parity_regular_and_irregular_branches() {
             .expect("all unchecked String entries ok");
         assert_eq!(s_unchecked, s_as_iter);
         assert_eq!(s_as_iter, expected_strs);
+
+        let vecs = tree.branch("vecs").expect("vecs branch");
+        let from_vecs = vecs
+            .as_iter::<Vec<f64>>()
+            .expect("as_iter Vec<f64>")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("all Vec<f64> entries ok");
+        assert_eq!(from_vecs, vec![vec![1.0, 2.5], vec![], vec![-3.0, 4.0]]);
     }
 
     let _ = std::fs::remove_file(&path);
@@ -148,6 +160,115 @@ fn as_iter_unchecked_decode_error_returns_err_instead_of_panic() {
     }
 
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn streaming_basket_iter_decodes_multiple_regular_baskets() {
+    let chunks = vec![
+        Ok(BranchChunks::RegularSized((
+            2,
+            4,
+            vec![0, 0, 0, 1, 0, 0, 0, 2],
+        ))),
+        Ok(BranchChunks::RegularSized((
+            2,
+            4,
+            vec![0, 0, 0, 3, 0, 0, 0, 4],
+        ))),
+    ];
+    let values = StreamingBasketIter::new(chunks.into_iter(), |r| r.read_i32())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode regular baskets");
+    assert_eq!(values, vec![1, 2, 3, 4]);
+}
+
+#[test]
+fn streaming_basket_iter_decodes_irregular_entries() {
+    let chunks = vec![Ok(BranchChunks::IrregularSized((
+        2,
+        vec![vec![3, b'f', b'o', b'o'], vec![3, b'b', b'a', b'r']],
+        0,
+    )))];
+    let values =
+        StreamingBasketIter::new(chunks.into_iter(), |r| r.read_string().map(str::to_owned))
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("decode irregular basket");
+    assert_eq!(values, vec!["foo", "bar"]);
+}
+
+#[test]
+fn streaming_basket_iter_preserves_regular_reference_table() {
+    let chunks = vec![Ok(BranchChunks::RegularSized((2, 0, Vec::new())))];
+    let mut iter = StreamingBasketIter::new(chunks.into_iter(), |r| {
+        match r.refs.as_mut() {
+            // First entry of the basket: no refs yet, so the decoder starts
+            // a fresh table (exercising the lazy `None` path).
+            None => {
+                let mut refs = HashMap::new();
+                refs.insert(42, RBufferRefsItem::SkippedClass("TNamed".to_string()));
+                r.refs = Some(refs);
+            }
+            // Second entry: the previous entry's refs were carried over.
+            Some(refs) => {
+                assert!(refs.iter().any(|(k, v)| matches!(
+                    (*k, v),
+                    (42, RBufferRefsItem::SkippedClass(c)) if c == "TNamed"
+                )));
+            }
+        }
+        r.skip(1)?;
+        Ok(())
+    });
+    assert!(matches!(iter.next(), Some(Ok(()))));
+    assert!(matches!(iter.next(), Some(Ok(()))));
+    assert!(iter.next().is_none());
+}
+
+#[test]
+fn streaming_basket_iter_skips_empty_baskets() {
+    let chunks = vec![
+        Ok(BranchChunks::RegularSized((0, 4, Vec::new()))),
+        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 7]))),
+    ];
+    let values = StreamingBasketIter::new(chunks.into_iter(), |r| r.read_i32())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode after empty baskets");
+    assert_eq!(values, vec![7]);
+}
+
+#[test]
+fn streaming_basket_iter_propagates_chunk_errors() {
+    let chunks = vec![Err(Error::Format("basket read failed".to_string()))];
+    let results =
+        StreamingBasketIter::new(chunks.into_iter(), |r| r.read_i32()).collect::<Vec<_>>();
+    assert_eq!(results.len(), 1);
+    assert!(matches!(&results[0], Err(Error::Format(msg)) if msg == "basket read failed"));
+}
+
+#[test]
+fn streaming_basket_iter_preserves_regular_and_irregular_error_behavior() {
+    let regular = vec![
+        Ok(BranchChunks::RegularSized((2, 4, vec![0, 0, 0, 1]))),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 2]))),
+    ];
+    let regular_results =
+        StreamingBasketIter::new(regular.into_iter(), |r| r.read_i32()).collect::<Vec<_>>();
+    assert_eq!(regular_results.len(), 3);
+    assert!(matches!(regular_results[0], Ok(1)));
+    assert!(regular_results[1].is_err());
+    assert!(matches!(regular_results[2], Ok(2)));
+
+    let irregular = vec![Ok(BranchChunks::IrregularSized((
+        2,
+        vec![vec![0, 0, 0], vec![0, 0, 0, 2]],
+        0,
+    )))];
+    let irregular_results =
+        StreamingBasketIter::new(irregular.into_iter(), |r| r.read_i32()).collect::<Vec<_>>();
+    assert_eq!(irregular_results.len(), 2);
+    assert!(irregular_results[0].is_err());
+    assert!(matches!(irregular_results[1], Ok(2)));
 }
 
 #[test]
