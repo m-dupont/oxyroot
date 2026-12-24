@@ -23,6 +23,13 @@ const N: usize = 200_000;
 /// Number of entries written for the containers & derive fixture.
 const N_CONTAINERS: usize = 50_000;
 
+/// Number of entries written per branch in the parallel fixture.
+///
+/// Dedicated (and larger than [`N`]) so that the strong-scaling measurement has a
+/// per-branch workload big enough for thread-count scaling to be visible: every
+/// `threads` setting reads all four branches, i.e. `4 * PARALLEL_N` elements.
+const PARALLEL_N: usize = 1_000_000;
+
 /// RAII guard that removes a temporary `.root` file on drop.
 struct TempRootFile(PathBuf);
 
@@ -116,7 +123,7 @@ fn setup_containers() -> TempRootFile {
     temp
 }
 
-/// Write a 200,000-entry tree with four `f64` branches (`b0..b3`), compressed
+/// Write a [`PARALLEL_N`]-entry tree with four `f64` branches (`b0..b3`), compressed
 /// with LZ4 so per-thread CPU decompression work scales visibly.
 fn setup_parallel() -> TempRootFile {
     let temp = TempRootFile::new("parallel");
@@ -124,10 +131,10 @@ fn setup_parallel() -> TempRootFile {
         let mut file = RootFile::create_with_compression(temp.path(), Compression::Lz4(4))
             .expect("create parallel fixture");
         let mut tree = WriterTree::new("bench");
-        tree.new_branch("b0", (0..N).map(f64_at));
-        tree.new_branch("b1", (0..N).map(|i| f64_at(i + 1)));
-        tree.new_branch("b2", (0..N).map(|i| f64_at(i + 2)));
-        tree.new_branch("b3", (0..N).map(|i| f64_at(i + 3)));
+        tree.new_branch("b0", (0..PARALLEL_N).map(f64_at));
+        tree.new_branch("b1", (0..PARALLEL_N).map(|i| f64_at(i + 1)));
+        tree.new_branch("b2", (0..PARALLEL_N).map(|i| f64_at(i + 2)));
+        tree.new_branch("b3", (0..PARALLEL_N).map(|i| f64_at(i + 3)));
         tree.write(&mut file).expect("write parallel fixture");
         file.close().expect("close parallel fixture");
     }
@@ -318,32 +325,41 @@ fn bench_read_containers_and_derive(c: &mut Criterion) {
 /// Benchmark group: concurrent branch reads across 1/2/4 threads.
 fn bench_read_parallel(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_parallel");
-    group.throughput(Throughput::Elements((N * 4) as u64));
+    let branch_names = ["b0", "b1", "b2", "b3"];
+    group.throughput(Throughput::Elements(
+        (PARALLEL_N * branch_names.len()) as u64,
+    ));
 
     let temp = setup_parallel();
     let mut file = RootFile::open(temp.path()).expect("open parallel fixture");
     let tree = file.get_tree("bench").expect("get parallel tree");
 
-    let branch_names = ["b0", "b1", "b2", "b3"];
-
     for threads in [1usize, 2, 4] {
+        // Strong scaling: every `threads` setting reads ALL branches, partitioned
+        // across the workers. `chunk_size` must divide `branch_names.len()`,
+        // otherwise integer division would silently drop the trailing branches
+        // (e.g. 3 threads -> chunk_size 1 -> only 3 of 4 branches read).
+        assert_eq!(branch_names.len() % threads, 0);
+        let chunk_size = branch_names.len() / threads;
         group.bench_function(BenchmarkId::new("threads", threads), |b| {
             b.iter(|| {
                 // Spawn ALL branch threads first, then join them, so the
                 // per-thread decompression work actually runs concurrently
                 // (same pattern as tests/thread_safety.rs).
                 std::thread::scope(|s| {
-                    let mut handles = Vec::new();
-                    for (idx, name) in branch_names.iter().enumerate().take(threads) {
+                    let mut handles = Vec::with_capacity(threads);
+                    for (worker_idx, chunk) in branch_names.chunks(chunk_size).enumerate() {
                         let tree_ref = black_box(&tree);
-                        let name = *name;
                         let handle = s.spawn(move || {
-                            let branch = tree_ref.branch(name).expect("branch");
-                            let iter = branch.as_iter::<f64>().expect("iter");
-                            let sum = iter
-                                .map(|v| v.expect("value"))
-                                .fold(0.0f64, |acc, v| acc + black_box(v));
-                            black_box((idx, sum))
+                            let mut total = 0.0f64;
+                            for &name in chunk {
+                                let branch = tree_ref.branch(name).expect("branch");
+                                let iter = branch.as_iter::<f64>().expect("iter");
+                                total += iter
+                                    .map(|v| v.expect("value"))
+                                    .fold(0.0f64, |acc, v| acc + black_box(v));
+                            }
+                            black_box((worker_idx, total))
                         });
                         handles.push(handle);
                     }
