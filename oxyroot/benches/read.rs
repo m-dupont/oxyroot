@@ -134,13 +134,22 @@ fn setup_parallel() -> TempRootFile {
     temp
 }
 
+/// Criterion defaults for the read benchmarks.
+///
+/// Set at the [`Criterion`] level rather than per `BenchmarkGroup` so that the
+/// `--warm-up-time`, `--measurement-time` and `--sample-size` CLI flags keep
+/// overriding them (a group-level setter would hard-shadow the flag).
+fn read_criterion_config() -> Criterion {
+    Criterion::default()
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(3))
+        .sample_size(50)
+}
+
 /// Benchmark group: opening a file and reading scalar branches.
 fn bench_read_primitives(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_primitives");
     group.throughput(Throughput::Elements(N as u64));
-    group.warm_up_time(Duration::from_millis(200));
-    group.measurement_time(Duration::from_millis(500));
-    group.sample_size(10);
 
     let (temp, bytes) = setup_primitives("primitives");
 
@@ -211,9 +220,6 @@ fn bench_read_primitives(c: &mut Criterion) {
 fn bench_read_compression(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_compression");
     group.throughput(Throughput::Elements(N as u64));
-    group.warm_up_time(Duration::from_millis(200));
-    group.measurement_time(Duration::from_millis(500));
-    group.sample_size(10);
 
     let codecs = [
         ("none", Compression::None),
@@ -255,9 +261,6 @@ fn bench_read_compression(c: &mut Criterion) {
 fn bench_read_containers_and_derive(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_containers_and_derive");
     group.throughput(Throughput::Elements(N_CONTAINERS as u64));
-    group.warm_up_time(Duration::from_millis(200));
-    group.measurement_time(Duration::from_millis(500));
-    group.sample_size(10);
 
     let temp = setup_containers();
     let mut file = RootFile::open(temp.path()).expect("open containers fixture");
@@ -316,9 +319,6 @@ fn bench_read_containers_and_derive(c: &mut Criterion) {
 fn bench_read_parallel(c: &mut Criterion) {
     let mut group = c.benchmark_group("read_parallel");
     group.throughput(Throughput::Elements((N * 4) as u64));
-    group.warm_up_time(Duration::from_millis(200));
-    group.measurement_time(Duration::from_millis(500));
-    group.sample_size(10);
 
     let temp = setup_parallel();
     let mut file = RootFile::open(temp.path()).expect("open parallel fixture");
@@ -361,11 +361,9 @@ fn bench_read_parallel(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_read_primitives,
-    bench_read_compression,
-    bench_read_containers_and_derive,
-    bench_read_parallel
-);
+criterion_group! {
+    name = benches;
+    config = read_criterion_config();
+    targets = bench_read_primitives, bench_read_compression, bench_read_containers_and_derive, bench_read_parallel
+}
 criterion_main!(benches);

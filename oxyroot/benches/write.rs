@@ -60,12 +60,21 @@ fn vec_f64_at(i: usize) -> Vec<f64> {
     (0..4).map(|j| f64_at(i + j)).collect()
 }
 
+/// Criterion defaults for the write benchmarks.
+///
+/// Set at the [`Criterion`] level rather than per `BenchmarkGroup` so that the
+/// `--warm-up-time`, `--measurement-time` and `--sample-size` CLI flags keep
+/// overriding them (a group-level setter would hard-shadow the flag).
+fn write_criterion_config() -> Criterion {
+    Criterion::default()
+        .warm_up_time(Duration::from_secs(1))
+        .measurement_time(Duration::from_secs(3))
+        .sample_size(20)
+}
+
 /// Benchmark group: writing a `TTree` with scalar and container branches.
 fn bench_write_tree(c: &mut Criterion) {
     let mut group = c.benchmark_group("write_tree");
-    group.warm_up_time(Duration::from_millis(200));
-    group.measurement_time(Duration::from_millis(500));
-    group.sample_size(10);
 
     // Pre-allocate deterministic inputs once, outside the timed closures.
     let scalars_f64: Vec<f64> = (0..N).map(f64_at).collect();
@@ -131,5 +140,9 @@ fn bench_write_tree(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_write_tree);
+criterion_group! {
+    name = benches;
+    config = write_criterion_config();
+    targets = bench_write_tree
+}
 criterion_main!(benches);
