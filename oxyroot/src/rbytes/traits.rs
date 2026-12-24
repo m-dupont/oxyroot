@@ -24,6 +24,47 @@ pub trait StreamerInfoContext {}
 pub trait Unmarshaler {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()>;
 
+    /// Fixed wire size in bytes when this type can be decoded directly from a
+    /// contiguous big-endian slice in a `RegularSized` basket without
+    /// constructing an [`RBuffer`] per element.
+    ///
+    /// `None` (the default) means the type has no fixed-width big-endian
+    /// representation and must go through [`Unmarshaler::unmarshal`]; the
+    /// fixed-size primitives (`i8`..`u64`, `f32`, `f64`, `bool`) override it
+    /// with their `size_of` so [`Branch::as_iter`](crate::Branch::as_iter)
+    /// can decode contiguous `RegularSized` basket payloads slice-wise.
+    ///
+    /// Exposed as an associated function (not an associated `const`) with a
+    /// `Self: Sized` bound because `Unmarshaler` flows into the
+    /// `dyn`-compatible `FactoryItemRead` trait set
+    /// (`crate::rtypes::factory`): associated consts break `dyn`
+    /// compatibility, while `Sized`-bounded items do not (same exemption as
+    /// [`Unmarshaler::class_name`]).
+    #[inline]
+    fn fixed_wire_size() -> Option<usize>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
+    /// Decode a single value from an exact-sized big-endian slice of length
+    /// [`Self::fixed_wire_size`].
+    ///
+    /// Returns `None` when the type does not support fixed-size decoding
+    /// (the default) or when `bytes.len()` does not match
+    /// [`Self::fixed_wire_size`]; callers then fall back to
+    /// [`Unmarshaler::unmarshal`] with an [`RBuffer`]. Implementations must
+    /// produce the exact same value as [`Unmarshaler::unmarshal`] on the same
+    /// bytes.
+    #[inline]
+    fn decode_fixed(_bytes: &[u8]) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Returns the kind of the type as C++ typename. Used to check if the type is supported.
     fn class_name() -> Option<Vec<String>>
     where
@@ -424,6 +465,31 @@ pub trait UnmarshalerInto {
     type Item: Default + Unmarshaler;
     fn unmarshal_into(r: &mut RBuffer) -> Result<Self::Item>;
     fn classe_name() -> Option<Vec<String>>;
+
+    /// Forwards [`Unmarshaler::fixed_wire_size`] of [`Self::Item`].
+    ///
+    /// Mirrored on this trait because [`Branch::as_iter`](crate::Branch::as_iter)
+    /// and [`Branch::as_iter_unchecked`](crate::Branch::as_iter_unchecked) are
+    /// bounded by `T: UnmarshalerInto<Item = T>` only: inside such a generic,
+    /// [`Self::Item`]'s own [`Unmarshaler`] associated items are not directly
+    /// callable, so the fast-path dispatch reads the wire size through this
+    /// forwarding item. The blanket implementation below forwards
+    /// [`Unmarshaler::fixed_wire_size`]; manual implementations keep the
+    /// `None` default (no fixed-size fast path).
+    #[inline]
+    fn fixed_wire_size() -> Option<usize> {
+        None
+    }
+
+    /// Forwards [`Unmarshaler::decode_fixed`] of [`Self::Item`].
+    ///
+    /// Same forwarding rationale as [`Self::fixed_wire_size`]: returns `None`
+    /// by default (no fixed-size fast path); the blanket implementation
+    /// delegates to [`Unmarshaler::decode_fixed`] on [`Self::Item`].
+    #[inline]
+    fn decode_fixed(_bytes: &[u8]) -> Option<Self::Item> {
+        None
+    }
 }
 
 impl<T> UnmarshalerInto for T
@@ -440,6 +506,16 @@ where
 
     fn classe_name() -> Option<Vec<String>> {
         T::class_name()
+    }
+
+    #[inline]
+    fn fixed_wire_size() -> Option<usize> {
+        T::fixed_wire_size()
+    }
+
+    #[inline]
+    fn decode_fixed(bytes: &[u8]) -> Option<Self::Item> {
+        T::decode_fixed(bytes)
     }
 }
 
