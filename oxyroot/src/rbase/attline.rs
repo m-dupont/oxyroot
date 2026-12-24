@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::factory_all_for_register_impl;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
@@ -29,11 +30,13 @@ impl Unmarshaler for AttLine {
         let hdr = r.read_header(self.class())?;
 
         if hdr.vers > rvers::ATT_LINE {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::ATT_LINE,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::ATT_LINE,
+                },
+            )));
         }
 
         self.color = Color::from_i16(r.read_i16()?);

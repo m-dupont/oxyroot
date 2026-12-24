@@ -11,14 +11,16 @@ pub(crate) use crate::rtree::branch::tbranch::{DEFAULT_BASKET_SIZE, clamp_basket
 pub(crate) use crate::rtree::branch::tbranch_element::TBranchElement;
 use std::fmt::Debug;
 
+use crate::error::TypeMismatchError;
 use crate::rbytes::UnmarshalerInto;
-use crate::rbytes::rbuffer::RBuffer;
+use crate::rbytes::rbuffer::{RBuffer, RBufferRefsItem};
 use crate::riofs::file::{RootFileReader, RootFileStreamerInfoContext};
 use crate::root::traits::{Named, Object};
 
 use crate::rtree::streamer_type::type_name_cpp_to_rust;
 use crate::rtypes::FactoryItemRead;
 use log::trace;
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 pub(crate) enum BranchChunks {
@@ -452,10 +454,12 @@ impl Branch {
             // `T::classe_name()` returned Some here (ok_typename is false
             // only when it did); unwrap_or_default keeps this unwrap-free.
             let given = T::classe_name().unwrap_or_default();
-            Err(crate::error::Error::TypeMismatch {
-                given: format!("one of {:?}", given),
-                expected: self.item_type_name(),
-            })
+            Err(crate::error::Error::TypeMismatch(Box::new(
+                TypeMismatchError {
+                    given: format!("one of {:?}", given),
+                    expected: self.item_type_name(),
+                },
+            )))
         } else {
             Ok(self.try_get_basket(|r| r.read_object_into::<T>()))
         }

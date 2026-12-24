@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
@@ -33,11 +34,13 @@ impl Unmarshaler for AttMarker {
         // Float_t; verified byte-for-byte against both ROOT builds), so
         // reading accepts up to rvers::ATT_MARKER_MAX_READ.
         if hdr.vers > rvers::ATT_MARKER_MAX_READ {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::ATT_MARKER_MAX_READ,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::ATT_MARKER_MAX_READ,
+                },
+            )));
         }
 
         self.color = Color::from_i16(r.read_i16()?);

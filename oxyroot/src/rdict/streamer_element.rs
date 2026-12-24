@@ -1,4 +1,5 @@
 use crate::Marshaler;
+use crate::error::VersionTooHighError;
 use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
@@ -97,11 +98,13 @@ impl Unmarshaler for StreamerElement {
         let hdr = r.read_header(self.class())?;
 
         if hdr.vers > rvers::STREAMER_ELEMENT {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::STREAMER_ELEMENT,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::STREAMER_ELEMENT,
+                },
+            )));
         }
 
         r.read_object(&mut self.named)?;

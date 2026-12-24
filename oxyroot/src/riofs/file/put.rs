@@ -1,5 +1,6 @@
 use log::trace;
 
+use crate::error::KeyClassMismatchError;
 use crate::rdict::StreamerInfo;
 use crate::rdict::streamers::db::streamer_info_from;
 use crate::riofs::file::paths::split_object_path;
@@ -49,11 +50,11 @@ impl RootFile {
                     continue;
                 }
                 if key.class_name() != obj.class() {
-                    return Err(Error::KeyClassMismatch {
+                    return Err(Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
                         key: key.name().to_string(),
                         key_class: key.class_name().to_string(),
                         obj_class: obj.class().to_string(),
-                    });
+                    })));
                 }
 
                 if key.cycle() > cycle {

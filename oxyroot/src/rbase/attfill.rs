@@ -1,4 +1,5 @@
 use crate::RBuffer;
+use crate::error::VersionTooHighError;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
 use crate::root::traits::Object;
@@ -27,11 +28,13 @@ impl Unmarshaler for AttFill {
         let hdr = r.read_header(self.class())?;
 
         if hdr.vers > rvers::ATT_FILL {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::ATT_FILL,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::ATT_FILL,
+                },
+            )));
         }
 
         self.color = Color::from_i16(r.read_i16()?);

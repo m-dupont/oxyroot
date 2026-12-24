@@ -167,7 +167,7 @@ fn from_tree_type_mismatch_returns_err_upfront() {
         let t = f.get_tree("flat").expect("get flat");
         match WrongTypeRow::from_tree(&t) {
             Ok(_) => panic!("expected Err(Error::TypeMismatch) for mismatched field type"),
-            Err(Error::TypeMismatch { .. }) => {}
+            Err(Error::TypeMismatch(_)) => {}
             Err(other) => panic!("expected Error::TypeMismatch, got {other:?}"),
         }
         let w = WrongTypeRow { id: 0.0, val: 0.0 };

@@ -1,6 +1,7 @@
 // Marshaler metadata and traits (pure code motion).
 
 use super::{Error, Result, WBuffer};
+use crate::error::{VersionTooHighError, VersionTooLowError};
 use crate::rbytes::rbuffer::RBuffer;
 use std::any::type_name;
 
@@ -448,11 +449,11 @@ pub fn ensure_maximum_supported_version(
     class_involved: &str,
 ) -> Result<()> {
     if read_version > max_supported_version {
-        return Err(Error::VersionTooHigh {
+        return Err(Error::VersionTooHigh(Box::new(VersionTooHighError {
             class: class_involved.into(),
             version_read: read_version,
             max_expected: max_supported_version,
-        });
+        })));
     }
     Ok(())
 }
@@ -463,11 +464,11 @@ pub fn ensure_minimum_supported_version(
     class_involved: &str,
 ) -> Result<()> {
     if read_version <= min_supported_version {
-        return Err(Error::VersionTooLow {
+        return Err(Error::VersionTooLow(Box::new(VersionTooLowError {
             class: class_involved.into(),
             version_read: read_version,
             min_expected: min_supported_version,
-        });
+        })));
     }
     Ok(())
 }

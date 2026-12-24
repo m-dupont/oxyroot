@@ -1,3 +1,4 @@
+use crate::error::{KeyClassMismatchError, KeyNotFoundError};
 use crate::rbytes::Marshaler;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::riofs::dir::TDirectoryFile;
@@ -15,9 +16,11 @@ impl RootFile {
                 .subdirs
                 .iter()
                 .find(|d| d.dir().named().name() == seg)
-                .ok_or_else(|| Error::KeyNotFound {
-                    key: seg.clone(),
-                    file: self.id.clone(),
+                .ok_or_else(|| {
+                    Error::KeyNotFound(Box::new(KeyNotFoundError {
+                        key: seg.clone(),
+                        file: self.id.clone(),
+                    }))
                 })?;
         }
         Ok(current)
@@ -31,9 +34,11 @@ impl RootFile {
                 .subdirs
                 .iter_mut()
                 .find(|d| d.dir().named().name() == seg)
-                .ok_or_else(|| Error::KeyNotFound {
-                    key: seg.clone(),
-                    file: file_id.clone(),
+                .ok_or_else(|| {
+                    Error::KeyNotFound(Box::new(KeyNotFoundError {
+                        key: seg.clone(),
+                        file: file_id.clone(),
+                    }))
                 })?;
         }
         Ok(current)
@@ -63,16 +68,16 @@ impl RootFile {
                     {
                         current = next;
                     } else if let Some(k) = current.keys.iter().find(|k| k.name() == seg) {
-                        return Err(Error::KeyClassMismatch {
+                        return Err(Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
                             key: seg.clone(),
                             key_class: k.class_name().to_string(),
                             obj_class: "TDirectoryFile".to_string(),
-                        });
+                        })));
                     } else {
-                        return Err(Error::KeyNotFound {
+                        return Err(Error::KeyNotFound(Box::new(KeyNotFoundError {
                             key: seg.clone(),
                             file: file_id,
-                        });
+                        })));
                     }
                 }
                 Ok(())
@@ -97,11 +102,11 @@ impl RootFile {
                 {
                     Some(sub.seek_dir)
                 } else if let Some(k) = parent.keys.iter().find(|k| k.name() == seg) {
-                    return Err(Error::KeyClassMismatch {
+                    return Err(Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
                         key: seg.clone(),
                         key_class: k.class_name().to_string(),
                         obj_class: "TDirectoryFile".to_string(),
-                    });
+                    })));
                 } else {
                     None
                 }

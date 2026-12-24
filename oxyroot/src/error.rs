@@ -1,6 +1,44 @@
 /// Result type alias using [`Error`].
 pub type Result<T> = core::result::Result<T, Error>;
 
+/// Payload for [`Error::TypeMismatch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeMismatchError {
+    pub expected: String,
+    pub given: String,
+}
+
+/// Payload for [`Error::KeyNotFound`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyNotFoundError {
+    pub key: String,
+    pub file: String,
+}
+
+/// Payload for [`Error::KeyClassMismatch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyClassMismatchError {
+    pub key: String,
+    pub key_class: String,
+    pub obj_class: String,
+}
+
+/// Payload for [`Error::VersionTooHigh`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionTooHighError {
+    pub class: String,
+    pub version_read: i16,
+    pub max_expected: i16,
+}
+
+/// Payload for [`Error::VersionTooLow`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionTooLowError {
+    pub class: String,
+    pub version_read: i16,
+    pub min_expected: i16,
+}
+
 /// Unified error type returned by `oxyroot` APIs.
 #[non_exhaustive]
 #[derive(Debug)]
@@ -12,33 +50,21 @@ pub enum Error {
     /// Compression level must be in `1..=9`.
     InvalidCompressionLevel(u8),
     /// Requested Rust type does not match the branch's ROOT type.
-    TypeMismatch { expected: String, given: String },
+    TypeMismatch(Box<TypeMismatchError>),
     /// Requested branch was not found in the `TTree`.
     BranchNotFound { name: String },
     /// Requested key was not found in the `RootFile`.
-    KeyNotFound { key: String, file: String },
+    KeyNotFound(Box<KeyNotFoundError>),
     /// Key exists in the file, but its ROOT class does not match the requested type.
-    KeyClassMismatch {
-        key: String,
-        key_class: String,
-        obj_class: String,
-    },
+    KeyClassMismatch(Box<KeyClassMismatchError>),
     /// Invalid operation for the current file mode (read-only, write-only, or closed/unopened).
     InvalidFileMode(String),
     /// Invalid ROOT object or key name (e.g. containing `'/'` or invalid cycle syntax).
     InvalidName(String),
     /// Object schema version read from the file is higher than the maximum supported version.
-    VersionTooHigh {
-        class: String,
-        version_read: i16,
-        max_expected: i16,
-    },
+    VersionTooHigh(Box<VersionTooHighError>),
     /// Object schema version read from the file is lower than the minimum supported version.
-    VersionTooLow {
-        class: String,
-        version_read: i16,
-        min_expected: i16,
-    },
+    VersionTooLow(Box<VersionTooLowError>),
     /// A streamer construct `oxyroot` cannot marshal, unmarshal, or generate a `TStreamerInfo` for.
     Unsupported(String),
     /// Requested streamer class was not found in the streamer database.
@@ -68,42 +94,35 @@ impl std::fmt::Display for Error {
                     "compression level {level} is out of range (expected 1..=9)"
                 )
             }
-            Self::TypeMismatch { expected, given } => {
-                write!(f, "type mismatch: expected `{expected}`, got `{given}`")
-            }
+            Self::TypeMismatch(e) => write!(
+                f,
+                "type mismatch: expected `{}`, got `{}`",
+                e.expected, e.given
+            ),
             Self::BranchNotFound { name } => write!(f, "branch not found: `{name}`"),
-            Self::KeyNotFound { key, file } => {
-                if file.is_empty() {
-                    write!(f, "key `{key}` not found")
+            Self::KeyNotFound(e) => {
+                if e.file.is_empty() {
+                    write!(f, "key `{}` not found", e.key)
                 } else {
-                    write!(f, "key `{key}` not found in `{file}`")
+                    write!(f, "key `{}` not found in `{}`", e.key, e.file)
                 }
             }
-            Self::KeyClassMismatch {
-                key,
-                key_class,
-                obj_class,
-            } => write!(
+            Self::KeyClassMismatch(e) => write!(
                 f,
-                "key `{key}` has class `{key_class}`, cannot read as `{obj_class}`"
+                "key `{}` has class `{}`, cannot read as `{}`",
+                e.key, e.key_class, e.obj_class
             ),
             Self::InvalidFileMode(msg) => write!(f, "invalid file mode: {msg}"),
             Self::InvalidName(msg) => write!(f, "invalid name: {msg}"),
-            Self::VersionTooHigh {
-                class,
-                version_read,
-                max_expected,
-            } => write!(
+            Self::VersionTooHigh(e) => write!(
                 f,
-                "version {version_read} for `{class}` is higher than maximum supported {max_expected}"
+                "version {} for `{}` is higher than maximum supported {}",
+                e.version_read, e.class, e.max_expected
             ),
-            Self::VersionTooLow {
-                class,
-                version_read,
-                min_expected,
-            } => write!(
+            Self::VersionTooLow(e) => write!(
                 f,
-                "version {version_read} for `{class}` is lower than minimum supported {min_expected}"
+                "version {} for `{}` is lower than minimum supported {}",
+                e.version_read, e.class, e.min_expected
             ),
             Self::Unsupported(msg) => write!(f, "unsupported ROOT construct: {msg}"),
             Self::StreamerClassNotFound(name) => {
@@ -129,14 +148,14 @@ impl std::error::Error for Error {
             Self::TryFromSlice(e) => Some(e),
             Self::UnsupportedCompressionAlgorithm(_)
             | Self::InvalidCompressionLevel(_)
-            | Self::TypeMismatch { .. }
+            | Self::TypeMismatch(_)
             | Self::BranchNotFound { .. }
-            | Self::KeyNotFound { .. }
-            | Self::KeyClassMismatch { .. }
+            | Self::KeyNotFound(_)
+            | Self::KeyClassMismatch(_)
             | Self::InvalidFileMode(_)
             | Self::InvalidName(_)
-            | Self::VersionTooHigh { .. }
-            | Self::VersionTooLow { .. }
+            | Self::VersionTooHigh(_)
+            | Self::VersionTooLow(_)
             | Self::Unsupported(_)
             | Self::StreamerClassNotFound(_)
             | Self::ClassNameNotRegisteredInFactory(_)
@@ -171,7 +190,7 @@ impl From<std::array::TryFromSliceError> for Error {
 
 #[cfg(test)]
 mod tests {
-    use super::Error;
+    use super::{Error, KeyClassMismatchError, KeyNotFoundError};
     use std::error::Error as StdError;
 
     /// Compile-time assertion helper: `T` must implement
@@ -181,6 +200,15 @@ mod tests {
     #[test]
     fn error_implements_standard_traits() {
         assert_error_traits::<Error>();
+    }
+
+    #[test]
+    fn error_size_is_compact() {
+        assert!(
+            std::mem::size_of::<Error>() <= 32,
+            "oxyroot::Error grew to {} bytes (expected <= 32)",
+            std::mem::size_of::<Error>()
+        );
     }
 
     #[test]
@@ -200,17 +228,17 @@ mod tests {
         assert!(!comp_lvl.to_string().is_empty());
         assert!(comp_lvl.to_string().contains("12"));
 
-        let missing_key = Error::KeyNotFound {
+        let missing_key = Error::KeyNotFound(Box::new(KeyNotFoundError {
             key: "h1".to_string(),
             file: "out.root".to_string(),
-        };
+        }));
         assert_eq!(missing_key.to_string(), "key `h1` not found in `out.root`");
 
-        let mismatch = Error::KeyClassMismatch {
+        let mismatch = Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
             key: "h1".to_string(),
             key_class: "TH1D".to_string(),
             obj_class: "TTree".to_string(),
-        };
+        }));
         assert!(mismatch.to_string().contains("TH1D"));
 
         let mode = Error::InvalidFileMode("file is opened read-only".to_string());

@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::factory_all_for_register_impl;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
@@ -45,11 +46,13 @@ impl Unmarshaler for AttAxis {
 
         ensure_minimum_supported_version(hdr.vers, 0, self.class())?;
         if hdr.vers > rvers::ATT_AXIS {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::ATT_AXIS,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::ATT_AXIS,
+                },
+            )));
         }
 
         self.ndivisions = r.read_i32()?;

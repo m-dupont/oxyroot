@@ -309,7 +309,12 @@ pub use root::traits::Named;
 pub use root::traits::Object;
 
 pub use error::Error;
+pub use error::KeyClassMismatchError;
+pub use error::KeyNotFoundError;
 pub use error::Result;
+pub use error::TypeMismatchError;
+pub use error::VersionTooHighError;
+pub use error::VersionTooLowError;
 
 /// Derive macro available if oxyroot is built with `features = ["derive"]`.
 #[cfg(feature = "derive")]

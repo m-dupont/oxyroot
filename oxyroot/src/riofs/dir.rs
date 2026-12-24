@@ -8,6 +8,7 @@ use crate::riofs::utils::{datetime_to_u32, decode_name_cycle};
 use crate::root::traits::Named;
 use crate::root::traits::Object;
 
+use crate::error::{KeyClassMismatchError, KeyNotFoundError};
 use crate::rbytes::wbuffer::WBuffer;
 use crate::riofs::{Error, Result, utils};
 use crate::root::traits;
@@ -158,17 +159,19 @@ impl TDirectoryFile {
             .iter()
             .filter(|k| k.name() == name)
             .max_by_key(|k| k.cycle())
-            .ok_or_else(|| Error::KeyNotFound {
-                key: name.to_string(),
-                file: reader.to_string(),
+            .ok_or_else(|| {
+                Error::KeyNotFound(Box::new(KeyNotFoundError {
+                    key: name.to_string(),
+                    file: reader.to_string(),
+                }))
             })?;
 
         if key.class() != "TDirectoryFile" {
-            return Err(Error::KeyClassMismatch {
+            return Err(Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
                 key: name.to_string(),
                 key_class: key.class().to_string(),
                 obj_class: "TDirectoryFile".to_string(),
-            });
+            })));
         }
 
         let bytes = key.bytes(reader, None)?;
@@ -380,10 +383,10 @@ impl TDirectoryFile {
 
         let key = match keys.len() {
             0 => {
-                return Err(Error::KeyNotFound {
+                return Err(Error::KeyNotFound(Box::new(KeyNotFoundError {
                     key: name.to_string(),
                     file: file.to_string(),
-                });
+                })));
             }
             1 => keys.remove(0),
             _ => {
@@ -397,10 +400,10 @@ impl TDirectoryFile {
         let obj = key.object(file, ctx)?;
 
         match obj {
-            None => Err(Error::KeyNotFound {
+            None => Err(Error::KeyNotFound(Box::new(KeyNotFoundError {
                 key: namecycle.to_string(),
                 file: String::new(),
-            }),
+            }))),
             Some(o) => Ok(o),
         }
     }

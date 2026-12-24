@@ -1,3 +1,4 @@
+use crate::error::KeyClassMismatchError;
 use crate::rdict::streamers::db::try_streamer_info;
 use crate::riofs::Error;
 use crate::riofs::file::root::RootFile;
@@ -61,14 +62,13 @@ impl ReaderTree {
         objet: Box<dyn FactoryItemRead>,
     ) -> crate::Result<Self> {
         let actual_class = objet.class().to_string();
-        let mut objet: ReaderTree =
-            *objet
-                .downcast::<ReaderTree>()
-                .map_err(|_| Error::KeyClassMismatch {
-                    key: name.to_string(),
-                    key_class: actual_class,
-                    obj_class: "TTree".to_string(),
-                })?;
+        let mut objet: ReaderTree = *objet.downcast::<ReaderTree>().map_err(|_| {
+            Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
+                key: name.to_string(),
+                key_class: actual_class,
+                obj_class: "TTree".to_string(),
+            }))
+        })?;
 
         objet.set_reader(Some(file.reader()?.clone()));
         objet.set_streamer_info(file.sinfos.clone());
@@ -97,13 +97,13 @@ impl ReadableObject for crate::TH1D {
 impl crate::TH1D {
     fn from_boxed(name: &str, objet: Box<dyn FactoryItemRead>) -> crate::Result<Self> {
         let actual_class = objet.class().to_string();
-        let objet = objet
-            .downcast::<crate::TH1D>()
-            .map_err(|_| Error::KeyClassMismatch {
+        let objet = objet.downcast::<crate::TH1D>().map_err(|_| {
+            Error::KeyClassMismatch(Box::new(KeyClassMismatchError {
                 key: name.to_string(),
                 key_class: actual_class,
                 obj_class: "TH1D".to_string(),
-            })?;
+            }))
+        })?;
         Ok(*objet)
     }
 }

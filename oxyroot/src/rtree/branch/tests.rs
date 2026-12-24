@@ -111,7 +111,7 @@ fn as_iter_type_mismatch_returns_error() {
             Err(e) => e,
         };
         assert!(
-            matches!(err, Error::TypeMismatch { .. }),
+            matches!(err, Error::TypeMismatch(_)),
             "expected Error::TypeMismatch, got: {err:?}"
         );
     }

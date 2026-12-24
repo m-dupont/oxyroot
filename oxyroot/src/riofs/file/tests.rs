@@ -300,11 +300,8 @@ fn subdirectories_roundtrip_dir_mkdir_paths_cycles_and_collisions() {
         assert!(
             matches!(
                 err,
-                crate::Error::KeyClassMismatch {
-                    ref key_class,
-                    ref obj_class,
-                    ..
-                } if key_class == "TH1D" && obj_class == "TDirectoryFile"
+                crate::Error::KeyClassMismatch(ref e)
+                    if e.key_class == "TH1D" && e.obj_class == "TDirectoryFile"
             ),
             "unexpected collision error: {err:?}"
         );
@@ -356,7 +353,7 @@ fn subdirectories_roundtrip_dir_mkdir_paths_cycles_and_collisions() {
         // Missing directory returns KeyNotFound
         let err = f.dir("missing/dir").err().expect("missing dir must fail");
         assert!(
-            matches!(err, crate::Error::KeyNotFound { .. }),
+            matches!(err, crate::Error::KeyNotFound(_)),
             "expected KeyNotFound, got {err:?}"
         );
     }

@@ -159,14 +159,10 @@ fn streamer_info_unmarshal_rejects_v11() {
     let mut si = StreamerInfo::default();
     let err = crate::rbytes::Unmarshaler::unmarshal(&mut si, &mut r).unwrap_err();
     match err {
-        crate::rbytes::Error::VersionTooHigh {
-            class,
-            version_read,
-            max_expected,
-        } => {
-            assert_eq!(class, "TStreamerInfo");
-            assert_eq!(version_read, 11);
-            assert_eq!(max_expected, rvers::STREAMER_INFO_MAX_READ);
+        crate::rbytes::Error::VersionTooHigh(e) => {
+            assert_eq!(e.class, "TStreamerInfo");
+            assert_eq!(e.version_read, 11);
+            assert_eq!(e.max_expected, rvers::STREAMER_INFO_MAX_READ);
         }
         other => panic!("expected VersionTooHigh, got {other:?}"),
     }

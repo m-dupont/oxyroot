@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::rbase;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::{RefKey, WBuffer};
@@ -127,11 +128,13 @@ impl Unmarshaler for StreamerInfo {
         // rvers::STREAMER_INFO_MAX_READ. Versions above that remain
         // unsupported and are rejected.
         if hdr.vers > rvers::STREAMER_INFO_MAX_READ {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::STREAMER_INFO_MAX_READ,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::STREAMER_INFO_MAX_READ,
+                },
+            )));
         }
 
         r.read_object(&mut self.named)?;

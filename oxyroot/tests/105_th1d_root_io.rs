@@ -301,11 +301,8 @@ fn root_to_oxyroot_mixed_hist_and_tree() -> Result<()> {
     assert!(
         matches!(
             err,
-            oxyroot::Error::KeyClassMismatch {
-                ref key_class,
-                ref obj_class,
-                ..
-            } if key_class == "TTree" && obj_class == "TH1D"
+            oxyroot::Error::KeyClassMismatch(ref e)
+                if e.key_class == "TTree" && e.obj_class == "TH1D"
         ),
         "expected KeyClassMismatch, got {err:?}"
     );

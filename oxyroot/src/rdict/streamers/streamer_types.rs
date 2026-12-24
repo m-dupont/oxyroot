@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::rbytes::Error;
 use crate::rbytes::{RVersioner, WBuffer, ensure_maximum_supported_version};
 use crate::rdict::StreamerElement;
@@ -109,11 +110,13 @@ impl Unmarshaler for StreamerBase {
         let hdr = r.read_header(self.class())?;
 
         if hdr.vers > rvers::STREAMER_BASE {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: rvers::STREAMER_BASE,
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: rvers::STREAMER_BASE,
+                },
+            )));
         }
 
         r.read_object(&mut self.element)?;

@@ -78,7 +78,7 @@ let pts: Vec<oxyroot::Slice<f32>> = tree
 
 Both branch iterators propagate basket I/O, decompression, and unmarshaling errors as `Err(...)` instead of panicking:
 
-- **`Branch::as_iter::<T>()`** — checks type compatibility upfront (returning `Err(Error::TypeMismatch { .. })` on mismatch) and yields `oxyroot::Result<T>` per entry.
+- **`Branch::as_iter::<T>()`** — checks type compatibility upfront (returning `Err(Error::TypeMismatch(_))` on mismatch) and yields `oxyroot::Result<T>` per entry.
 - **`Branch::as_iter_unchecked::<T>()`** — skips the upfront type check and yields `oxyroot::Result<T>` per entry directly.
 
 ```rust,no_run

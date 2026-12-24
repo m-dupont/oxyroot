@@ -745,11 +745,8 @@ mod tests {
             assert!(
                 matches!(
                     err,
-                    Error::KeyClassMismatch {
-                        ref key_class,
-                        ref obj_class,
-                        ..
-                    } if key_class == "TH1D" && obj_class == "TTree"
+                    Error::KeyClassMismatch(ref e)
+                        if e.key_class == "TH1D" && e.obj_class == "TTree"
                 ),
                 "unexpected error: {err:?}"
             );

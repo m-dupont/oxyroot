@@ -1,3 +1,4 @@
+use crate::error::VersionTooHighError;
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{RVersioner, Unmarshaler};
@@ -62,11 +63,13 @@ impl Unmarshaler for TObjString {
         let hdr = r.read_header(self.class())?;
 
         if hdr.vers > rvers::OBJ_STRING {
-            return Err(crate::rbytes::Error::VersionTooHigh {
-                class: self.class().into(),
-                version_read: hdr.vers,
-                max_expected: Self::rversion(self),
-            });
+            return Err(crate::rbytes::Error::VersionTooHigh(Box::new(
+                VersionTooHighError {
+                    class: self.class().into(),
+                    version_read: hdr.vers,
+                    max_expected: Self::rversion(self),
+                },
+            )));
         }
 
         r.read_object(&mut self.obj)?;
