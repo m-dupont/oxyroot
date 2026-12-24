@@ -317,3 +317,145 @@ fn try_get_baskets_buffer_corrupt_basket_yields_err_instead_of_truncating() {
 
     let _ = std::fs::remove_file(&path);
 }
+// ---------------------------------------------------------------------------
+// FixedSliceBasketIter edge-case tests (AC3): multi-basket padding, empty
+// baskets, truncated RegularSized, IrregularSized fallback, chunk errors.
+// ---------------------------------------------------------------------------
+
+use super::FixedSliceBasketIter;
+
+/// Multi-basket decoding of `f64` and `i32` with trailing padding bytes in a
+/// `RegularSized` basket: `buf.truncate(needed)` yields exactly `n` elements,
+/// never reading the padding.
+#[test]
+fn fixed_slice_basket_iter_decodes_multi_basket_with_padding() {
+    // f64 basket: 3 entries (24 bytes) + 4 bytes padding = 28 bytes total.
+    let f64_chunks = vec![Ok(BranchChunks::RegularSized((
+        3,
+        8,
+        vec![
+            // 1.0 as f64 big-endian
+            0x3F, 0xF0, 0, 0, 0, 0, 0, 0, // 2.5 as f64 big-endian
+            0x40, 0x04, 0, 0, 0, 0, 0, 0, // -3.0 as f64 big-endian
+            0xC0, 0x08, 0, 0, 0, 0, 0, 0, // 4 bytes of padding (should never be read)
+            0xDE, 0xAD, 0xBE, 0xEF,
+        ],
+    )))];
+    let f64_values = FixedSliceBasketIter::<_, f64>::new(f64_chunks.into_iter())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode f64 basket with padding");
+    assert_eq!(f64_values, vec![1.0, 2.5, -3.0]);
+
+    // i32 basket: 2 entries (8 bytes) + 4 bytes padding.
+    let i32_chunks = vec![Ok(BranchChunks::RegularSized((
+        2,
+        4,
+        vec![
+            0, 0, 0, 42, // 42
+            0xFF, 0xFF, 0xFF, 0xF9, // -7 (two's complement big-endian)
+            0xFF, 0xFF, 0xFF, 0xFF, // padding
+        ],
+    )))];
+    let i32_values = FixedSliceBasketIter::<_, i32>::new(i32_chunks.into_iter())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode i32 basket with padding");
+    assert_eq!(i32_values, vec![42, -7]);
+}
+
+/// Empty baskets (`n == 0`) interleaved with non-empty baskets are skipped,
+/// and decoding continues correctly.
+#[test]
+fn fixed_slice_basket_iter_skips_empty_baskets() {
+    let chunks = vec![
+        Ok(BranchChunks::RegularSized((0, 4, Vec::new()))),
+        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        Ok(BranchChunks::RegularSized((
+            2,
+            4,
+            vec![0, 0, 0, 1, 0, 0, 0, 2],
+        ))),
+        Ok(BranchChunks::RegularSized((0, 4, Vec::new()))),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 3]))),
+    ];
+    let values = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode after empty baskets");
+    assert_eq!(values, vec![1, 2, 3]);
+}
+
+/// Truncated `RegularSized` basket (not enough bytes for all `n` entries):
+/// valid prefix elements are yielded, then an `Err` matching
+/// `StreamingBasketIter`, then the chunk stops and the next chunk is pulled.
+#[test]
+fn fixed_slice_basket_iter_truncated_regular_falls_back() {
+    // Basket claims 3 i32 entries (12 bytes needed) but only 8 bytes present.
+    // First 2 entries decode OK, 3rd entry fails (truncated).
+    let chunks = vec![
+        Ok(BranchChunks::RegularSized((
+            3,
+            4,
+            vec![0, 0, 0, 1, 0, 0, 0, 2], // only 2 entries worth of bytes
+        ))),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 3]))),
+    ];
+    let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
+    assert_eq!(results.len(), 4, "expected 4 results (2 ok, 1 err, 1 ok)");
+    assert!(matches!(results[0], Ok(1)), "first entry should be Ok(1)");
+    assert!(matches!(results[1], Ok(2)), "second entry should be Ok(2)");
+    assert!(
+        results[2].is_err(),
+        "third entry should be Err (truncated), got: {:?}",
+        results[2]
+    );
+    assert!(
+        matches!(results[3], Ok(3)),
+        "fourth entry (from next basket) should be Ok(3), got: {:?}",
+        results[3]
+    );
+}
+
+/// `IrregularSized` fallback on a primitive type: verifies `header_bytes`
+/// skipping and per-entry error continuation match `StreamingBasketIter`.
+#[test]
+fn fixed_slice_basket_iter_irregular_fallback() {
+    // IrregularSized basket with 2 entries. First entry is a valid i32
+    // (big-endian 42), second entry is truncated (only 2 bytes, needs 4).
+    let chunks = vec![Ok(BranchChunks::IrregularSized((
+        2,
+        vec![
+            vec![0, 0, 0, 42], // valid i32
+            vec![0, 0],        // truncated i32
+        ],
+        0, // header_bytes = 0 (no skip)
+    )))];
+    let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
+    assert_eq!(results.len(), 2, "expected 2 results");
+    assert!(matches!(results[0], Ok(42)), "first entry should be Ok(42)");
+    assert!(
+        results[1].is_err(),
+        "second entry should be Err (truncated), got: {:?}",
+        results[1]
+    );
+}
+
+/// Chunk-level `Err` propagation: a `Some(Err(e))` from the chunks iterator
+/// is yielded as `Some(Err(e))` and iteration continues for subsequent chunks.
+#[test]
+fn fixed_slice_basket_iter_propagates_chunk_errors() {
+    let chunks = vec![
+        Err(Error::Format("basket read failed".to_string())),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 7]))),
+    ];
+    let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
+    assert_eq!(results.len(), 2, "expected 2 results (1 err, 1 ok)");
+    assert!(
+        matches!(&results[0], Err(Error::Format(msg)) if msg == "basket read failed"),
+        "first result should be Err with message, got: {:?}",
+        results[0]
+    );
+    assert!(
+        matches!(results[1], Ok(7)),
+        "second result should be Ok(7), got: {:?}",
+        results[1]
+    );
+}
