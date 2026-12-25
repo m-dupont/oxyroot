@@ -438,6 +438,93 @@ fn fixed_slice_basket_iter_irregular_fallback() {
     );
 }
 
+/// Encode `values` as one big-endian per-entry payload, ie the layout an
+/// `IrregularSized` basket stores in its chunk vector.
+fn be_entries(values: &[i32]) -> Vec<Vec<u8>> {
+    values.iter().map(|v| v.to_be_bytes().to_vec()).collect()
+}
+
+/// Regression guard for `FixedSliceBasketIter::next_slow`: when a fallback
+/// basket is exhausted, iteration MUST fall through and pull the next chunk
+/// instead of terminating.
+///
+/// This mirrors `open_g4_ntuples_10000` (`oxyroot/tests/6_from_geant4.rs`),
+/// where the `i32` column's first basket yields 7999 `IrregularSized` entries
+/// and the trailing basket's 2001 entries were never read: `step_fallback`
+/// returns `None` once an `ActiveBasket::Irregular` chunk iterator is
+/// exhausted, and `next_slow` used to forward that `None` straight to the
+/// caller, ending the column early.
+#[test]
+fn fixed_slice_basket_iter_continues_after_exhausted_fallback_baskets() {
+    let chunks = vec![
+        // First fallback basket: 3 entries.
+        Ok(BranchChunks::IrregularSized((3, be_entries(&[1, 2, 3]), 0))),
+        // Empty `IrregularSized` basket between two non-empty ones: skipped.
+        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        // Second fallback basket: reachable only via the fall-through.
+        Ok(BranchChunks::IrregularSized((2, be_entries(&[4, 5]), 0))),
+        // Trailing fast-path basket: reachable only via the fall-through.
+        Ok(BranchChunks::RegularSized((
+            2,
+            4,
+            vec![0, 0, 0, 6, 0, 0, 0, 7],
+        ))),
+    ];
+    let values = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter())
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("decode across consecutive fallback baskets");
+    assert_eq!(
+        values,
+        vec![1, 2, 3, 4, 5, 6, 7],
+        "every entry of every basket must be yielded in order"
+    );
+}
+
+/// A truncated `RegularSized` fallback basket drains (valid prefix, then an
+/// `Err`) and iteration continues across ALL following baskets, not just one.
+///
+/// Extends `fixed_slice_basket_iter_truncated_regular_falls_back` (single
+/// following basket) with a following `IrregularSized` basket and a following
+/// `RegularSized` basket, pinning the `ActiveBasket::Regular` arm of
+/// `step_fallback` against the same fall-through contract.
+#[test]
+fn fixed_slice_basket_iter_continues_after_truncated_regular_fallback() {
+    let chunks = vec![
+        // Claims 3 i32 (12 bytes) but carries only 2 entries worth of bytes.
+        Ok(BranchChunks::RegularSized((
+            3,
+            4,
+            vec![0, 0, 0, 1, 0, 0, 0, 2],
+        ))),
+        Ok(BranchChunks::IrregularSized((1, be_entries(&[3]), 0))),
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 4]))),
+    ];
+    let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
+    assert_eq!(
+        results.len(),
+        5,
+        "expected 5 results (2 ok, 1 err, 1 ok, 1 ok), got: {:?}",
+        results
+    );
+    assert!(matches!(results[0], Ok(1)), "entry 1 should be Ok(1)");
+    assert!(matches!(results[1], Ok(2)), "entry 2 should be Ok(2)");
+    assert!(
+        results[2].is_err(),
+        "entry 3 should be Err (truncated basket), got: {:?}",
+        results[2]
+    );
+    assert!(
+        matches!(results[3], Ok(3)),
+        "entry 4 (next, IrregularSized basket) should be Ok(3), got: {:?}",
+        results[3]
+    );
+    assert!(
+        matches!(results[4], Ok(4)),
+        "entry 5 (trailing RegularSized basket) should be Ok(4), got: {:?}",
+        results[4]
+    );
+}
+
 /// Chunk-level `Err` propagation: a `Some(Err(e))` from the chunks iterator
 /// is yielded as `Some(Err(e))` and iteration continues for subsequent chunks.
 #[test]

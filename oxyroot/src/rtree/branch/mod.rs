@@ -191,6 +191,11 @@ pub(crate) fn stop_after_err<'a, T: 'a>(
 /// * chunk `Some(Err(e))` → yield `Err(e)`, iteration continues;
 /// * `Regular` decode error → yield `Err`, drop basket, next chunk;
 /// * `Irregular` decode error → yield `Err`, stay active.
+///
+/// When a fallback basket is exhausted (all its entries decoded, or its chunk
+/// vector drained), `next_slow` falls through and pulls the next chunk, so
+/// every basket of the column is read; iteration ends only once the chunk
+/// iterator itself is exhausted.
 struct FixedSliceBasketIter<I, T> {
     chunks: I,
     /// Fast-path buffer: truncated to `n * elem_size` so trailing basket
@@ -296,9 +301,10 @@ where
     #[cold]
     #[inline(never)]
     fn next_slow(&mut self) -> Option<crate::Result<T>> {
-        // If a fallback basket is active, step it.
-        if self.fallback.is_some() {
-            return self.step_fallback();
+        // If a fallback basket is active, step it; if exhausted, fall through
+        // to pull the next chunk.
+        if let Some(item) = self.step_fallback() {
+            return Some(item);
         }
 
         // Pull the next chunk.
