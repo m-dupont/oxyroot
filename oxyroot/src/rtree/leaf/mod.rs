@@ -285,6 +285,20 @@ impl Leaf {
         }
     }
 
+    #[inline]
+    pub(crate) fn is_direct_primitive_write(&self) -> bool {
+        matches!(
+            self,
+            Leaf::I(_)
+                | Leaf::S(_)
+                | Leaf::D(_)
+                | Leaf::F(_)
+                | Leaf::B(_)
+                | Leaf::L(_)
+                | Leaf::O(_)
+        )
+    }
+
     // `#[inline]`: the leaf dispatch below is a match plus one inlinable
     // `WBuffer` write per primitive; inlining it into the monomorphized
     // `TypedMarshalerIter::marshal_batch` loop keeps the per-entry
