@@ -139,6 +139,7 @@ impl WBuffer {
         self.write_u32(ref64 as u32)
     }
 
+    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.w.p.len()
     }
@@ -229,6 +230,7 @@ impl WBuffer {
         self.write_u8(0)
     }
 
+    #[inline]
     pub(crate) fn write_object(&mut self, obj: &impl Marshaler) -> Result<i64> {
         let beg = self.pos();
         let len = self.w.p.len();

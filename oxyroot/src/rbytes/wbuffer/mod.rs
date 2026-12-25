@@ -17,6 +17,7 @@ pub(crate) struct Wbuff {
 }
 
 impl Wbuff {
+    #[inline]
     fn write_array_u8(&mut self, p0: &[u8]) -> Result<()> {
         self.p.extend_from_slice(p0);
         self.c += p0.len();
@@ -100,6 +101,7 @@ impl WBuffer {
         &self.w.p
     }
 
+    #[inline]
     pub fn pos(&self) -> i64 {
         self.w.c as i64 + self.offset as i64
     }
