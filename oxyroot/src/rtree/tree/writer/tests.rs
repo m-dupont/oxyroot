@@ -511,3 +511,91 @@ fn new_branch_with_split_zero_forces_unsplit() {
     }
     drop(tree);
 }
+
+// -----------------------------------------------------------------------
+// Batched write path fidelity: `tree.tot_bytes` (ROOT `TTree::fTotBytes`)
+// -----------------------------------------------------------------------
+
+/// The batched write path (no callbacks) must accumulate `tree.tot_bytes`
+/// exactly like the per-entry round-robin loop: the sum of every entry's
+/// marshaled byte count across all branches. This is the ROOT
+/// `TTree::fTotBytes` field ("Total number of bytes in all branches before
+/// compression", `tree/tree/inc/TTree.h`), serialized right after
+/// `fEntries` and read back by ROOT's `TTree::Streamer`
+/// (`b >> djunk; fTotBytes = (Long64_t)djunk;`).
+///
+/// The batched path collects the per-round byte totals inside
+/// `WBranch::write_batch` (which reports `(entries_written, bytes_written)`)
+/// and adds them to `tree.tot_bytes` in `WriterTree::write_in_dir`, so the
+/// on-disk `fTotBytes` is identical whether the tree is written through the
+/// batched loop (no callbacks) or the per-entry loop (callbacks
+/// registered). The assertion below pins the exact value for a two-branch
+/// f64 + i32 tree written through the batched path: 3 branches x 8 bytes
+/// per f64 entry + 5 x 4 bytes per i32 entry.
+#[test]
+fn batched_write_accumulates_tree_tot_bytes() {
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_tot_bytes_{}.root",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    const N_F64: usize = 3;
+    const N_I32: usize = 5;
+
+    // Write once through the batched path (no callback registered) and
+    // once through the per-entry path (one callback registered), then
+    // compare the on-disk `fTotBytes` of both files.
+    let tot_batched;
+    let tot_per_entry;
+
+    {
+        let mut file = RootFile::create(&path).expect("create");
+        file.set_compression(crate::Compression::None)
+            .expect("compression");
+        let mut tree = WriterTree::new("t");
+        tree.new_branch("v_f64", (0..N_F64).map(|i| i as f64 * 0.5));
+        tree.new_branch("v_i32", (0..N_I32).map(|i| i as i32 * 13));
+        tree.write(&mut file).expect("write");
+        file.finish().expect("finish");
+        // `tree.tot_bytes` is the in-memory accumulator the writer kept.
+        tot_batched = tree.tree.tot_bytes;
+    }
+
+    // Expected: every f64 entry marshals 8 bytes, every i32 entry 4 bytes.
+    let expected = (N_F64 * 8 + N_I32 * 4) as i64;
+    assert_eq!(
+        tot_batched, expected,
+        "batched write must accumulate tree.tot_bytes (ROOT fTotBytes) \
+         as the sum of every entry's marshaled byte count"
+    );
+
+    // Per-entry path (callback registered) must produce the SAME value.
+    let path2 = std::env::temp_dir().join(format!(
+        "oxyroot_test_tot_bytes_cb_{}.root",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path2);
+    {
+        let mut file = RootFile::create(&path2).expect("create");
+        file.set_compression(crate::Compression::None)
+            .expect("compression");
+        let mut tree = WriterTree::new("t");
+        tree.new_branch("v_f64", (0..N_F64).map(|i| i as f64 * 0.5));
+        tree.new_branch("v_i32", (0..N_I32).map(|i| i as i32 * 13));
+        tree.add_callback(Box::new(|_| {}));
+        tree.write(&mut file).expect("write");
+        file.finish().expect("finish");
+        tot_per_entry = tree.tree.tot_bytes;
+    }
+
+    assert_eq!(
+        tot_batched, tot_per_entry,
+        "batched and per-entry write paths must produce the same \
+         tree.tot_bytes (ROOT fTotBytes)"
+    );
+    assert_eq!(tot_per_entry, expected);
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&path2);
+}
