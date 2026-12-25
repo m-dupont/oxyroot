@@ -98,6 +98,39 @@ impl<'a> WBranchOrSplit<'a> {
         }
     }
 
+    /// Batched counterpart of [`write`](#method.write): pull up to
+    /// `max_entries` consecutive entries of this branch into the current
+    /// baskets, in ONE monomorphized loop for an unsplit branch
+    /// ([`WBranch::write_batch`]) and one entry at a time for a split
+    /// parent (its `SplitFieldIter` field-push machinery is untouched, so
+    /// a split round writes exactly one entry — the batch cap keeps the
+    /// round-robin interleaving of the tree writer loop unchanged).
+    /// Returns `(entries_written, bytes_written)`: the number of entries
+    /// written (`0` means the branch's iterator is exhausted) and the
+    /// total bytes those entries contributed to the baskets (the tree
+    /// writer's `tree.tot_bytes` accumulator, ROOT `TTree::fTotBytes`).
+    pub(crate) fn write_batch(
+        &mut self,
+        tree: &mut WriterTree<'a>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+        max_entries: usize,
+    ) -> crate::riofs::Result<(usize, i32)> {
+        match self {
+            WBranchOrSplit::Unsplit(wb) => wb.write_batch(tree, file, seek_pdir, max_entries),
+            WBranchOrSplit::Split(_) => {
+                // A split parent fills every child branch field by field
+                // per entry; batching its items would require reworking
+                // `SplitFieldIter`, so one entry per call (exactly the
+                // per-entry `write` path).
+                match self.write(tree, file, seek_pdir)? {
+                    Some(bytes) => Ok((1, bytes)),
+                    None => Ok((0, 0)),
+                }
+            }
+        }
+    }
+
     /// Flush the current basket(s) at tree close.
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         match self {

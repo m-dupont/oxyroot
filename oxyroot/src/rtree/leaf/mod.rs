@@ -285,6 +285,12 @@ impl Leaf {
         }
     }
 
+    // `#[inline]`: the leaf dispatch below is a match plus one inlinable
+    // `WBuffer` write per primitive; inlining it into the monomorphized
+    // `TypedMarshalerIter::marshal_batch` loop keeps the per-entry
+    // bookkeeping (offsets, counters) in one place without the call
+    // overhead.
+    #[inline]
     pub(crate) fn write_to_buffer<T: Marshaler>(
         &mut self,
         w: &mut WBuffer,

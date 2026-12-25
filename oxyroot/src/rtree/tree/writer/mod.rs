@@ -52,6 +52,18 @@ pub struct WriterTree<'a> {
 /// (always unsplit), to force the unsplit layout for a splittable struct.
 pub const DEFAULT_SPLIT_LEVEL: i32 = 99;
 
+/// Maximum number of entries one [`WBranchOrSplit::write_batch`] round
+/// pulls into a branch (the batched write path of
+/// [`WriterTree::write_in_dir`]). One basket is ~32 KiB by default
+/// (`DEFAULT_BASKET_SIZE`), so 4096 entries of any supported leaf type
+/// (up to 8 bytes for a primitive) fill at least one basket and usually
+/// several: the batch amortizes the per-basket virtual dispatch and the
+/// `WBuffer` reallocations while keeping the round-robin basket
+/// interleaving across branches. The per-entry flush threshold inside
+/// `WBranch::write_batch` still splits the batch across baskets exactly
+/// where the per-entry path would.
+const BATCH_ENTRIES: usize = 4096;
+
 /// Argument for callbacks called before and during writing branches. Callbacks are mainly used to
 /// monitor the writing process and by the derive [WriteToTree macro](../derive.WriteToTree.html).
 #[derive(Debug)]
@@ -423,42 +435,104 @@ impl<'a> WriterTree<'a> {
             .map(|_b| false)
             .collect::<Vec<_>>();
         let mut branches = std::mem::take(&mut self.tree.branches);
-        loop {
-            let mut tot = 0;
-            let zip = 0;
-            for f in self.callbacks.iter_mut() {
-                f(StateCallBack::Before);
-            }
-            for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
-                // The callback branch name is only consumed by registered
-                // callbacks: build it (a per-entry heap allocation) ONLY when
-                // at least one callback is registered, so the hot write path
-                // performs zero string allocation per branch when there are
-                // none (the common case). When callbacks ARE registered the
-                // name and its per-callback clone are unchanged.
-                if !self.callbacks.is_empty() {
-                    // Read the branch name up front: the mutable borrow below
-                    // lives for the whole `write` call (the `writer_mut` borrow
-                    // of `b` must be released before the next iteration).
-                    let name = b.branch().name().to_string();
-                    for f in self.callbacks.iter_mut() {
-                        f(StateCallBack::Branch(name.clone()));
+        if self.callbacks.is_empty() {
+            // Batched write path (no registered callback): every branch
+            // fills up to `BATCH_ENTRIES` entries per round through
+            // `WBranchOrSplit::write_batch` — ONE virtual dispatch per
+            // basket instead of one per entry. The round-robin ordering
+            // across branches (and therefore the basket interleaving in
+            // the file) and the branch-termination semantics are
+            // preserved exactly: each branch advances by the entries its
+            // batch wrote, a branch is done when its batch wrote nothing.
+            // The tree entry count is the TOTAL number of entries the
+            // longest branch wrote, exactly like the per-entry loop's
+            // `tree.entries += 1` per round (a non-done branch always
+            // advances by at least one entry per round, so the round
+            // count equals the longest branch's entry count). Each
+            // branch's own total is accumulated across rounds (the
+            // per-entry loop bumps the tree counter once per round, so
+            // a branch that stays active for N rounds contributes N).
+            let mut branch_totals = vec![0i64; branches.len()];
+            loop {
+                let mut any_written = false;
+                let mut tot = 0i32;
+                for (i, (b, d)) in branches.iter_mut().zip(branchs_done.iter_mut()).enumerate() {
+                    if *d {
+                        continue;
                     }
-                }
-                match b.writer_mut().write(self, file, seek_pdir)? {
-                    None => *d = true,
-                    Some(nbytes) => {
+                    let (written, nbytes) =
+                        b.writer_mut()
+                            .write_batch(self, file, seek_pdir, BATCH_ENTRIES)?;
+                    if written == 0 {
+                        *d = true;
+                    } else {
+                        any_written = true;
+                        branch_totals[i] += written as i64;
                         tot += nbytes;
                     }
                 }
+                // ROOT `TTree::fTotBytes` bookkeeping of the per-entry loop
+                // (`self.tree.tot_bytes += tot`), accumulated per round.
+                self.tree.tot_bytes += tot as i64;
+                if branchs_done.iter().all(|d| *d) {
+                    break;
+                }
+                // Safety net: a batch that wrote nothing for EVERY
+                // non-done branch would loop forever (the per-entry loop
+                // could not). Unreachable while `write_batch` returns 0
+                // only on exhaustion, but a broken iterator must error
+                // instead of spinning.
+                if !any_written {
+                    return Err(crate::Error::Format(
+                        "WriterTree::write_in_dir: batched write made no progress \
+                         while branches were still active"
+                            .to_string(),
+                    ));
+                }
             }
+            self.tree.entries += branch_totals.iter().max().copied().unwrap_or(0);
+        } else {
+            // Per-entry round-robin path: callbacks are documented as
+            // called once per entry (`StateCallBack::Before` / `Branch`),
+            // so the original loop is kept verbatim whenever at least one
+            // callback is registered — 100% callback fidelity.
+            loop {
+                let mut tot = 0;
+                let zip = 0;
+                for f in self.callbacks.iter_mut() {
+                    f(StateCallBack::Before);
+                }
+                for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
+                    // The callback branch name is only consumed by registered
+                    // callbacks: build it (a per-entry heap allocation) ONLY when
+                    // at least one callback is registered, so the hot write path
+                    // performs zero string allocation per branch when there are
+                    // none (the common case). When callbacks ARE registered the
+                    // name and its per-callback clone are unchanged.
+                    if !self.callbacks.is_empty() {
+                        // Read the branch name up front: the mutable borrow below
+                        // lives for the whole `write` call (the `writer_mut` borrow
+                        // of `b` must be released before the next iteration).
+                        let name = b.branch().name().to_string();
+                        for f in self.callbacks.iter_mut() {
+                            f(StateCallBack::Branch(name.clone()));
+                        }
+                    }
+                    match b.writer_mut().write(self, file, seek_pdir)? {
+                        None => *d = true,
+                        Some(nbytes) => {
+                            tot += nbytes;
+                        }
+                    }
+                }
 
-            self.tree.tot_bytes += tot as i64;
-            self.tree.zip_bytes += zip as i64;
-            if branchs_done.iter().all(|d| *d) {
-                break;
+                self.tree.tot_bytes += tot as i64;
+                self.tree.zip_bytes += zip as i64;
+                if branchs_done.iter().all(|d| *d) {
+                    break;
+                }
+                self.tree.entries += 1;
             }
-            self.tree.entries += 1;
         }
         self.tree.branches = branches;
 

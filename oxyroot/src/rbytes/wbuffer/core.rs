@@ -143,6 +143,15 @@ impl WBuffer {
         self.w.p.len()
     }
 
+    /// Reserve capacity for at least `additional` more bytes, so a
+    /// batched write loop ( [`MarshalerIter::marshal_batch`] ) never
+    /// reallocates mid-basket. `Vec::reserve` semantics: the buffer is
+    /// grown so it can hold `len() + additional` bytes without
+    /// reallocating; the content is untouched.
+    pub(crate) fn reserve(&mut self, additional: usize) {
+        self.w.p.reserve(additional);
+    }
+
     pub(crate) fn write_class(
         &mut self,
         beg: i64,

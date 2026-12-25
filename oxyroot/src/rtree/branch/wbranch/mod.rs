@@ -7,7 +7,7 @@ use crate::rtree::branch::tbranch::{DEFAULT_MAX_BASKETS, clamp_basket_size};
 use crate::rtree::branch::{TBranch, TBranchElement};
 use crate::rtree::leaf::{Leaf, TLeaf};
 use crate::rtree::tree::WriterTree;
-use crate::rtree::wbasket::{BasketBytesWritten, WBasket};
+use crate::rtree::wbasket::{BasketBytesWritten, BatchEntryInfo, BatchMarshalResult, WBasket};
 use crate::{Branch, Marshaler, Named, Object, RootFile, rvers};
 use log::{Level, log_enabled, trace};
 use std::fmt::Debug;
@@ -22,12 +22,38 @@ mod split;
 /// branch's [Leaf] (preserving the `TLeafC`/`TLeafElement` bookkeeping of
 /// `Leaf::write_to_buffer`), returning the number of bytes written, or `Ok(None)`
 /// when the underlying iterator is exhausted.
+///
+/// [marshal_batch](MarshalerIter::marshal_batch) is the batched counterpart: ONE
+/// virtual call fills up to `max_entries` entries (or stops at the per-entry
+/// flush threshold / iterator exhaustion) inside the monomorphized loop of
+/// [TypedMarshalerIter], eliminating the per-entry virtual dispatch and
+/// `WBranch` / `WBranchOrSplit` / `WriterTree` round-trips. The per-entry
+/// bookkeeping the caller (`WBranch::write_batch`) replicates — entry counters,
+/// `fNevBufSize` clobber, basket offsets, flush threshold — is reported back
+/// through [`BatchEntryInfo`].
 pub(crate) trait MarshalerIter {
     fn marshal_next(
         &mut self,
         w: &mut WBuffer,
         leaf: &mut Leaf,
     ) -> crate::rbytes::Result<Option<i64>>;
+
+    /// Marshal up to `max_entries` consecutive items directly into `w`
+    /// through `leaf`, in one monomorphized loop (no per-entry virtual
+    /// dispatch). Stops early when the buffer has grown to `max_bytes`
+    /// (the basket size: the entry that trips the per-entry flush
+    /// threshold `sz_new + n >= max_bytes` IS written, exactly like the
+    /// per-entry `WBranch::write` path), when `max_entries` entries were
+    /// written or when the iterator is exhausted. Returns the per-entry
+    /// bookkeeping of the entries written; an empty `entries` vector
+    /// means the iterator is exhausted.
+    fn marshal_batch(
+        &mut self,
+        w: &mut WBuffer,
+        leaf: &mut Leaf,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> crate::rbytes::Result<BatchMarshalResult>;
 }
 
 /// Adapter erasing the item type of a typed iterator of [Marshaler] items.
@@ -58,7 +84,55 @@ where
         let n = leaf.write_to_buffer(w, &item)?;
         Ok(Some(n))
     }
+
+    fn marshal_batch(
+        &mut self,
+        w: &mut WBuffer,
+        leaf: &mut Leaf,
+        max_entries: usize,
+        max_bytes: usize,
+    ) -> crate::rbytes::Result<BatchMarshalResult> {
+        // Pre-reserve the basket buffer once for the whole batch, so the
+        // monomorphized loop below never reallocates mid-basket. The
+        // reservation covers the flush threshold (`max_bytes`) plus one
+        // entry of overshoot headroom (an entry may cross the threshold
+        // by its own size, exactly like `write`).
+        w.reserve(max_bytes.saturating_add(max_bytes));
+        let mut entries = Vec::with_capacity(max_entries.min(1024));
+        // Monomorphized hot loop: ONE virtual call (this method) fills up
+        // to a full basket. The loop stops on the entry cap, iterator
+        // exhaustion or the per-entry flush threshold of
+        // `WBranch::write` (`sz_new + n >= basket_size`, checked per
+        // entry with the exact same operands: `sz_new = sz_old + n`), so
+        // the entry that trips the threshold IS included in the batch and
+        // the basket boundaries stay byte-for-byte identical to the
+        // per-entry path. The per-entry bookkeeping (`sz_old`, byte
+        // delta) the caller needs to replicate `WBranch::write` /
+        // `WBasket::update` is reported back through `BatchEntryInfo`.
+        for _ in 0..max_entries {
+            let Some(item) = self.iter.next() else {
+                break;
+            };
+            let sz_old = w.len();
+            let n = leaf.write_to_buffer(w, &item)?;
+            let sz_new = sz_old + n as usize;
+            entries.push(BatchEntryInfo {
+                sz_old,
+                n: n as i32,
+            });
+            // Per-entry flush threshold of `WBranch::write`
+            // (`sz_new + n >= basket_size`), checked with the exact same
+            // operands: the entry that trips it IS written (like `write`,
+            // which buffers it before flushing), the loop then stops and
+            // the caller rolls the basket.
+            if sz_new + n as usize >= max_bytes {
+                break;
+            }
+        }
+        Ok(BatchMarshalResult { entries })
+    }
 }
+
 /// Placeholder item iterator of a split child branch (Lot 7a): a split child
 /// is driven field by field through [`WBranch::write_split_field`], never
 /// through [`marshal_next`](MarshalerIter::marshal_next). Pulling it is a
@@ -82,6 +156,25 @@ impl MarshalerIter for NeverMarshalerIter {
             "internal error: a split child branch must be driven through \
              WBranch::write_split_field, not MarshalerIter::marshal_next"
         )
+    }
+
+    fn marshal_batch(
+        &mut self,
+        _w: &mut WBuffer,
+        _leaf: &mut Leaf,
+        _max_entries: usize,
+        _max_bytes: usize,
+    ) -> crate::rbytes::Result<BatchMarshalResult> {
+        // Unlike `marshal_next` (a silent no-op would corrupt the split
+        // child's baskets), the batch path returns an error instead of
+        // panicking: `WBranch::write_batch` never routes a split child
+        // here, and an error keeps the failure visible without a panic
+        // hook (no `#[expect]` needed).
+        Err(crate::rbytes::Error::Format(
+            "internal error: a split child branch must be driven through \
+             WBranch::write_split_field, not MarshalerIter::marshal_batch"
+                .to_string(),
+        ))
     }
 }
 pub struct WBranch<'a> {
@@ -281,6 +374,7 @@ impl<'a> WBranch<'a> {
             .basket
             .as_mut()
             .ok_or_else(|| crate::riofs::Error::Format("wbranch basket not initialized".into()))?;
+        let basket_len = basket.wbuf.len();
 
         // The per-entry log identifier is only consumed by the `trace!`
         // below, which the `log` crate short-circuits BEFORE formatting when
@@ -305,7 +399,7 @@ impl<'a> WBranch<'a> {
         // before the item bytes were written; `n` is the byte delta reported by
         // the leaf, identical to sz_new - sz_old.
         assert_eq!(tbranch.leaves.len(), 1);
-        let sz_old = basket.wbuf.len();
+        let sz_old = basket_len;
         let ret = match self
             .iterator
             .marshal_next(&mut basket.wbuf, &mut tbranch.leaves[0])?
@@ -338,6 +432,185 @@ impl<'a> WBranch<'a> {
             None => None,
         };
         Ok(ret)
+    }
+
+    /// Batched counterpart of [`write`](#method.write): pull up to
+    /// `max_entries` consecutive items into the current basket through ONE
+    /// monomorphized [`MarshalerIter::marshal_batch`] call (no per-entry
+    /// virtual dispatch and no `WriterTree` round-trip), replicating the
+    /// EXACT per-entry bookkeeping of `write`:
+    ///
+    /// * entry counters (`entries`, `entry_number`) bumped once per entry;
+    /// * fixed-size basket (no offset table): [`WBasket::update_fixed_batch`]
+    ///   accounts for the whole batch at once, including the `fNevBufSize`
+    ///   clobber (`nev_size = max(nev_size, max entry size)`);
+    /// * variable-size basket (offset table): `WBasket::update(sz_old)` is
+    ///   called per entry, preserving the exact per-entry `entry_offset`
+    ///   bookkeeping and offset-table growth;
+    /// * the flush threshold (`sz_new + n >= basket_size`, relative to the
+    ///   buffer the entry was written into) is checked per entry INSIDE
+    ///   [`MarshalerIter::marshal_batch`], so the batch stops right after
+    ///   the entry that trips it and the basket boundaries stay
+    ///   byte-for-byte identical to the per-entry path; the basket is then
+    ///   flushed here and the next `marshal_batch` call fills a fresh one
+    ///   (exactly like `write`, which creates the next basket on its next
+    ///   call).
+    ///
+    /// Returns `(entries_written, bytes_written)`: the number of entries
+    /// written (`0` means the underlying iterator is exhausted, the branch
+    /// is done) and the total number of bytes those entries contributed to
+    /// the baskets, so the tree writer accumulates `tree.tot_bytes` exactly
+    /// like the per-entry round-robin loop (ROOT `TTree::fTotBytes`).
+    pub(crate) fn write_batch(
+        &mut self,
+        tree: &WriterTree<'_>,
+        file: &mut RootFile,
+        seek_pdir: i64,
+        max_entries: usize,
+    ) -> crate::riofs::Result<(usize, i32)> {
+        if let Some(err) = self.init_error.take() {
+            return Err(err);
+        }
+        if self.basket.is_none() {
+            let basket = self.create_new_basket(tree, file, seek_pdir);
+            self.basket = Some(basket);
+        }
+        assert_eq!(self.branch.tbranch().leaves.len(), 1);
+        let basket_size = self.branch.tbranch().basket_size as usize;
+
+        let mut written = 0usize;
+        // Total bytes written by this batch (the per-entry loop's `tot`
+        // accumulator), for the tree writer's `tree.tot_bytes`
+        // (ROOT `TTree::fTotBytes`).
+        let mut bytes_written = 0i32;
+        // Fixed-size bookkeeping of the entries buffered into the CURRENT
+        // basket (reset on every flush): `update_fixed_batch` is applied
+        // per basket, never per entry.
+        let mut batch_count = 0i32;
+        let mut batch_max_entry = 0i32;
+        let mut fixed = self
+            .basket
+            .as_ref()
+            .map(|b| b.is_fixed_size())
+            .unwrap_or(false);
+
+        // Batched marshaling: ONE [`MarshalerIter::marshal_batch`] call
+        // marshals entries until (a) the entry cap, (b) iterator
+        // exhaustion or (c) the per-entry flush threshold
+        // (`sz_new + n >= basket_size`) trips — the EXACT condition of
+        // `write`, checked per entry inside the marshaling loop — so the
+        // basket boundaries stay byte-for-byte identical to the per-entry
+        // path. The bookkeeping loop below then replays the per-entry
+        // state of `write` (entry counters, basket updates, the
+        // `fNevBufSize` clobber) entry by entry and rolls the basket
+        // exactly when the threshold trips (creating the next basket on
+        // demand, like `write`). An overshooting entry stays buffered in
+        // its basket (like `write`, which only flushes the moment it is
+        // called): when the cap stops the batch right after a threshold
+        // trip, the following `write_batch` call finds the threshold
+        // already tripped and flushes first — identical semantics.
+        let cap = max_entries;
+        let entries = {
+            let basket = self.basket.as_mut().ok_or_else(|| {
+                crate::riofs::Error::Format("wbranch basket not initialized".into())
+            })?;
+            self.iterator
+                .marshal_batch(
+                    &mut basket.wbuf,
+                    &mut self.branch.tbranch_mut().leaves[0],
+                    cap,
+                    basket_size,
+                )?
+                .entries
+        };
+
+        if !entries.is_empty() {
+            for info in &entries {
+                let tbranch = self.branch.tbranch_mut();
+                tbranch.entries += 1;
+                tbranch.entry_number += 1;
+
+                // Per-entry `WBasket::update` / `fNevBufSize` clobber of
+                // `write`, replicated exactly: fixed-size bookkeeping is
+                // deferred to [`WBasket::update_fixed_batch`] (one call
+                // per basket), variable-size bookkeeping runs here
+                // because `update` carries the per-entry offset-table
+                // growth.
+                if fixed {
+                    batch_count += 1;
+                    if info.n > batch_max_entry {
+                        batch_max_entry = info.n;
+                    }
+                } else {
+                    let basket = self.basket.as_mut().ok_or_else(|| {
+                        crate::riofs::Error::Format("wbranch basket not initialized".into())
+                    })?;
+                    basket.update(info.sz_old as i64)?;
+                    if info.n > basket.basket.nev_size {
+                        basket.basket.nev_size = info.n;
+                    }
+                }
+                bytes_written += info.n;
+                written += 1;
+
+                // Per-entry flush threshold of `write`: `sz_new + n >=
+                // basket_size` where `sz_new` is the buffer size captured
+                // RIGHT AFTER this entry (`sz_old + n`). Flush, then roll
+                // to a fresh basket on demand — exactly what `write` does
+                // (the next `write` call creates it lazily, so a threshold
+                // tripped by the LAST entry of the whole input only
+                // produces an empty trailing basket that `flush` skips).
+                let sz_new = info.sz_old + info.n as usize;
+                if sz_new + info.n as usize >= basket_size {
+                    // Apply the deferred fixed-size bookkeeping to the
+                    // basket the entries were written into BEFORE the
+                    // flush/roll (the batch counters belong to this
+                    // basket, not to the fresh one).
+                    if fixed {
+                        self.apply_fixed_batch(batch_count, batch_max_entry);
+                        batch_count = 0;
+                        batch_max_entry = 0;
+                    }
+                    self.flush(file)?;
+                    if written >= max_entries {
+                        break;
+                    }
+                    // Roll to a FRESH basket (like `write`, whose
+                    // threshold path always creates the next basket):
+                    // `flush` does not reset `self.basket`, so the
+                    // previous basket must be replaced here — keeping
+                    // it would accumulate `nev_buf` across baskets and
+                    // append the new entries to the flushed buffer.
+                    let basket = self.create_new_basket(tree, file, seek_pdir);
+                    self.basket = Some(basket);
+                    fixed = self
+                        .basket
+                        .as_ref()
+                        .map(|b| b.is_fixed_size())
+                        .unwrap_or(false);
+                }
+            }
+        }
+
+        // Apply any deferred fixed-size bookkeeping (batch ended without
+        // a threshold trip): the trailing basket (possibly empty) is
+        // flushed by the tree writer at close, with the empty
+        // trailing-basket skip of `WBranch::flush` guarding a phantom
+        // basket — same state as the per-entry path.
+        if fixed && batch_count > 0 {
+            self.apply_fixed_batch(batch_count, batch_max_entry);
+        }
+        Ok((written, bytes_written))
+    }
+
+    /// Apply the fixed-size batch counters of `WBranch::write_batch` to the
+    /// current basket (no-op when the basket is absent or variable-size).
+    fn apply_fixed_batch(&mut self, count: i32, max_entry: i32) {
+        if let Some(basket) = self.basket.as_mut()
+            && basket.is_fixed_size()
+        {
+            basket.update_fixed_batch(count, max_entry);
+        }
     }
 
     /// Create a child branch writer for a split columnar branch (Lot 7a): the

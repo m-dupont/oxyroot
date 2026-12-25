@@ -121,6 +121,11 @@ macro_rules! impl_marshalers_primitive {
         }
 
         impl Marshaler for $ftype {
+            // `#[inline]`: the primitive marshal is a few instructions
+            // (one big-endian store); inlining it into the monomorphized
+            // `TypedMarshalerIter::marshal_batch` loop removes the
+            // per-entry call overhead on the hot write path.
+            #[inline]
             fn marshal(&self, w: &mut WBuffer) -> Result<i64> {
                 let beg = w.pos();
                 w.$buffer_write_fn(*self)?;
