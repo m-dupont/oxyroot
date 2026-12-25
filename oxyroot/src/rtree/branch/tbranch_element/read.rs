@@ -5,7 +5,7 @@ use super::TBranchElement;
 use crate::RBuffer;
 use crate::root::traits::Named;
 use crate::rtree::basket::{Basket, BasketData};
-use crate::rtree::branch::{BranchChunks, stop_after_err};
+use crate::rtree::branch::{BranchChunks, FlatChunks, stop_after_err};
 use crate::rtree::leaf::Leaf;
 use crate::rtree::streamer_type;
 use itertools::izip;
@@ -79,7 +79,10 @@ impl TBranchElement {
                 let offsets = b.offsets().iter().chain(once(&n));
                 let byte_offsets = offsets.clone().zip(offsets.skip(1));
 
-                let mut data: Vec<_> = Vec::new();
+                // buf is borrowed (&Vec<u8>): one basket-level copy into the
+                // shared FlatChunks::data (no per-entry Vec allocations).
+                let data = buf.to_vec();
+                let mut ranges: Vec<(usize, usize)> = Vec::new();
                 for (start, stop) in byte_offsets {
                     let (Ok(s), Ok(e)) = (usize::try_from(*start), usize::try_from(*stop)) else {
                         return Err(crate::error::Error::Format(format!(
@@ -87,19 +90,17 @@ impl TBranchElement {
                             self.name()
                         )));
                     };
-                    match buf.get(s..e) {
-                        Some(b) => data.push(b.to_vec()),
-                        None => {
-                            return Err(crate::error::Error::Format(format!(
-                                "TBranchElement({}): embedded offset window [{s}..{e}] out of range (buf len {})",
-                                self.name(),
-                                buf.len()
-                            )));
-                        }
+                    if data.get(s..e).is_none() {
+                        return Err(crate::error::Error::Format(format!(
+                            "TBranchElement({}): embedded offset window [{s}..{e}] out of range (buf len {})",
+                            self.name(),
+                            buf.len()
+                        )));
                     }
+                    ranges.push((s, e));
                 }
 
-                Ok(BranchChunks::IrregularSized((0, data, header_bytes)))
+                Ok(BranchChunks::IrregularSized((0, FlatChunks::new(data, ranges), header_bytes)))
             }))
         } else {
             None
@@ -147,7 +148,8 @@ impl TBranchElement {
                             );
 
                             let byte_offsets = byte_offsets.iter().zip(byte_offsets.iter().skip(1));
-                            let mut data: Vec<_> = Vec::new();
+                            let mut ranges: Vec<(usize, usize)> =
+                                Vec::with_capacity(byte_offsets.len());
                             for (start, stop) in byte_offsets {
                                 let (Ok(s), Ok(e)) =
                                     (usize::try_from(*start), usize::try_from(*stop))
@@ -157,19 +159,23 @@ impl TBranchElement {
                                         self.name()
                                     )));
                                 };
-                                match buf.get(s..e) {
-                                    Some(b) => data.push(b.to_vec()),
-                                    None => {
-                                        return Err(crate::error::Error::Format(format!(
-                                            "TBranchElement({}): offset window [{s}..{e}] out of range (buf len {})",
-                                            self.name(),
-                                            buf.len()
-                                        )));
-                                    }
+                                if buf.get(s..e).is_none() {
+                                    return Err(crate::error::Error::Format(format!(
+                                        "TBranchElement({}): offset window [{s}..{e}] out of range (buf len {})",
+                                        self.name(),
+                                        buf.len()
+                                    )));
                                 }
+                                ranges.push((s, e));
                             }
 
-                            Ok(BranchChunks::IrregularSized((n, data, header_bytes)))
+                            // Zero-copy: the owned basket buffer moves into
+                            // FlatChunks::data, ranges index into it.
+                            Ok(BranchChunks::IrregularSized((
+                                n,
+                                FlatChunks::new(buf, ranges),
+                                header_bytes,
+                            )))
                         }
                         _ => {
                             if chunk_size == 0 {

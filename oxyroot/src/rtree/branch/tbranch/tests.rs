@@ -210,8 +210,8 @@ fn extract_projected_leaf_entries_scalars_strings_fixed_and_slices() {
                 schema: schema.clone(),
             },
         );
-        let i_vals: Vec<i32> = i_chunks
-            .iter()
+        let i_vals: Vec<i32> = (0..i_chunks.len())
+            .filter_map(|k| i_chunks.get(k))
             .map(|c| RBuffer::new(c, 0).read_object_into::<i32>().unwrap())
             .collect();
         assert_eq!(i_vals, vec![10, 20, 30]);
@@ -225,8 +225,8 @@ fn extract_projected_leaf_entries_scalars_strings_fixed_and_slices() {
                 schema: schema.clone(),
             },
         );
-        let s_vals: Vec<String> = s_chunks
-            .iter()
+        let s_vals: Vec<String> = (0..s_chunks.len())
+            .filter_map(|k| s_chunks.get(k))
             .map(|c| RBuffer::new(c, 0).read_object_into::<String>().unwrap())
             .collect();
         assert_eq!(
@@ -243,8 +243,8 @@ fn extract_projected_leaf_entries_scalars_strings_fixed_and_slices() {
                 schema: schema.clone(),
             },
         );
-        let arr_vals: Vec<[i32; 3]> = arr_chunks
-            .iter()
+        let arr_vals: Vec<[i32; 3]> = (0..arr_chunks.len())
+            .filter_map(|k| arr_chunks.get(k))
             .map(|c| RBuffer::new(c, 0).read_object_into::<[i32; 3]>().unwrap())
             .collect();
         assert_eq!(arr_vals, vec![[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
@@ -258,8 +258,8 @@ fn extract_projected_leaf_entries_scalars_strings_fixed_and_slices() {
                 schema: schema.clone(),
             },
         );
-        let v_vals: Vec<Vec<i32>> = v_chunks
-            .iter()
+        let v_vals: Vec<Vec<i32>> = (0..v_chunks.len())
+            .filter_map(|k| v_chunks.get(k))
             .map(|c| {
                 RBuffer::new(c, 0)
                     .read_object_into::<Slice<i32>>()
@@ -382,7 +382,7 @@ fn extract_projected_leaf_entries_truncated_payload_stops_cleanly() {
     let raw = [0, 0, 0, 1, 0, 0];
     let chunks = extract_projected_leaf_entries(&raw, 2, None, &proj);
     assert_eq!(chunks.len(), 1);
-    assert_eq!(chunks[0], vec![0, 0, 0, 1]);
+    assert_eq!(chunks.get(0), Some(&[0, 0, 0, 1][..]));
 
     // A corrupted (negative) offset window also stops the extraction.
     let offs = [0i32, -5];

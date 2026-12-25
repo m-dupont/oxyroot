@@ -23,9 +23,51 @@ use log::trace;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
+/// Contiguous per-entry buffer for `IrregularSized` baskets: one shared
+/// `data` buffer plus a `(start, end)` range per entry, avoiding the
+/// per-entry `Vec<u8>` allocation and `memcpy` of a `Vec<Vec<u8>>`.
+///
+/// All slicing goes through [`FlatChunks::get`], which is bounds-checked and
+/// never panics on empty, zero-length or out-of-bounds ranges.
+#[derive(Debug, Default)]
+pub(crate) struct FlatChunks {
+    data: Vec<u8>,
+    ranges: Vec<(usize, usize)>,
+}
+
+impl FlatChunks {
+    #[inline]
+    pub(crate) fn new(data: Vec<u8>, ranges: Vec<(usize, usize)>) -> Self {
+        Self { data, ranges }
+    }
+
+    #[inline]
+    pub(crate) fn empty() -> Self {
+        Self::default()
+    }
+
+    /// Borrow entry `idx` as a slice, or `None` when `idx` is out of bounds
+    /// or the stored range is invalid (start > end, end > data.len()).
+    #[inline]
+    pub(crate) fn get(&self, idx: usize) -> Option<&[u8]> {
+        let &(start, end) = self.ranges.get(idx)?;
+        self.data.get(start..end)
+    }
+
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.ranges.len()
+    }
+
+    #[inline]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+}
+
 pub(crate) enum BranchChunks {
     RegularSized((i32, i32, Vec<u8>)),
-    IrregularSized((i32, Vec<Vec<u8>>, i32)), // _,_, header_bytes
+    IrregularSized((i32, FlatChunks, i32)), // _,_, header_bytes
 }
 
 enum ActiveBasket {
@@ -36,7 +78,8 @@ enum ActiveBasket {
         refs: BasketRefs,
     },
     Irregular {
-        chunks: std::vec::IntoIter<Vec<u8>>,
+        chunks: FlatChunks,
+        idx: usize,
         header_bytes: i32,
     },
 }
@@ -104,14 +147,16 @@ where
                 }
                 Some(ActiveBasket::Irregular {
                     chunks,
+                    idx,
                     header_bytes,
                 }) => {
-                    let Some(entry_buf) = chunks.next() else {
+                    let Some(entry_buf) = chunks.get(*idx) else {
                         self.active = None;
                         continue;
                     };
+                    *idx += 1;
                     let result = {
-                        let mut r = RBuffer::new(&entry_buf, 0);
+                        let mut r = RBuffer::new(entry_buf, 0);
                         r.set_skip_header(Some(*header_bytes));
                         (self.func)(&mut r)
                     };
@@ -139,7 +184,8 @@ where
                             continue;
                         }
                         self.active = Some(ActiveBasket::Irregular {
-                            chunks: data_chuncked.into_iter(),
+                            chunks: data_chuncked,
+                            idx: 0,
                             header_bytes,
                         });
                     }
@@ -274,13 +320,14 @@ where
             }
             Some(ActiveBasket::Irregular {
                 chunks,
+                idx,
                 header_bytes,
             }) => {
-                let entry_buf = chunks.next();
-                match entry_buf {
+                match chunks.get(*idx) {
                     Some(entry_buf) => {
+                        *idx += 1;
                         let result = {
-                            let mut r = RBuffer::new(&entry_buf, 0);
+                            let mut r = RBuffer::new(entry_buf, 0);
                             r.set_skip_header(Some(*header_bytes));
                             T::unmarshal_into(&mut r)
                         };
@@ -347,7 +394,8 @@ where
                         continue;
                     }
                     self.fallback = Some(ActiveBasket::Irregular {
-                        chunks: data_chuncked.into_iter(),
+                        chunks: data_chuncked,
+                        idx: 0,
                         header_bytes,
                     });
                     return self.step_fallback();
@@ -747,8 +795,8 @@ impl Branch {
                             header_bytes
                         );
 
-                        data_chuncked
-                            .iter()
+                        (0..data_chuncked.len())
+                            .filter_map(|i| data_chuncked.get(i))
                             .map(|buf| {
                                 trace!("buf = {:?}", buf);
                                 // if buf.is_empty() {

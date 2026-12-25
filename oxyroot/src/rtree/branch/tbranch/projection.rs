@@ -4,6 +4,7 @@
 //! `project_one_entry` decoding helpers, plus the `EmbeddedBasketRaw`
 //! helper used to project basket payloads.
 use crate::rtree::basket::Basket;
+use crate::rtree::branch::FlatChunks;
 
 #[derive(Debug, Clone)]
 pub(crate) enum MultiLeafFieldKind {
@@ -86,11 +87,18 @@ pub(crate) fn decode_count_value(slice: &[u8], unsigned: bool) -> Option<usize> 
 
 /// Lot H5: returns `None` (instead of panicking on out-of-range slicing) when
 /// the entry payload is truncated relative to the projection schema.
+///
+/// On success returns `(target, consumed)` where `target` is the
+/// entry-relative `(start, end)` range of the projected leaf slice within
+/// `entry` (`None` only for a malformed schema whose `leaf_index` is beyond
+/// the scanned fields — the caller then records a zero-length entry range,
+/// matching the old empty-`Vec<u8>` behavior), and `consumed` is the number
+/// of entry bytes consumed while scanning.
 fn project_one_entry(
     entry: &[u8],
     proj: &MultiLeafProjection,
     full_row: bool,
-) -> Option<(Vec<u8>, usize)> {
+) -> Option<(Option<(usize, usize)>, usize)> {
     let end_idx = if full_row {
         proj.schema.len()
     } else {
@@ -98,7 +106,7 @@ fn project_one_entry(
     };
     let mut counts: Vec<Option<usize>> = vec![None; proj.schema.len()];
     let mut pos = 0usize;
-    let mut target = Vec::new();
+    let mut target: Option<(usize, usize)> = None;
 
     for (i, field) in proj.schema[..end_idx].iter().enumerate() {
         match field.kind {
@@ -125,7 +133,7 @@ fn project_one_entry(
                 } else {
                     (1usize, b0 as usize)
                 };
-                let Some(slice) = entry.get(pos..pos + hdr_len + str_len) else {
+                let Some(_slice) = entry.get(pos..pos + hdr_len + str_len) else {
                     log::error!(
                         ";project_one_entry: truncated string payload at pos {pos} (len {})",
                         entry.len()
@@ -134,7 +142,7 @@ fn project_one_entry(
                 };
                 pos += hdr_len + str_len;
                 if i == proj.leaf_index {
-                    target = slice.to_vec();
+                    target = Some((pos - hdr_len - str_len, pos));
                 }
             }
             MultiLeafFieldKind::FixedBytes => {
@@ -167,7 +175,7 @@ fn project_one_entry(
                 }
                 pos += byte_len;
                 if i == proj.leaf_index {
-                    target = slice.to_vec();
+                    target = Some((pos - byte_len, pos));
                 }
             }
         }
@@ -176,17 +184,21 @@ fn project_one_entry(
     Some((target, pos))
 }
 
+/// Lot H5: builds a single contiguous [`FlatChunks`] buffer (one payload
+/// copy per projected entry, no per-entry `Vec<u8>`): entries are appended
+/// to one shared `data` buffer with a `(start, end)` range each.
 pub(crate) fn extract_projected_leaf_entries(
     raw: &[u8],
     n: i32,
     offsets: Option<&[i32]>,
     proj: &MultiLeafProjection,
-) -> Vec<Vec<u8>> {
+) -> FlatChunks {
     if n <= 0 {
-        return Vec::new();
+        return FlatChunks::empty();
     }
     let count = n as usize;
-    let mut out = Vec::with_capacity(count);
+    let mut data: Vec<u8> = Vec::new();
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(count);
     if let Some(offs) = offsets {
         for w in offs.windows(2).take(count) {
             // Lot H5: bounds-checked slicing; a corrupted offset window stops
@@ -206,13 +218,25 @@ pub(crate) fn extract_projected_leaf_entries(
                 break;
             };
             match project_one_entry(entry, proj, false) {
-                Some((val, _)) => out.push(val),
+                Some((target, _)) => match target {
+                    Some((t0, t1)) => {
+                        let base = data.len();
+                        data.extend_from_slice(&entry[t0..t1]);
+                        ranges.push((base, base + (t1 - t0)));
+                    }
+                    None => {
+                        // Malformed schema: keep an empty entry range, as the
+                        // old empty-`Vec<u8>` payload did.
+                        let base = data.len();
+                        ranges.push((base, base));
+                    }
+                },
                 None => break,
             }
         }
     } else {
         let mut cursor = 0usize;
-        while out.len() < count {
+        while ranges.len() < count {
             let Some(raw_rest) = raw.get(cursor..) else {
                 log::error!(
                     ";extract_projected_leaf_entries: cursor {cursor} out of range (raw len {})",
@@ -221,15 +245,25 @@ pub(crate) fn extract_projected_leaf_entries(
                 break;
             };
             match project_one_entry(raw_rest, proj, true) {
-                Some((val, consumed)) => {
+                Some((target, consumed)) => {
                     cursor += consumed;
-                    out.push(val);
+                    match target {
+                        Some((t0, t1)) => {
+                            let base = data.len();
+                            data.extend_from_slice(&raw_rest[t0..t1]);
+                            ranges.push((base, base + (t1 - t0)));
+                        }
+                        None => {
+                            let base = data.len();
+                            ranges.push((base, base));
+                        }
+                    }
                 }
                 None => break,
             }
         }
     }
-    out
+    FlatChunks::new(data, ranges)
 }
 
 pub(crate) struct EmbeddedBasketRaw<'a> {

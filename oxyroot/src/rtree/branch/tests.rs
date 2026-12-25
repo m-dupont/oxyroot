@@ -1,4 +1,4 @@
-use super::{Branch, BranchChunks, FactoryItemRead, StreamingBasketIter, TBranch};
+use super::{Branch, BranchChunks, FactoryItemRead, FlatChunks, StreamingBasketIter, TBranch};
 use crate::error::Error;
 use crate::rbytes::rbuffer::RBufferRefsItem;
 use crate::{RootFile, WriterTree};
@@ -186,7 +186,10 @@ fn streaming_basket_iter_decodes_multiple_regular_baskets() {
 fn streaming_basket_iter_decodes_irregular_entries() {
     let chunks = vec![Ok(BranchChunks::IrregularSized((
         2,
-        vec![vec![3, b'f', b'o', b'o'], vec![3, b'b', b'a', b'r']],
+        FlatChunks::new(
+            vec![3, b'f', b'o', b'o', 3, b'b', b'a', b'r'],
+            vec![(0, 4), (4, 8)],
+        ),
         0,
     )))];
     let values =
@@ -228,7 +231,7 @@ fn streaming_basket_iter_preserves_regular_reference_table() {
 fn streaming_basket_iter_skips_empty_baskets() {
     let chunks = vec![
         Ok(BranchChunks::RegularSized((0, 4, Vec::new()))),
-        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        Ok(BranchChunks::IrregularSized((0, FlatChunks::empty(), 0))),
         Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 7]))),
     ];
     let values = StreamingBasketIter::new(chunks.into_iter(), |r| r.read_i32())
@@ -261,7 +264,7 @@ fn streaming_basket_iter_preserves_regular_and_irregular_error_behavior() {
 
     let irregular = vec![Ok(BranchChunks::IrregularSized((
         2,
-        vec![vec![0, 0, 0], vec![0, 0, 0, 2]],
+        FlatChunks::new(vec![0, 0, 0, 0, 0, 0, 0, 2], vec![(0, 3), (4, 8)]),
         0,
     )))];
     let irregular_results =
@@ -368,7 +371,7 @@ fn fixed_slice_basket_iter_decodes_multi_basket_with_padding() {
 fn fixed_slice_basket_iter_skips_empty_baskets() {
     let chunks = vec![
         Ok(BranchChunks::RegularSized((0, 4, Vec::new()))),
-        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        Ok(BranchChunks::IrregularSized((0, FlatChunks::empty(), 0))),
         Ok(BranchChunks::RegularSized((
             2,
             4,
@@ -422,10 +425,7 @@ fn fixed_slice_basket_iter_irregular_fallback() {
     // (big-endian 42), second entry is truncated (only 2 bytes, needs 4).
     let chunks = vec![Ok(BranchChunks::IrregularSized((
         2,
-        vec![
-            vec![0, 0, 0, 42], // valid i32
-            vec![0, 0],        // truncated i32
-        ],
+        FlatChunks::new(vec![0, 0, 0, 42, 0, 0], vec![(0, 4), (4, 6)]),
         0, // header_bytes = 0 (no skip)
     )))];
     let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
@@ -438,10 +438,17 @@ fn fixed_slice_basket_iter_irregular_fallback() {
     );
 }
 
-/// Encode `values` as one big-endian per-entry payload, ie the layout an
-/// `IrregularSized` basket stores in its chunk vector.
-fn be_entries(values: &[i32]) -> Vec<Vec<u8>> {
-    values.iter().map(|v| v.to_be_bytes().to_vec()).collect()
+/// Encode `values` as one big-endian per-entry payload, ie the contiguous
+/// layout an `IrregularSized` basket stores in its `FlatChunks` buffer.
+fn be_entries(values: &[i32]) -> FlatChunks {
+    let mut data = Vec::with_capacity(values.len() * 4);
+    let mut ranges = Vec::with_capacity(values.len());
+    for v in values {
+        let start = data.len();
+        data.extend_from_slice(&v.to_be_bytes());
+        ranges.push((start, data.len()));
+    }
+    FlatChunks::new(data, ranges)
 }
 
 /// Regression guard for `FixedSliceBasketIter::next_slow`: when a fallback
@@ -460,7 +467,7 @@ fn fixed_slice_basket_iter_continues_after_exhausted_fallback_baskets() {
         // First fallback basket: 3 entries.
         Ok(BranchChunks::IrregularSized((3, be_entries(&[1, 2, 3]), 0))),
         // Empty `IrregularSized` basket between two non-empty ones: skipped.
-        Ok(BranchChunks::IrregularSized((0, Vec::new(), 0))),
+        Ok(BranchChunks::IrregularSized((0, FlatChunks::empty(), 0))),
         // Second fallback basket: reachable only via the fall-through.
         Ok(BranchChunks::IrregularSized((2, be_entries(&[4, 5]), 0))),
         // Trailing fast-path basket: reachable only via the fall-through.
@@ -545,4 +552,179 @@ fn fixed_slice_basket_iter_propagates_chunk_errors() {
         "second result should be Ok(7), got: {:?}",
         results[1]
     );
+}
+
+// ---------------------------------------------------------------------------
+// FlatChunks unit tests: safe slicing semantics on empty, zero-length,
+// non-contiguous and out-of-bounds ranges (no panic, `None` on invalid).
+// ---------------------------------------------------------------------------
+
+/// Empty and default `FlatChunks`: `len() == 0`, `is_empty()`, every `get`
+/// returns `None` — never a panic.
+#[test]
+fn flat_chunks_empty_and_default_return_none_safely() {
+    let empty = FlatChunks::empty();
+    assert_eq!(empty.len(), 0);
+    assert!(empty.is_empty());
+    assert_eq!(empty.get(0), None);
+    assert_eq!(empty.get(usize::MAX), None);
+
+    let default = FlatChunks::default();
+    assert!(default.is_empty());
+    assert_eq!(default.get(0), None);
+
+    // Non-empty data but zero ranges: still empty for iteration purposes.
+    let data_only = FlatChunks::new(vec![1, 2, 3], Vec::new());
+    assert!(data_only.is_empty());
+    assert_eq!(data_only.len(), 0);
+    assert_eq!(data_only.get(0), None);
+}
+
+/// Zero-length entry ranges `(k, k)`: `get` returns `Some(&[])`, and
+/// `RBuffer` decoding of a zero-length entry fails cleanly instead of
+/// panicking.
+#[test]
+fn flat_chunks_zero_length_ranges_yield_empty_slices() {
+    let chunks = FlatChunks::new(vec![9, 9, 9], vec![(0, 0), (1, 1), (2, 3)]);
+    assert_eq!(chunks.len(), 3);
+    assert!(!chunks.is_empty());
+    assert_eq!(chunks.get(0), Some(&[][..]));
+    assert_eq!(chunks.get(1), Some(&[][..]));
+    assert_eq!(chunks.get(2), Some(&[9][..]));
+    assert_eq!(chunks.get(3), None);
+
+    // Decoding a zero-length entry through the StreamingBasketIter path must
+    // produce an Err, not a panic.
+    let results: Vec<crate::Result<i32>> = std::iter::once(Ok(BranchChunks::IrregularSized((
+        1,
+        FlatChunks::new(vec![], vec![(0, 0)]),
+        0,
+    ))))
+    .flat_map(|chunk| StreamingBasketIter::new(std::iter::once(chunk), |r| r.read_i32()))
+    .collect();
+    assert_eq!(results.len(), 1);
+    assert!(results[0].is_err());
+}
+
+/// Non-contiguous ranges with gaps: each entry slices exactly its own
+/// range; bytes between ranges are never yielded.
+#[test]
+fn flat_chunks_non_contiguous_ranges_with_gaps_slice_correctly() {
+    // data: [A A A A G G G B B] with ranges [0..4), [7..9) — a 3-byte gap.
+    let chunks = FlatChunks::new(
+        vec![1, 2, 3, 4, 0xEE, 0xEE, 0xEE, 5, 6],
+        vec![(0, 4), (7, 9)],
+    );
+    assert_eq!(chunks.get(0), Some(&[1, 2, 3, 4][..]));
+    assert_eq!(chunks.get(1), Some(&[5, 6][..]));
+    assert_eq!(chunks.get(2), None);
+
+    // Out-of-bounds range (end beyond data) yields None safely.
+    let bad = FlatChunks::new(vec![1, 2], vec![(0, 5)]);
+    assert_eq!(bad.get(0), None);
+
+    // Reversed range (start > end) also yields None (Vec::get contract).
+    let rev = FlatChunks::new(vec![1, 2], vec![(2, 0)]);
+    assert_eq!(rev.get(0), None);
+}
+
+/// StreamingBasketIter and FixedSliceBasketIter parity across a multi-basket
+/// sequence mixing RegularSized fast-path baskets, IrregularSized
+/// FlatChunks baskets (including an empty one), and truncated entries:
+/// both iterators must yield the same results in the same order.
+#[test]
+fn streaming_and_fixed_slice_iter_parity_mixed_basket_sequence() {
+    let make_chunks = || {
+        vec![
+            // Fast-path RegularSized: two i32.
+            Ok(BranchChunks::RegularSized((
+                2,
+                4,
+                vec![0, 0, 0, 1, 0, 0, 0, 2],
+            ))),
+            // Empty IrregularSized: skipped by both iterators.
+            Ok(BranchChunks::IrregularSized((0, FlatChunks::empty(), 0))),
+            // IrregularSized FlatChunks with a gap between entries.
+            Ok(BranchChunks::IrregularSized((
+                2,
+                FlatChunks::new(vec![0, 0, 0, 3, 0xDE, 0, 0, 0, 4], vec![(0, 4), (5, 9)]),
+                0,
+            ))),
+            // Truncated irregular entry: first ok, second Err (2 bytes).
+            Ok(BranchChunks::IrregularSized((
+                2,
+                FlatChunks::new(vec![0, 0, 0, 5, 0, 0], vec![(0, 4), (4, 6)]),
+                0,
+            ))),
+            // Trailing RegularSized basket.
+            Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 6]))),
+        ]
+    };
+
+    let streaming: Vec<crate::Result<i32>> =
+        StreamingBasketIter::new(make_chunks().into_iter(), |r| r.read_i32()).collect();
+    let fixed: Vec<crate::Result<i32>> =
+        FixedSliceBasketIter::<_, i32>::new(make_chunks().into_iter()).collect();
+
+    assert_eq!(
+        streaming.len(),
+        7,
+        "expected 7 results (2+0+2+2+1), got {streaming:?}"
+    );
+    assert_eq!(
+        streaming.len(),
+        fixed.len(),
+        "StreamingBasketIter and FixedSliceBasketIter must agree on the result count"
+    );
+    assert_eq!(
+        streaming
+            .iter()
+            .map(|r| r.as_ref().map(|v| *v).unwrap_or(-1))
+            .collect::<Vec<_>>(),
+        fixed
+            .iter()
+            .map(|r| r.as_ref().map(|v| *v).unwrap_or(-1))
+            .collect::<Vec<_>>(),
+        "StreamingBasketIter and FixedSliceBasketIter must yield the same values in order"
+    );
+    let ok_flags: Vec<bool> = streaming.iter().map(|r| r.is_ok()).collect();
+    let fixed_ok_flags: Vec<bool> = fixed.iter().map(|r| r.is_ok()).collect();
+    assert_eq!(
+        ok_flags, fixed_ok_flags,
+        "StreamingBasketIter and FixedSliceBasketIter must agree on every Ok/Err position"
+    );
+    assert!(matches!(streaming[0], Ok(1)));
+    assert!(matches!(streaming[1], Ok(2)));
+    assert!(matches!(streaming[2], Ok(3)));
+    assert!(matches!(streaming[3], Ok(4)));
+    assert!(matches!(streaming[4], Ok(5)));
+    assert!(streaming[5].is_err(), "truncated entry must be Err");
+    assert!(matches!(streaming[6], Ok(6)));
+}
+
+/// FixedSliceBasketIter: an IrregularSized basket whose FlatChunks ranges
+/// are exhausted (n claims more entries than ranges hold) falls through to
+/// the next chunk instead of terminating — the multi-basket exhaustion
+/// contract on FlatChunks.
+#[test]
+fn fixed_slice_basket_iter_falls_through_when_flat_chunks_ranges_exhausted() {
+    let chunks = vec![
+        // Claims 3 entries but FlatChunks holds only 2 ranges.
+        Ok(BranchChunks::IrregularSized((
+            3,
+            FlatChunks::new(vec![0, 0, 0, 1, 0, 0, 0, 2], vec![(0, 4), (4, 8)]),
+            0,
+        ))),
+        // Next chunk: reachable only via the fall-through.
+        Ok(BranchChunks::RegularSized((1, 4, vec![0, 0, 0, 3]))),
+    ];
+    let results = FixedSliceBasketIter::<_, i32>::new(chunks.into_iter()).collect::<Vec<_>>();
+    assert_eq!(
+        results.len(),
+        3,
+        "expected 3 results (2 irregular + 1 regular), got: {results:?}"
+    );
+    assert!(matches!(results[0], Ok(1)));
+    assert!(matches!(results[1], Ok(2)));
+    assert!(matches!(results[2], Ok(3)));
 }
