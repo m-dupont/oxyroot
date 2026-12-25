@@ -599,3 +599,389 @@ fn batched_write_accumulates_tree_tot_bytes() {
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&path2);
 }
+
+struct TestRootFile(std::path::PathBuf);
+
+impl TestRootFile {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("oxyroot_test_{name}_{}.root", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn reset(&self) {
+        std::fs::remove_file(&self.0).expect("remove previous parity output");
+    }
+}
+
+impl Drop for TestRootFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TreeSnapshot {
+    entries: i64,
+    tot_bytes: i64,
+    branches: Vec<BranchSnapshot>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct BranchSnapshot {
+    name: String,
+    entries: i64,
+    tot_bytes: i64,
+    basket_bytes: Vec<i32>,
+    basket_entry: Vec<i64>,
+    basket_seek: Vec<i64>,
+}
+
+fn tree_counters(path: &std::path::Path) -> (i64, i64) {
+    use crate::Unmarshaler;
+
+    let file = RootFile::open(path).expect("open for tree counters");
+    let key = file
+        .dir_info()
+        .keys()
+        .iter()
+        .find(|key| key.name() == "t")
+        .expect("tree key");
+    let offset = key.seek_key() as usize;
+    let bytes = std::fs::read(path).expect("read for tree counters");
+    let mut key_reader = crate::RBuffer::new(&bytes[offset..], 0);
+    let mut decoded_key = crate::riofs::Key::default();
+    decoded_key
+        .unmarshal(&mut key_reader)
+        .expect("decode tree key");
+    let mut reader_handle = file.reader().unwrap().clone();
+    let payload = key.bytes(&mut reader_handle, None).expect("tree payload");
+    let mut reader = crate::RBuffer::new(&payload, decoded_key.key_len() as u32);
+    reader.read_header("TTree").expect("tree header");
+    reader
+        .read_object(&mut crate::rbase::Named::default())
+        .expect("tree name");
+    reader
+        .read_object(&mut crate::rbase::AttLine::default())
+        .expect("tree line style");
+    reader
+        .read_object(&mut crate::rbase::AttFill::default())
+        .expect("tree fill style");
+    reader
+        .read_object(&mut crate::rbase::AttMarker::default())
+        .expect("tree marker style");
+    let entries = reader.read_i64().expect("tree fEntries");
+    let tot_bytes = reader.read_i64().expect("tree fTotBytes");
+    (entries, tot_bytes)
+}
+
+fn snapshot_tree(path: &std::path::Path) -> TreeSnapshot {
+    let mut file = RootFile::open(path).expect("open parity output");
+    let tree = file.get_tree("t").expect("get parity tree");
+    let (entries, tot_bytes) = tree_counters(path);
+    TreeSnapshot {
+        entries,
+        tot_bytes,
+        branches: tree
+            .branches()
+            .map(|branch| {
+                let tbranch = branch.tbranch();
+                BranchSnapshot {
+                    name: branch.name().to_string(),
+                    entries: tbranch.entries,
+                    tot_bytes: tbranch.tot_bytes,
+                    basket_bytes: tbranch.basket_bytes.clone(),
+                    basket_entry: tbranch.basket_entry.clone(),
+                    basket_seek: tbranch.basket_seek.clone(),
+                }
+            })
+            .collect(),
+    }
+}
+
+fn mask_key_timestamp(bytes: &mut [u8], offset: usize) {
+    use crate::Unmarshaler;
+
+    let key_bytes = bytes
+        .get(offset..)
+        .expect("key offset within parity output");
+    let mut reader = crate::RBuffer::new(key_bytes, 0);
+    let mut key = crate::riofs::Key::default();
+    key.unmarshal(&mut reader)
+        .expect("decode key for timestamp mask");
+    assert!(offset + 10 <= bytes.len());
+    // TKey layout: n_bytes(i32), version(i16), obj_len(i32), TDatime(u32).
+    bytes[offset + 10..offset + 14].fill(0);
+    assert!(key.key_len() > 0);
+}
+
+fn normalized_file_bytes(path: &std::path::Path) -> Vec<u8> {
+    let mut bytes = std::fs::read(path).expect("read parity output");
+    let mut file = RootFile::open(path).expect("open parity output for normalization");
+    let header = &file.header;
+    let directory = file.dir_info();
+    let mut key_offsets = vec![100usize, directory.seek_keys as usize];
+    key_offsets.extend(directory.keys().iter().map(|key| key.seek_key() as usize));
+    key_offsets.push(header.seek_free as usize);
+    key_offsets.push(header.seek_info as usize);
+    let tree = file.get_tree("t").expect("get tree for normalization");
+    for branch in tree.branches() {
+        key_offsets.extend(
+            branch
+                .tbranch()
+                .basket_seek
+                .iter()
+                .map(|offset| *offset as usize),
+        );
+    }
+    drop(tree);
+    drop(file);
+
+    key_offsets.sort_unstable();
+    key_offsets.dedup();
+    assert!(
+        !key_offsets.contains(&0),
+        "all records must have valid offsets"
+    );
+    for offset in key_offsets {
+        mask_key_timestamp(&mut bytes, offset);
+    }
+
+    // The directory key list contains a second serialized copy of every key.
+    // Mask those embedded TDatime fields as well; all other bytes stay compared.
+    let file = RootFile::open(path).expect("reopen for embedded key timestamps");
+    let seek_keys = file.dir_info().seek_keys as usize;
+    let mut key_reader = crate::RBuffer::new(&bytes[seek_keys..], 0);
+    let mut directory_key = crate::riofs::Key::default();
+    crate::Unmarshaler::unmarshal(&mut directory_key, &mut key_reader)
+        .expect("decode directory list key");
+    let payload_offset = seek_keys + directory_key.key_len() as usize;
+    let payload_length = directory_key.obj_len() as usize;
+    let payload_end = payload_offset + payload_length;
+    let key_count = i32::from_be_bytes(
+        bytes[payload_offset..payload_offset + 4]
+            .try_into()
+            .expect("directory key count bytes"),
+    );
+    let mut offset = payload_offset + 4;
+    for _ in 0..key_count {
+        mask_key_timestamp(&mut bytes, offset);
+        let mut reader = crate::RBuffer::new(&bytes[offset..payload_end], 0);
+        let mut key = crate::riofs::Key::default();
+        crate::Unmarshaler::unmarshal(&mut key, &mut reader).expect("decode embedded key");
+        offset += reader.pos() as usize;
+    }
+    assert_eq!(offset, payload_end, "directory key list fully consumed");
+    drop(file);
+
+    // TDirectoryFile starts after the file key and its name field. Its first
+    // fields are version(i16), ctime(u32), mtime(u32).
+    let file = RootFile::open(path).expect("reopen for directory timestamps");
+    let directory_offset = 100 + file.header.n_bytes_name as usize;
+    assert!(directory_offset + 10 <= bytes.len());
+    bytes[directory_offset + 2..directory_offset + 10].fill(0);
+    drop(file);
+    bytes
+}
+
+fn write_single_scalar(path: &std::path::Path, compression: crate::Compression, per_entry: bool) {
+    const N: usize = 20_000;
+    let mut file =
+        RootFile::create_with_compression(path, compression).expect("create scalar file");
+    let mut tree = WriterTree::new("t");
+    tree.new_branch_with_basket_size("values", 0..N as i32, 256);
+    if per_entry {
+        tree.add_callback(Box::new(|_| {}));
+    }
+    tree.write(&mut file).expect("write scalar tree");
+    file.finish().expect("finish scalar file");
+}
+
+#[test]
+fn batched_single_branch_file_parity_across_compression() {
+    for (name, compression) in [
+        ("none", crate::Compression::None),
+        ("lz4", crate::Compression::Lz4(4)),
+        ("zstd", crate::Compression::Zstd(5)),
+    ] {
+        let output = TestRootFile::new(&format!("single_parity_{name}"));
+        write_single_scalar(output.path(), compression, false);
+        let batched_snapshot = snapshot_tree(output.path());
+        let batched_bytes = normalized_file_bytes(output.path());
+        assert!(batched_snapshot.branches[0].basket_seek.len() > 1);
+
+        output.reset();
+        write_single_scalar(output.path(), compression, true);
+        let per_entry_snapshot = snapshot_tree(output.path());
+        let per_entry_bytes = normalized_file_bytes(output.path());
+        assert_eq!(batched_snapshot, per_entry_snapshot, "{name} metadata");
+        assert_eq!(
+            batched_bytes.len(),
+            per_entry_bytes.len(),
+            "{name} file length"
+        );
+        if let Some(index) = batched_bytes
+            .iter()
+            .zip(&per_entry_bytes)
+            .position(|(left, right)| left != right)
+        {
+            panic!(
+                "{name} normalized bytes differ at {index}: batched {:02x?}, per-entry {:02x?}",
+                &batched_bytes[index..(index + 16).min(batched_bytes.len())],
+                &per_entry_bytes[index..(index + 16).min(per_entry_bytes.len())]
+            );
+        }
+    }
+}
+
+fn write_multi_scalar(path: &std::path::Path, per_entry: bool) {
+    const N: usize = 5000;
+    let mut file =
+        RootFile::create_with_compression(path, crate::Compression::None).expect("create file");
+    let mut tree = WriterTree::new("t");
+    tree.new_branch_with_basket_size("ints", 0..N as i32, 256);
+    tree.new_branch_with_basket_size("floats", (0..N).map(|index| index as f64 * 0.5), 512);
+    if per_entry {
+        tree.add_callback(Box::new(|_| {}));
+    }
+    tree.write(&mut file).expect("write multi-scalar tree");
+    file.finish().expect("finish multi-scalar file");
+}
+
+#[test]
+fn batched_multi_branch_structural_and_readback_parity() {
+    let output = TestRootFile::new("multi_scalar_parity");
+    write_multi_scalar(output.path(), false);
+    let batched = snapshot_tree(output.path());
+    output.reset();
+    write_multi_scalar(output.path(), true);
+    let per_entry = snapshot_tree(output.path());
+    assert_eq!(batched.entries, per_entry.entries);
+    assert_eq!(batched.tot_bytes, per_entry.tot_bytes);
+    assert_eq!(batched.branches.len(), per_entry.branches.len());
+    for (batched, per_entry) in batched.branches.iter().zip(&per_entry.branches) {
+        assert_eq!(batched.name, per_entry.name);
+        assert_eq!(batched.entries, per_entry.entries);
+        assert_eq!(batched.tot_bytes, per_entry.tot_bytes);
+        assert_eq!(batched.basket_bytes.len(), per_entry.basket_bytes.len());
+        assert_eq!(batched.basket_entry, per_entry.basket_entry);
+    }
+
+    let mut file = RootFile::open(output.path()).expect("reopen multi-scalar output");
+    let tree = file.get_tree("t").expect("get multi-scalar tree");
+    let ints = tree
+        .branch("ints")
+        .unwrap()
+        .as_iter::<i32>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    let floats = tree
+        .branch("floats")
+        .unwrap()
+        .as_iter::<f64>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(ints, (0..5000).collect::<Vec<_>>());
+    assert_eq!(
+        floats,
+        (0..5000)
+            .map(|index| index as f64 * 0.5)
+            .collect::<Vec<_>>()
+    );
+}
+
+fn write_mixed(path: &std::path::Path, per_entry: bool) {
+    const N: usize = 5000;
+    let mut file =
+        RootFile::create_with_compression(path, crate::Compression::None).expect("create file");
+    let mut tree = WriterTree::new("t");
+    tree.new_branch_with_basket_size("scalar", 0..N as i32, 256);
+    tree.new_branch_with_basket_size("array", (0..N).map(|index| [index as i32; 4]), 1024);
+    tree.new_branch_with_basket_size(
+        "vector",
+        (0..N).map(|index| vec![index as f64, index as f64 + 0.5]),
+        1024,
+    );
+    tree.new_branch_with_basket_size("string", (0..N).map(|index| format!("row-{index}")), 1024);
+    if per_entry {
+        tree.add_callback(Box::new(|_| {}));
+    }
+    tree.write(&mut file).expect("write mixed tree");
+    file.finish().expect("finish mixed file");
+}
+
+fn assert_mixed_values(path: &std::path::Path) {
+    let mut file = RootFile::open(path).expect("reopen mixed output");
+    let tree = file.get_tree("t").expect("get mixed tree");
+    let scalar = tree
+        .branch("scalar")
+        .unwrap()
+        .as_iter::<i32>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    let array = tree
+        .branch("array")
+        .unwrap()
+        .as_iter::<[i32; 4]>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    let vector = tree
+        .branch("vector")
+        .unwrap()
+        .as_iter::<Vec<f64>>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    let string = tree
+        .branch("string")
+        .unwrap()
+        .as_iter::<String>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(scalar, (0..5000).collect::<Vec<_>>());
+    assert_eq!(array, (0..5000).map(|index| [index; 4]).collect::<Vec<_>>());
+    assert_eq!(
+        vector,
+        (0..5000)
+            .map(|index| vec![index as f64, index as f64 + 0.5])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        string,
+        (0..5000)
+            .map(|index| format!("row-{index}"))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn batched_mixed_branch_structural_and_readback_parity() {
+    let output = TestRootFile::new("mixed_parity");
+    write_mixed(output.path(), false);
+    let batched = snapshot_tree(output.path());
+    assert_mixed_values(output.path());
+    output.reset();
+    write_mixed(output.path(), true);
+    let per_entry = snapshot_tree(output.path());
+    assert_mixed_values(output.path());
+    assert_eq!(batched.entries, per_entry.entries);
+    assert_eq!(batched.tot_bytes, per_entry.tot_bytes);
+    assert_eq!(batched.branches.len(), per_entry.branches.len());
+    for (batched, per_entry) in batched.branches.iter().zip(&per_entry.branches) {
+        assert_eq!(batched.name, per_entry.name);
+        assert_eq!(batched.entries, per_entry.entries);
+        assert_eq!(batched.tot_bytes, per_entry.tot_bytes);
+        assert_eq!(batched.basket_bytes.len(), per_entry.basket_bytes.len());
+        assert_eq!(batched.basket_entry, per_entry.basket_entry);
+    }
+}

@@ -171,3 +171,161 @@ fn new_branch_with_invalid_struct_field_defers_error_to_write() {
         "error must report the unsupported field type, got `{err}`"
     );
 }
+
+struct CapBoundaryFile(std::path::PathBuf);
+
+impl CapBoundaryFile {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("oxyroot_test_{name}_{}.root", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for CapBoundaryFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn assert_cap_boundary_baskets(path: &std::path::Path, branch_name: &str) {
+    use crate::rtree::basket::Basket;
+
+    let mut file = RootFile::open(path).expect("reopen cap-boundary file");
+    let tree = file.get_tree("t").expect("get cap-boundary tree");
+    let branch = tree.branch(branch_name).expect("get cap-boundary branch");
+    let tbranch = branch.tbranch();
+    assert_eq!(tbranch.entries, 4097);
+    assert_eq!(tbranch.write_basket, 2, "two non-empty baskets");
+    assert_eq!(tbranch.basket_bytes.len(), 2);
+    assert_eq!(tbranch.basket_seek.len(), 2);
+    assert_eq!(tbranch.basket_entry, vec![0, 4096, 4097]);
+    assert!(tbranch.basket_seek.windows(2).all(|w| w[0] < w[1]));
+
+    let reader = tbranch.reader().as_ref().expect("branch reader");
+    let expected_counts = [4096, 1];
+    for (index, expected_count) in expected_counts.into_iter().enumerate() {
+        let bytes = reader
+            .read_at(
+                tbranch.basket_seek[index] as u64,
+                tbranch.basket_bytes[index] as u64,
+            )
+            .expect("read basket bytes");
+        let mut buffer = crate::RBuffer::new(&bytes, 0);
+        let basket: Basket = buffer
+            .read_object_into::<Basket>()
+            .expect("decode basket header");
+        assert_eq!(basket.nev_buf, expected_count, "basket {index} entries");
+    }
+}
+
+#[test]
+fn write_batch_cap_boundary_rolls_fixed_size_basket() {
+    use crate::rtree::branch::wbranch::WBranchOrSplit;
+    use crate::rtree::tree::WriterTree;
+
+    const N: usize = 4097;
+    const CAP: usize = 4096;
+    let output = CapBoundaryFile::new("cap_fixed");
+    let path = output.path();
+    let mut file = RootFile::create_with_compression(path, crate::Compression::None)
+        .expect("create cap-boundary file");
+    let mut tree = WriterTree::new("t");
+    tree.new_branch_with_basket_size("values", 0..N as i32, 16_388);
+    let mut branches = std::mem::take(&mut tree.tree.branches);
+    let WBranchOrSplit::Unsplit(branch) = &mut branches[0] else {
+        panic!("primitive branch must be unsplit");
+    };
+    assert_eq!(
+        branch.write_batch(&tree, &mut file, 0, CAP).unwrap(),
+        (CAP, 16_384)
+    );
+    assert_eq!(
+        branch.write_batch(&tree, &mut file, 0, CAP).unwrap(),
+        (1, 4)
+    );
+    assert_eq!(
+        branch.write_batch(&tree, &mut file, 0, CAP).unwrap(),
+        (0, 0)
+    );
+    tree.tree.branches = branches;
+    tree.tree.entries = N as i64;
+    tree.write(&mut file).expect("finalize cap-boundary tree");
+    file.close().expect("close cap-boundary file");
+    assert_cap_boundary_baskets(path, "values");
+
+    let mut file = RootFile::open(path).expect("reopen for values");
+    let tree = file.get_tree("t").expect("get tree for values");
+    let values = tree
+        .branch("values")
+        .unwrap()
+        .as_iter::<i32>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(values, (0..N as i32).collect::<Vec<_>>());
+    drop(tree);
+    drop(file);
+}
+
+#[test]
+fn write_batch_cap_boundary_rolls_variable_size_basket() {
+    use crate::rtree::branch::wbranch::WBranchOrSplit;
+    use crate::rtree::tree::WriterTree;
+
+    const N: usize = 4097;
+    const CAP: usize = 4096;
+    let output = CapBoundaryFile::new("cap_variable");
+    let path = output.path();
+    let mut file = RootFile::create_with_compression(path, crate::Compression::None)
+        .expect("create cap-boundary file");
+    let mut tree = WriterTree::new("t");
+    tree.new_branch_with_basket_size(
+        "values",
+        (0..N).map(|index| format!("value-{index:04}")),
+        45_067,
+    );
+    let mut branches = std::mem::take(&mut tree.tree.branches);
+    let WBranchOrSplit::Unsplit(branch) = &mut branches[0] else {
+        panic!("String branch must be unsplit");
+    };
+    let (written, bytes) = branch.write_batch(&tree, &mut file, 0, CAP).unwrap();
+    assert_eq!(written, CAP);
+    assert_eq!(bytes, 11 * CAP as i32);
+    assert_eq!(
+        branch.write_batch(&tree, &mut file, 0, CAP).unwrap(),
+        (1, 11)
+    );
+    assert_eq!(
+        branch.write_batch(&tree, &mut file, 0, CAP).unwrap(),
+        (0, 0)
+    );
+    tree.tree.branches = branches;
+    tree.tree.entries = N as i64;
+    tree.write(&mut file).expect("finalize cap-boundary tree");
+    file.close().expect("close cap-boundary file");
+    assert_cap_boundary_baskets(path, "values");
+
+    let mut file = RootFile::open(path).expect("reopen for values");
+    let tree = file.get_tree("t").expect("get tree for values");
+    let values = tree
+        .branch("values")
+        .unwrap()
+        .as_iter::<String>()
+        .unwrap()
+        .collect::<crate::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        values,
+        (0..N)
+            .map(|index| format!("value-{index:04}"))
+            .collect::<Vec<_>>()
+    );
+    drop(tree);
+    drop(file);
+}
