@@ -35,3 +35,7 @@ bench-list:
 # Compare two recorded benchmark snapshots (default: previous vs latest)
 bench-report base="-2" head="-1":
     python3 scripts/bench_track.py report {{ if env("OXYROOT_BENCH_HOST", "") != "" { "--host " + env("OXYROOT_BENCH_HOST", "") } else { "" } }} --base {{base}} --head {{head}}
+
+# Compare oxyroot vs ROOT vs uproot vs groot on the remote host configured in .env
+bench-compare warmup="1" runs="7":
+    python3 benches/compare/run.py --remote --warmup {{warmup}} --runs {{runs}}

@@ -1,0 +1,9 @@
+[workspace]
+
+[package]
+name = "bench_oxyroot"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+oxyroot = { path = "../../../oxyroot", features = ["derive", "zlib-ng", "parallel"] }
