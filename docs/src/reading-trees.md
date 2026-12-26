@@ -95,6 +95,40 @@ fn main() -> oxyroot::Result<()> {
 }
 ```
 
+### Range Slicing & Batch / Jagged Columnar Reading
+
+In addition to element-by-element iteration, `Branch` provides lazy range slicing and Arrow-compatible batch views with zero heap allocations per entry:
+
+- **`Branch::as_iter_range::<T>(start..end)`** — uses `fBasketEntry` to read and decompress only the baskets overlapping `[start, end)`. Out-of-bounds `end` values are clamped to `entries()`, and empty ranges read zero baskets.
+- **`Branch::as_batch_iter::<T>(batch_size)`** — streams fixed-wire-size columns (`f64`, `i32`, `[f64; 4]`, `[[f64; 3]; 2]`, …) as contiguous `Vec<T>` batches.
+- **`Branch::as_jagged_iter::<T>(batch_size)`** — streams `Vec<T>` columns (for fixed-wire-size `T`) as [`JaggedBatch<T>`] (`offsets: Vec<u32>`, `values: Vec<T>`), matching Apache Arrow's `ListArray` layout.
+- **`Branch::as_string_batch_iter(batch_size)`** — streams `String` / `TString` / `char*` columns as [`StringBatch`] (`offsets: Vec<u32>`, `bytes: Vec<u8>`), matching Apache Arrow's `Utf8Array` layout.
+
+```rust,no_run
+use oxyroot::RootFile;
+
+fn main() -> oxyroot::Result<()> {
+    let mut file = RootFile::open("events.root")?;
+    let tree = file.get_tree("events")?;
+
+    // Read only the baskets overlapping entries 1_000..1_500.
+    for value in tree.branch("pt").unwrap().as_iter_range::<f64>(1_000..1_500)? {
+        let pt = value?;
+        println!("{pt}");
+    }
+
+    // Zero-allocation-per-entry jagged view over a Vec<f64> branch.
+    for batch in tree.branch("jet_pt").unwrap().as_jagged_iter::<f64>(4096)? {
+        let batch = batch?;
+        for jets in batch.iter() {
+            println!("n_jets={}", jets.len());
+        }
+    }
+
+    Ok(())
+}
+```
+
 ### Multi-leaf Branches & Geant4 Row-wise Ntuples
 
 When a `TBranch` holds multiple `TLeaf` entries in a single row buffer (for example Geant4 ntuples written with `SetNtupleRowWise(true)`), `oxyroot` exposes each leaf as a readable child branch via `tree.branch("col")` and `#[derive(ReadFromTree)]`. Variable-length vector columns inside row-wise branches can be read as `Slice<T>`.

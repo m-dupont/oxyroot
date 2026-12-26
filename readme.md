@@ -85,6 +85,11 @@ for result in tree.branch("pt").unwrap().as_iter::<f64>().unwrap() {
 }
 ```
 
+For selective and high-throughput columnar reading, `Branch` also provides:
+- `Branch::as_iter_range::<T>(start..end)` to read and decompress only baskets overlapping the requested entry range.
+- `Branch::as_batch_iter::<T>(batch_size)` for contiguous `Vec<T>` batches over fixed-wire-size scalars and `[T; N]` / N-D arrays.
+- `Branch::as_jagged_iter::<T>(batch_size)` (`JaggedBatch<T>`) and `Branch::as_string_batch_iter(batch_size)` (`StringBatch`) for Arrow-compatible, zero-allocation-per-entry container batches.
+
 ### Read and write a `TH1D` histogram
 
 ```rust
