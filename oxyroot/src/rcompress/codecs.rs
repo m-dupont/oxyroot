@@ -5,8 +5,16 @@ use flate2::write::ZlibEncoder;
 use liblzma::read::XzDecoder;
 use liblzma::write::XzEncoder;
 use lz4::block::decompress_to_buffer as LZ4_decompress_to_buffer;
+use std::cell::RefCell;
 use std::io::{Read, Write};
-use zstd::bulk::Decompressor;
+use zstd::bulk::{Compressor, Decompressor};
+
+thread_local! {
+    static ZSTD_DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> =
+        const { RefCell::new(None) };
+    static ZSTD_COMPRESSOR: RefCell<Option<(i32, Compressor<'static>)>> =
+        const { RefCell::new(None) };
+}
 
 // Note: this contains ZL[src][dst] where src and dst are 3 bytes each.
 pub(crate) const HEADER_SIZE: usize = 9;
@@ -134,8 +142,15 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
                 // ZSTD blocks are plain single ZSTD frames right after the
                 // 9-byte header (ZipZSTD.cxx: ZSTD_decompressDCtx over
                 // &src[kHeaderSize]), no checksum.
-                let mut d = Decompressor::new()?;
-                d.decompress_to_buffer(payload, block_dst)?;
+                ZSTD_DECOMPRESSOR.with(|cell| -> Result<()> {
+                    let mut guard = cell.borrow_mut();
+                    let d = match guard.as_mut() {
+                        Some(d) => d,
+                        None => guard.insert(Decompressor::new()?),
+                    };
+                    d.decompress_to_buffer(payload, block_dst)?;
+                    Ok(())
+                })?;
             }
         }
 
@@ -270,18 +285,31 @@ pub(crate) fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> 
     // ZipZSTD.cxx: ZSTD_compressCCtx(..., 2 * cxlevel); R__zipZSTD's caller
     // passes the ROOT level (1..=9), zstd itself clamps to <= 22.
     let zstd_level = level.min(9) * 2;
-    let mut compressor = zstd::bulk::Compressor::new(zstd_level).ok()?;
-
     let mut out: Vec<u8> = Vec::with_capacity(src.len() / 2 + HEADER_SIZE);
 
-    for chunk in src.chunks(max_chunk) {
-        let raw = compressor.compress(chunk).ok()?;
-        if raw.len() > K_MAX_COMPRESSED_BLOCK_SIZE || chunk.len() > K_MAX_COMPRESSED_BLOCK_SIZE {
-            return None;
+    ZSTD_COMPRESSOR.with(|cell| -> Option<()> {
+        let mut guard = cell.borrow_mut();
+        let (cached_level, compressor) = match guard.as_mut() {
+            Some(entry) => entry,
+            None => guard.insert((zstd_level, Compressor::new(zstd_level).ok()?)),
+        };
+        if *cached_level != zstd_level {
+            compressor.set_compression_level(zstd_level).ok()?;
+            *cached_level = zstd_level;
         }
-        write_block_header(&mut out, *b"ZS", 1, raw.len(), chunk.len());
-        out.extend_from_slice(&raw);
-    }
+
+        for chunk in src.chunks(max_chunk) {
+            let raw = compressor.compress(chunk).ok()?;
+            if raw.len() > K_MAX_COMPRESSED_BLOCK_SIZE || chunk.len() > K_MAX_COMPRESSED_BLOCK_SIZE
+            {
+                return None;
+            }
+            write_block_header(&mut out, *b"ZS", 1, raw.len(), chunk.len());
+            out.extend_from_slice(&raw);
+        }
+
+        Some(())
+    })?;
 
     Some(out)
 }

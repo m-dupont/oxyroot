@@ -241,8 +241,8 @@ impl WBuffer {
         obj.marshal(self)
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.w.p.clear();
+    pub(crate) fn take_buf(&mut self) -> Vec<u8> {
         self.w.c = 0;
+        std::mem::take(&mut self.w.p)
     }
 }

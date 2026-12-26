@@ -170,6 +170,7 @@ impl RootFileReader {
 #[derive(Default, Debug)]
 pub(crate) struct RootFileWriter {
     pub(crate) writer: Option<BufWriter<File>>,
+    cursor: Option<u64>,
 }
 
 impl RootFileWriter {
@@ -181,19 +182,26 @@ impl RootFileWriter {
         let buf_writer = BufWriter::new(f);
         let reader = Self {
             writer: Some(buf_writer),
+            cursor: Some(0),
         };
         Ok(reader)
     }
 
     pub(crate) fn write_at(&mut self, buf: &[u8], start: u64) -> Result<()> {
-        self.writer
+        let writer = self
+            .writer
             .as_mut()
-            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?
-            .seek(SeekFrom::Start(start))?;
-        self.writer
-            .as_mut()
-            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?
-            .write_all(buf)?;
+            .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?;
+        // Avoid calling `BufWriter::seek` on contiguous writes because stdlib
+        // flushes the internal buffer on every `seek`, even when the position
+        // matches the current offset.
+        if self.cursor != Some(start) {
+            self.cursor = None;
+            writer.seek(SeekFrom::Start(start))?;
+        }
+        self.cursor = None;
+        writer.write_all(buf)?;
+        self.cursor = Some(start + buf.len() as u64);
         Ok(())
     }
 }

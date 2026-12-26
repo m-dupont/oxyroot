@@ -596,3 +596,38 @@ fn streamer_info_context_unknown_template_returns_none() {
     assert!(ctx.streamer_info("Other", -1).is_some());
     assert!(ctx.streamer_info("Missing", -1).is_none());
 }
+
+/// `RootFileWriter::write_at` must avoid calling `BufWriter::seek` on
+/// contiguous writes (keeping bytes buffered) while seeking accurately on
+/// non-contiguous offsets.
+#[test]
+fn root_file_writer_skips_seek_on_contiguous_writes() {
+    use std::io::Write;
+
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_writer_cursor_{}.bin",
+        std::process::id()
+    ));
+    let mut w = crate::riofs::file::io::RootFileWriter::new(&path).expect("create writer");
+
+    w.write_at(b"abcd", 0).expect("write first contiguous");
+    w.write_at(b"efgh", 4).expect("write second contiguous");
+    assert_eq!(
+        w.writer.as_ref().expect("open writer").buffer(),
+        b"abcdefgh",
+        "contiguous write_at calls must keep buffering instead of flushing via seek"
+    );
+
+    // Non-contiguous seek back to offset 2 overwrites "cd".
+    w.write_at(b"XY", 2).expect("write non-contiguous");
+    w.writer
+        .as_mut()
+        .expect("open writer")
+        .flush()
+        .expect("flush");
+    drop(w);
+
+    let data = std::fs::read(&path).expect("read output");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(data, b"abXYefgh");
+}

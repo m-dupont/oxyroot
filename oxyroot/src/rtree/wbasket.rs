@@ -161,7 +161,7 @@ impl WBasket {
             key.title().to_string(),
             self.basket.class().to_string(),
             key.cycle() as i16,
-            self.wbuf.p().clone(),
+            self.wbuf.take_buf(),
             file,
         )?;
 
@@ -199,8 +199,6 @@ impl WBasket {
             tot_bytes: n_bytes as i64,
             zip_bytes: self.basket.key().n_bytes() as i64,
         };
-
-        self.wbuf.clear();
 
         Ok(ret)
     }
