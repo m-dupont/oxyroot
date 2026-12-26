@@ -1,8 +1,11 @@
+mod jagged;
 mod tbranch;
 pub(crate) mod tbranch_element;
 mod tbranch_props;
 
 pub(crate) mod wbranch;
+
+pub use jagged::{JaggedBatch, StringBatch};
 
 #[cfg(test)]
 pub(crate) use crate::rtree::branch::tbranch::MIN_BASKET_SIZE;
@@ -247,7 +250,7 @@ struct FixedSliceBasketIter<I, T> {
     /// Fast-path buffer: truncated to `n * elem_size` so trailing basket
     /// padding is never read.
     buf: Vec<u8>,
-    /// Current read offset into `buf`.
+    /// Entry boundary offset/buffer for fast batch decoding (`FixedBatchIter`).
     offset: usize,
     /// Entries remaining in the current fast-path basket.
     remaining: i32,

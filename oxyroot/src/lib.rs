@@ -274,6 +274,7 @@ pub use riofs::KeyInfo;
 pub use riofs::file::RootFile;
 pub use riofs::{Directory, ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
+pub use rtree::branch::{JaggedBatch, StringBatch};
 pub use rtree::tree::reader::ReaderTree;
 
 pub use rtree::tree::traits::ReadFromTree;

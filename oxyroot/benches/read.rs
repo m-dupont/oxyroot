@@ -252,6 +252,20 @@ fn bench_read_primitives(c: &mut Criterion) {
         });
     });
 
+    group.bench_function("batch_f64", |b| {
+        b.iter(|| {
+            let branch = tree.branch("v_f64").expect("branch v_f64");
+            let iter = branch.as_batch_iter::<f64>(4096).expect("batch iter f64");
+            let mut sum = 0.0f64;
+            for batch in iter {
+                for v in batch.expect("batch") {
+                    sum += black_box(v);
+                }
+            }
+            black_box(sum)
+        });
+    });
+
     let mut from_bytes_file =
         RootFile::from_bytes(black_box(bytes.clone())).expect("from_bytes primitives");
     let from_bytes_tree = from_bytes_file
@@ -360,6 +374,20 @@ fn bench_read_containers_and_derive(c: &mut Criterion) {
         });
     });
 
+    group.bench_function("jagged_vec_f64", |b| {
+        b.iter(|| {
+            let branch = tree.branch("v_vec").expect("branch v_vec");
+            let iter = branch.as_jagged_iter::<f64>(4096).expect("jagged iter f64");
+            let count = iter
+                .map(|batch| {
+                    let b = batch.expect("jagged batch");
+                    b.values.len()
+                })
+                .sum::<usize>();
+            black_box(count)
+        });
+    });
+
     group.bench_function("array_f64_4", |b| {
         b.iter(|| {
             let branch = tree.branch("v_arr").expect("branch v_arr");
@@ -379,6 +407,22 @@ fn bench_read_containers_and_derive(c: &mut Criterion) {
             let branch = tree.branch("v_str").expect("branch v_str");
             let iter = branch.as_iter::<String>().expect("iter String");
             let len = iter.map(|s| s.expect("value").len()).sum::<usize>();
+            black_box(len)
+        });
+    });
+
+    group.bench_function("string_batch", |b| {
+        b.iter(|| {
+            let branch = tree.branch("v_str").expect("branch v_str");
+            let iter = branch
+                .as_string_batch_iter(4096)
+                .expect("string batch iter");
+            let len = iter
+                .map(|batch| {
+                    let b = batch.expect("string batch");
+                    b.bytes.len()
+                })
+                .sum::<usize>();
             black_box(len)
         });
     });

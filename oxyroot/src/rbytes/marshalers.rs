@@ -415,7 +415,7 @@ where
 
 impl<T, const N: usize> Unmarshaler for [T; N]
 where
-    T: UnmarshalerInto<Item = T>,
+    T: Default + UnmarshalerInto<Item = T>,
 {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {
         // for i in 0..N {
@@ -426,6 +426,41 @@ where
             *item = r.read_object_into::<T>()?;
         }
         Ok(())
+    }
+
+    #[inline]
+    fn fixed_wire_size() -> Option<usize>
+    where
+        Self: Sized,
+    {
+        T::fixed_wire_size()?.checked_mul(N)
+    }
+
+    #[inline]
+    fn decode_fixed(bytes: &[u8]) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        let elem_size = T::fixed_wire_size()?;
+        let expected = elem_size.checked_mul(N)?;
+        if bytes.len() != expected || elem_size == 0 {
+            return None;
+        }
+        let mut valid = true;
+        let arr = std::array::from_fn(|i| {
+            let start = i * elem_size;
+            match bytes
+                .get(start..start + elem_size)
+                .and_then(T::decode_fixed)
+            {
+                Some(v) => v,
+                None => {
+                    valid = false;
+                    T::default()
+                }
+            }
+        });
+        valid.then_some(arr)
     }
 
     fn class_name() -> Option<Vec<String>>
