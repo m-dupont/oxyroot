@@ -89,6 +89,7 @@ For selective and high-throughput columnar reading, `Branch` also provides:
 - `Branch::as_iter_range::<T>(start..end)` to read and decompress only baskets overlapping the requested entry range.
 - `Branch::as_batch_iter::<T>(batch_size)` for contiguous `Vec<T>` batches over fixed-wire-size scalars and `[T; N]` / N-D arrays.
 - `Branch::as_jagged_iter::<T>(batch_size)` (`JaggedBatch<T>`) and `Branch::as_string_batch_iter(batch_size)` (`StringBatch`) for Arrow-compatible, zero-allocation-per-entry container batches.
+- With `features = ["parallel"]`, `Branch::as_par_iter::<T>()`, `as_par_iter_range::<T>(start..end)`, `as_par_batch_iter::<T>(batch_size)`, and `par_collect::<T>()` for order-preserving intra-branch parallel reading via `rayon`.
 
 ### Read and write a `TH1D` histogram
 
@@ -161,10 +162,11 @@ cargo run -p oxyroot --all-features --example histograms_th1d
 
 - `derive`: Enables `#[derive(ReadFromTree, WriteToTree, Marshaler)]`.
 - `zlib-ng`: Uses the `zlib-ng` C backend for [`flate2`](https://crates.io/crates/flate2) instead of the default pure-Rust `miniz_oxide` backend.
+- `parallel`: Enables intra-branch parallel basket reading and decoding via [`rayon`](https://crates.io/crates/rayon) (`as_par_iter`, `as_par_iter_range`, `as_par_batch_iter`, `par_collect`).
 
 ```toml
 [dependencies]
-oxyroot = { version = "0.1", features = ["derive", "zlib-ng"] }
+oxyroot = { version = "0.1", features = ["derive", "zlib-ng", "parallel"] }
 ```
 
 ## Benchmarks

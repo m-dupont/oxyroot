@@ -129,6 +129,36 @@ fn main() -> oxyroot::Result<()> {
 }
 ```
 
+### Parallel Intra-Branch Reading (`feature = "parallel"`)
+
+Enable the optional `parallel` feature to pull `rayon` in and unlock intra-branch parallel basket reading, decompression, and decoding (preserving exact entry order while reusing lock-free `ReadAt` and thread-local Zstd contexts):
+
+```toml
+[dependencies]
+oxyroot = { version = "0.1", features = ["parallel"] }
+```
+
+Available methods on `Branch` when `parallel` is enabled:
+
+- **`Branch::as_par_iter::<T>()`** — streams entries with bounded parallel waves of baskets (`(threads * 8).clamp(16, 128)`).
+- **`Branch::as_par_iter_range::<T>(start..end)`** — parallel counterpart of `as_iter_range`.
+- **`Branch::as_par_batch_iter::<T>(batch_size)`** — reads, decompresses, and decodes waves in parallel, yielding contiguous `Vec<T>` batches.
+- **`Branch::par_collect::<T>()`** — materializes the whole column into a `Vec<T>` in parallel.
+
+Use `RAYON_NUM_THREADS` (or a custom `rayon::ThreadPool`) to control the worker count.
+
+```rust,no_run
+use oxyroot::RootFile;
+
+fn main() -> oxyroot::Result<()> {
+    let mut file = RootFile::open("events.root")?;
+    let tree = file.get_tree("events")?;
+    let pt: Vec<f64> = tree.branch("pt").unwrap().par_collect::<f64>()?;
+    println!("read {} entries in parallel", pt.len());
+    Ok(())
+}
+```
+
 ### Multi-leaf Branches & Geant4 Row-wise Ntuples
 
 When a `TBranch` holds multiple `TLeaf` entries in a single row buffer (for example Geant4 ntuples written with `SetNtupleRowWise(true)`), `oxyroot` exposes each leaf as a readable child branch via `tree.branch("col")` and `#[derive(ReadFromTree)]`. Variable-length vector columns inside row-wise branches can be read as `Slice<T>`.
