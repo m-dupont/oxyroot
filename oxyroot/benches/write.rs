@@ -1,8 +1,9 @@
 //! Criterion benchmarks for writing `.root` files with `oxyroot`.
 //!
 //! One benchmark group (`write_tree`) covering scalar serialization
-//! (`f64` + `i32`) under no compression, LZ4, and ZSTD, plus `Vec<f64>`
-//! container serialization without compression.
+//! (`f64` + `i32`) under no compression, LZ4, ZSTD, and Zlib, `Vec<f64>` and
+//! `String` container serialization without compression, and (with the `derive`
+//! feature) a `#[derive(WriteToTree)]` struct matching `scalars_uncompressed`.
 //!
 //! Deterministic input vectors are pre-allocated once per benchmark group
 //! (outside the timed `b.iter(...)` closures) and written to a temporary file
@@ -60,6 +61,11 @@ fn vec_f64_at(i: usize) -> Vec<f64> {
     (0..4).map(|j| f64_at(i + j)).collect()
 }
 
+/// Deterministic `String` value for entry `i`.
+fn string_at(i: usize) -> String {
+    format!("row_{i}")
+}
+
 /// Criterion defaults for the write benchmarks.
 ///
 /// Set at the [`Criterion`] level rather than per `BenchmarkGroup` so that the
@@ -80,6 +86,7 @@ fn bench_write_tree(c: &mut Criterion) {
     let scalars_f64: Vec<f64> = (0..N).map(f64_at).collect();
     let scalars_i32: Vec<i32> = (0..N).map(i32_at).collect();
     let vecs: Vec<Vec<f64>> = (0..N_VEC).map(vec_f64_at).collect();
+    let strings: Vec<String> = (0..N_VEC).map(string_at).collect();
 
     let temp = TempRootFile::new("write");
 
@@ -123,6 +130,19 @@ fn bench_write_tree(c: &mut Criterion) {
         });
     });
 
+    // Scalar branches (f64 + i32), Zlib.
+    group.bench_function("scalars_zlib", |b| {
+        b.iter(|| {
+            let mut file = RootFile::create_with_compression(temp.path(), Compression::Zlib(1))
+                .expect("create zlib fixture");
+            let mut tree = WriterTree::new("bench");
+            tree.new_branch("v_f64", black_box(scalars_f64.iter().copied()));
+            tree.new_branch("v_i32", black_box(scalars_i32.iter().copied()));
+            tree.write(&mut file).expect("write");
+            file.close().expect("close");
+        });
+    });
+
     // Container branch (Vec<f64>), uncompressed.
     group.throughput(Throughput::Elements(N_VEC as u64));
     group.bench_function("vec_f64_uncompressed", |b| {
@@ -135,6 +155,48 @@ fn bench_write_tree(c: &mut Criterion) {
             file.close().expect("close");
         });
     });
+
+    // Container branch (String), uncompressed.
+    group.bench_function("string_uncompressed", |b| {
+        b.iter(|| {
+            let mut file = RootFile::create_with_compression(temp.path(), Compression::None)
+                .expect("create string fixture");
+            let mut tree = WriterTree::new("bench");
+            tree.new_branch("v_str", black_box(strings.iter().cloned()));
+            tree.write(&mut file).expect("write");
+            file.close().expect("close");
+        });
+    });
+
+    #[cfg(feature = "derive")]
+    {
+        use oxyroot::WriteToTree;
+
+        #[derive(Copy, Clone, WriteToTree)]
+        struct Row {
+            v_f64: f64,
+            v_i32: i32,
+        }
+
+        let rows: Vec<Row> = (0..N)
+            .map(|i| Row {
+                v_f64: f64_at(i),
+                v_i32: i32_at(i),
+            })
+            .collect();
+
+        group.throughput(Throughput::Elements(N as u64));
+        group.bench_function("derive_write_to_tree", |b| {
+            b.iter(|| {
+                let mut file = RootFile::create_with_compression(temp.path(), Compression::None)
+                    .expect("create derive write fixture");
+                let mut tree = WriterTree::new("bench");
+                Row::to_tree(black_box(rows.iter().copied()), &mut tree).expect("to_tree");
+                tree.write(&mut file).expect("write");
+                file.close().expect("close");
+            });
+        });
+    }
 
     drop(temp);
     group.finish();
