@@ -728,3 +728,158 @@ fn fixed_slice_basket_iter_falls_through_when_flat_chunks_ranges_exhausted() {
     assert!(matches!(results[1], Ok(2)));
     assert!(matches!(results[2], Ok(3)));
 }
+
+#[test]
+fn select_basket_range_handles_bounds_and_embedded() {
+    use super::{BasketRangeSelection, select_basket_range};
+
+    let entries = [0, 100, 250, 400];
+
+    // Empty / reversed / past-end ranges read zero baskets.
+    assert_eq!(
+        select_basket_range(3, &entries, false, 400, 50, 50),
+        BasketRangeSelection {
+            on_disk: 0..0,
+            include_embedded: false,
+            skip_entries: 0,
+            take_entries: 0,
+        }
+    );
+    assert_eq!(
+        select_basket_range(3, &entries, false, 400, 500, 600),
+        BasketRangeSelection {
+            on_disk: 0..0,
+            include_embedded: false,
+            skip_entries: 0,
+            take_entries: 0,
+        }
+    );
+
+    // Inside a single middle basket (basket 1: 100..250).
+    assert_eq!(
+        select_basket_range(3, &entries, false, 400, 120, 140),
+        BasketRangeSelection {
+            on_disk: 1..2,
+            include_embedded: false,
+            skip_entries: 20,
+            take_entries: 20,
+        }
+    );
+
+    // Crossing basket boundary with end clamped past total_entries.
+    assert_eq!(
+        select_basket_range(3, &entries, false, 400, 240, 999),
+        BasketRangeSelection {
+            on_disk: 1..3,
+            include_embedded: false,
+            skip_entries: 140,
+            take_entries: 160,
+        }
+    );
+
+    // Range completely inside embedded baskets (on-disk ends at 400, total 450).
+    assert_eq!(
+        select_basket_range(3, &entries, true, 450, 410, 430),
+        BasketRangeSelection {
+            on_disk: 0..0,
+            include_embedded: true,
+            skip_entries: 10,
+            take_entries: 20,
+        }
+    );
+
+    // Range crossing from last on-disk basket into embedded baskets.
+    assert_eq!(
+        select_basket_range(3, &entries, true, 450, 390, 420),
+        BasketRangeSelection {
+            on_disk: 2..3,
+            include_embedded: true,
+            skip_entries: 140,
+            take_entries: 30,
+        }
+    );
+}
+
+#[test]
+fn as_iter_range_reads_only_overlapping_baskets() {
+    use crate::riofs::file::{ReadAt, RootFileReader};
+    use crate::{Branch, Compression, RootFile, WriterTree};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingReadAt {
+        bytes: Vec<u8>,
+        calls: AtomicUsize,
+    }
+
+    impl ReadAt for CountingReadAt {
+        fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let start = offset as usize;
+            let end = start + buf.len();
+            let slice = self.bytes.get(start..end).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "mock read past end")
+            })?;
+            buf.copy_from_slice(slice);
+            Ok(())
+        }
+    }
+
+    const N: usize = 30_000;
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_as_iter_range_{}.root",
+        std::process::id()
+    ));
+    {
+        let mut file =
+            RootFile::create_with_compression(&path, Compression::None).expect("create fixture");
+        let mut tree = WriterTree::new("t");
+        tree.new_branch("x", (0..N).map(|i| i as f64 * 1.5));
+        tree.write(&mut file).expect("write tree");
+        file.close().expect("close file");
+    }
+    let bytes = std::fs::read(&path).expect("read fixture bytes");
+    let _ = std::fs::remove_file(&path);
+
+    let counting = Arc::new(CountingReadAt {
+        bytes,
+        calls: AtomicUsize::new(0),
+    });
+    let mut file = RootFile::from_reader(std::io::Cursor::new(counting.bytes.clone()))
+        .expect("open from cursor");
+    let tree = file.get_tree("t").expect("get tree");
+    let mut branch = tree.branch("x").expect("branch x").clone();
+    let total_baskets = match &branch {
+        Branch::Base(tb) => tb.basket_bytes.iter().filter(|&&l| l > 0).count(),
+        Branch::Element(be) => be.branch.basket_bytes.iter().filter(|&&l| l > 0).count(),
+    };
+    assert!(total_baskets >= 4, "fixture must span at least 4 baskets");
+
+    branch.set_reader(Some(RootFileReader::from_read_at(counting.clone())));
+
+    // Empty range reads zero baskets.
+    counting.calls.store(0, Ordering::Relaxed);
+    let empty: Vec<f64> = branch
+        .as_iter_range::<f64>(100..100)
+        .expect("empty range")
+        .collect::<crate::Result<_>>()
+        .expect("collect empty");
+    assert!(empty.is_empty());
+    assert_eq!(counting.calls.load(Ordering::Relaxed), 0);
+
+    // Tail slice reads only 1 basket instead of all baskets.
+    let start = (N - 50) as u64;
+    let end = (N + 100) as u64; // intentionally past N to test clamping
+    counting.calls.store(0, Ordering::Relaxed);
+    let tail: Vec<f64> = branch
+        .as_iter_range::<f64>(start..end)
+        .expect("tail range")
+        .collect::<crate::Result<_>>()
+        .expect("collect tail");
+    let reads = counting.calls.load(Ordering::Relaxed);
+    assert_eq!(reads, 1, "tail slice should read exactly 1 basket");
+    assert_eq!(tail.len(), 50);
+    for (offset, val) in tail.into_iter().enumerate() {
+        assert_eq!(val, (start as usize + offset) as f64 * 1.5);
+    }
+}

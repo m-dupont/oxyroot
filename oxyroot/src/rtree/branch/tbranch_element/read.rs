@@ -16,7 +16,31 @@ impl TBranchElement {
     pub(crate) fn try_get_baskets_buffer(
         &self,
     ) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
+        let n_on_disk = self
+            .branch
+            .basket_seek
+            .len()
+            .min(self.branch.basket_bytes.len());
+        self.try_get_baskets_buffer_range(0..n_on_disk, true)
+    }
+
+    pub(crate) fn try_get_baskets_buffer_range(
+        &self,
+        on_disk_range: std::ops::Range<usize>,
+        include_embedded: bool,
+    ) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
         trace!(";TBranchElement.try_get_baskets_buffer.call:{:?}", true);
+        let n_on_disk = self
+            .branch
+            .basket_seek
+            .len()
+            .min(self.branch.basket_bytes.len());
+        let range_start = on_disk_range.start.min(n_on_disk);
+        let range_end = on_disk_range.end.min(n_on_disk).max(range_start);
+        let basket_seek_slice = &self.branch.basket_seek[range_start..range_end];
+        let basket_bytes_slice = &self.branch.basket_bytes[range_start..range_end];
+        let range_len = basket_seek_slice.len();
+
         let mut size_leaves = self
             .branch
             .leaves
@@ -36,23 +60,20 @@ impl TBranchElement {
                     self.name()
                 )))));
             };
-            for _i in 1..self.branch.basket_seek.len() {
-                size_leaves.push(first);
-            }
+            size_leaves.clear();
+            size_leaves.resize(range_len, first);
+        } else {
+            size_leaves = size_leaves[range_start..range_end].to_vec();
         }
 
         let leaves = if self.branch.leaves.len() == 1 {
-            let mut v = Vec::new();
-            for _ in 0..self.branch.basket_seek.len() {
+            let mut v = Vec::with_capacity(range_len);
+            for _ in 0..range_len {
                 v.push(&self.branch.leaves[0]);
             }
             v
         } else if self.branch.leaves.len() == self.branch.basket_seek.len() {
-            let mut v = Vec::new();
-            for l in self.branch.leaves.iter() {
-                v.push(l);
-            }
-            v
+            self.branch.leaves[range_start..range_end].iter().collect()
         } else {
             return Box::new(std::iter::once(Err(crate::error::Error::Format(format!(
                 "TBranchElement({}): leaves.len() ({}) does not match basket_seek.len() ({})",
@@ -62,7 +83,7 @@ impl TBranchElement {
             )))));
         };
 
-        let embedded_basket = if !self.branch.baskets.is_empty() {
+        let embedded_basket = if include_embedded && !self.branch.baskets.is_empty() {
             let element = self.streamer();
 
             let header_bytes = streamer_type::header_bytes_from_type(
@@ -107,12 +128,7 @@ impl TBranchElement {
         };
 
         let mut raw_buf = Vec::new();
-        let ret = izip!(
-            &self.branch.basket_seek,
-            &self.branch.basket_bytes,
-            size_leaves,
-            leaves
-        )
+        let ret = izip!(basket_seek_slice, basket_bytes_slice, size_leaves, leaves)
         .filter(|(_start, len, _chunk_size, _leave)| **len > 0)
         .map(
             move |(start, len, mut chunk_size, leave)| -> crate::Result<BranchChunks> {

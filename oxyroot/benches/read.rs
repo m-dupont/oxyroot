@@ -530,6 +530,18 @@ fn bench_read_large(c: &mut Criterion) {
                 black_box(sum)
             });
         });
+        group.bench_function("slice_tail_range", |b| {
+            b.iter(|| {
+                let branch = tree.branch("v_f64").expect("branch v_f64");
+                let iter = branch
+                    .as_iter_range::<f64>(SLICE_SKIP as u64..SLICE_N as u64)
+                    .expect("iter range f64");
+                let sum = iter
+                    .map(|v| v.expect("value"))
+                    .fold(0.0f64, |acc, v| acc + black_box(v));
+                black_box(sum)
+            });
+        });
         drop(tree);
         drop(file);
         drop(temp);

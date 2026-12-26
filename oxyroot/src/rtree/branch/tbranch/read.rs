@@ -19,12 +19,27 @@ impl TBranch {
     pub(crate) fn try_get_baskets_buffer(
         &self,
     ) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
+        let n_on_disk = self.basket_seek.len().min(self.basket_bytes.len());
+        self.try_get_baskets_buffer_range(0..n_on_disk, true)
+    }
+
+    pub(crate) fn try_get_baskets_buffer_range(
+        &self,
+        on_disk_range: std::ops::Range<usize>,
+        include_embedded: bool,
+    ) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
         trace!(";TBranch.try_get_baskets_buffer.call:{:?}", true);
         trace!("We are in branch = {}", self.name());
 
+        let n_on_disk = self.basket_seek.len().min(self.basket_bytes.len());
+        let range_start = on_disk_range.start.min(n_on_disk);
+        let range_end = on_disk_range.end.min(n_on_disk).max(range_start);
+        let basket_seek_slice = &self.basket_seek[range_start..range_end];
+        let basket_bytes_slice = &self.basket_bytes[range_start..range_end];
+
         if let Some(proj) = self.leaf_projection.as_ref() {
             let mut raw_buf = Vec::new();
-            let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
+            let on_disk = izip!(basket_seek_slice, basket_bytes_slice)
                 .filter(|(_start, len)| **len > 0)
                 .map(move |(start, len)| -> crate::Result<BranchChunks> {
                     let reader = self.reader.as_ref().ok_or_else(|| {
@@ -54,21 +69,25 @@ impl TBranch {
                     }
                 });
 
-            let embedded = self.baskets.iter().filter_map(move |b| {
-                let eb = embedded_basket_raw_and_offsets(b)?;
-                Some(Ok(BranchChunks::IrregularSized((
-                    eb.n,
-                    extract_projected_leaf_entries(eb.raw, eb.n, eb.offsets.as_deref(), proj),
-                    0,
-                ))))
-            });
+            let embedded = include_embedded
+                .then_some(self.baskets.iter())
+                .into_iter()
+                .flatten()
+                .filter_map(move |b| {
+                    let eb = embedded_basket_raw_and_offsets(b)?;
+                    Some(Ok(BranchChunks::IrregularSized((
+                        eb.n,
+                        extract_projected_leaf_entries(eb.raw, eb.n, eb.offsets.as_deref(), proj),
+                        0,
+                    ))))
+                });
 
             return Box::new(stop_after_err(on_disk.chain(embedded)));
         }
 
         if self.leaves.len() > 1 {
             let mut raw_buf = Vec::new();
-            let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
+            let on_disk = izip!(basket_seek_slice, basket_bytes_slice)
                 .filter(|(_start, len)| **len > 0)
                 .map(move |(start, len)| -> crate::Result<BranchChunks> {
                     let reader = self.reader.as_ref().ok_or_else(|| {
@@ -114,37 +133,42 @@ impl TBranch {
                     }
                 });
 
-            let embedded = self.baskets.iter().filter_map(|b| {
-                let eb = embedded_basket_raw_and_offsets(b)?;
-                if let Some(byte_offsets) = eb.offsets {
-                    // eb.raw is borrowed: one basket-level copy into the
-                    // shared FlatChunks::data (no per-entry Vec allocations).
-                    let data = eb.raw.to_vec();
-                    let mut ranges: Vec<(usize, usize)> =
-                        Vec::with_capacity(eb.n.max(0) as usize);
-                    for w in byte_offsets.windows(2).take(eb.n.max(0) as usize) {
-                        let (Ok(s), Ok(e)) = (usize::try_from(w[0]), usize::try_from(w[1])) else {
-                            return Some(Err(crate::error::Error::Format(
-                                "TBranch: negative embedded basket offset".to_string(),
-                            )));
-                        };
-                        if data.get(s..e).is_none() {
-                            return Some(Err(crate::error::Error::Format(format!(
-                                "TBranch: embedded offset window [{s}..{e}] out of range (buf len {})",
-                                eb.raw.len()
-                            ))));
+            let embedded = include_embedded
+                .then_some(self.baskets.iter())
+                .into_iter()
+                .flatten()
+                .filter_map(|b| {
+                    let eb = embedded_basket_raw_and_offsets(b)?;
+                    if let Some(byte_offsets) = eb.offsets {
+                        // eb.raw is borrowed: one basket-level copy into the
+                        // shared FlatChunks::data (no per-entry Vec allocations).
+                        let data = eb.raw.to_vec();
+                        let mut ranges: Vec<(usize, usize)> =
+                            Vec::with_capacity(eb.n.max(0) as usize);
+                        for w in byte_offsets.windows(2).take(eb.n.max(0) as usize) {
+                            let (Ok(s), Ok(e)) = (usize::try_from(w[0]), usize::try_from(w[1]))
+                            else {
+                                return Some(Err(crate::error::Error::Format(
+                                    "TBranch: negative embedded basket offset".to_string(),
+                                )));
+                            };
+                            if data.get(s..e).is_none() {
+                                return Some(Err(crate::error::Error::Format(format!(
+                                    "TBranch: embedded offset window [{s}..{e}] out of range (buf len {})",
+                                    eb.raw.len()
+                                ))));
+                            }
+                            ranges.push((s, e));
                         }
-                        ranges.push((s, e));
+                        Some(Ok(BranchChunks::IrregularSized((
+                            eb.n,
+                            FlatChunks::new(data, ranges),
+                            0,
+                        ))))
+                    } else {
+                        Some(Ok(BranchChunks::RegularSized((eb.n, 1, eb.raw.to_vec()))))
                     }
-                    Some(Ok(BranchChunks::IrregularSized((
-                        eb.n,
-                        FlatChunks::new(data, ranges),
-                        0,
-                    ))))
-                } else {
-                    Some(Ok(BranchChunks::RegularSized((eb.n, 1, eb.raw.to_vec()))))
-                }
-            });
+                });
 
             return Box::new(stop_after_err(on_disk.chain(embedded)));
         }
@@ -155,9 +179,10 @@ impl TBranch {
 
         trace!(
             "try_get_baskets_buffer: (start = {:?}, len = {:?}, chunk_size = {:?})",
-            self.basket_seek, self.basket_bytes, size_leaves
+            basket_seek_slice, basket_bytes_slice, size_leaves
         );
 
+        let range_len = basket_seek_slice.len();
         if size_leaves.len() != self.basket_seek.len() {
             let Some(&first) = size_leaves.first() else {
                 return Box::new(std::iter::once(Err(crate::error::Error::Format(format!(
@@ -165,23 +190,20 @@ impl TBranch {
                     self.name()
                 )))));
             };
-            for _i in 1..self.basket_seek.len() {
-                size_leaves.push(first);
-            }
+            size_leaves.clear();
+            size_leaves.resize(range_len, first);
+        } else {
+            size_leaves = size_leaves[range_start..range_end].to_vec();
         }
 
         let leaves = if self.leaves.len() == 1 {
-            let mut v = Vec::with_capacity(self.basket_seek.len());
-            for _ in 0..self.basket_seek.len() {
+            let mut v = Vec::with_capacity(range_len);
+            for _ in 0..range_len {
                 v.push(&self.leaves[0]);
             }
             v
         } else if self.leaves.len() == self.basket_seek.len() {
-            let mut v = Vec::with_capacity(self.basket_seek.len());
-            for l in self.leaves.iter() {
-                v.push(l);
-            }
-            v
+            self.leaves[range_start..range_end].iter().collect()
         } else {
             return Box::new(std::iter::once(Err(crate::error::Error::Format(format!(
                 "TBranch({}): leaves.len() ({}) does not match basket_seek.len() ({})",
@@ -193,13 +215,13 @@ impl TBranch {
 
         trace!(
             "{} {} {} {}",
-            self.basket_seek.len(),
-            self.basket_bytes.len(),
+            basket_seek_slice.len(),
+            basket_bytes_slice.len(),
             size_leaves.len(),
             self.leaves.len()
         );
 
-        let embedded_basket = if !self.baskets.is_empty() {
+        let embedded_basket = if include_embedded && !self.baskets.is_empty() {
             Some(self.baskets.iter().map(|b| {
                 let key_lenght = b.key().key_len() as usize;
                 let buf = b
@@ -219,7 +241,7 @@ impl TBranch {
         };
 
         let mut raw_buf = Vec::new();
-        let ret = izip!(&self.basket_seek, &self.basket_bytes, size_leaves, leaves)
+        let ret = izip!(basket_seek_slice, basket_bytes_slice, size_leaves, leaves)
             .filter(|(_start, len, _chunk_size, _leave)| **len > 0)
             .map(
                 move |(start, len, mut chunk_size, leave)| -> crate::Result<BranchChunks> {

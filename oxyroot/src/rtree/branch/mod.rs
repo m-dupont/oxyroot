@@ -639,6 +639,17 @@ impl Branch {
         }
     }
 
+    fn try_get_baskets_buffer_range(
+        &self,
+        on_disk_range: std::ops::Range<usize>,
+        include_embedded: bool,
+    ) -> Box<dyn Iterator<Item = crate::Result<BranchChunks>> + '_> {
+        match self {
+            Branch::Base(bb) => bb.try_get_baskets_buffer_range(on_disk_range, include_embedded),
+            Branch::Element(be) => be.try_get_baskets_buffer_range(on_disk_range, include_embedded),
+        }
+    }
+
     fn try_get_basket<'a, F, T>(
         &'a self,
         func: F,
@@ -829,28 +840,108 @@ impl Branch {
     /// incompatible with the column's C++ type. During iteration, basket I/O,
     /// decompression, and unmarshaling errors are yielded as `Err(...)`
     /// instead of panicking.
-    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
+    fn check_item_type<T>(&self) -> crate::Result<()>
     where
-        T: UnmarshalerInto<Item = T> + 'a,
+        T: UnmarshalerInto<Item = T>,
     {
         let ok_typename = match T::classe_name() {
             None => true,
             Some(tys) => tys.contains(&self.item_type_name()),
         };
-
         if !ok_typename {
-            // `T::classe_name()` returned Some here (ok_typename is false
-            // only when it did); unwrap_or_default keeps this unwrap-free.
             let given = T::classe_name().unwrap_or_default();
-            Err(crate::error::Error::TypeMismatch(Box::new(
+            return Err(crate::error::Error::TypeMismatch(Box::new(
                 TypeMismatchError {
                     given: format!("one of {:?}", given),
                     expected: self.item_type_name(),
                 },
-            )))
-        } else {
-            Ok(self.try_get_basket_fixed::<T>())
+            )));
         }
+        Ok(())
+    }
+
+    pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
+    where
+        T: UnmarshalerInto<Item = T> + 'a,
+    {
+        self.check_item_type::<T>()?;
+        Ok(self.try_get_basket_fixed::<T>())
+    }
+
+    /// Create a fallible iterator yielding only entries in `range` (`start..end`),
+    /// using `fBasketEntry` to read and decompress only the overlapping baskets.
+    ///
+    /// Out-of-bounds `end` values are clamped to `self.entries()`. If
+    /// `range.start >= range.end` or `range.start >= self.entries()`, the
+    /// returned iterator is empty and performs zero basket reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TypeMismatch`](crate::error::Error::TypeMismatch) if `T`
+    /// is incompatible with the column's C++ type.
+    pub fn as_iter_range<'a, T>(
+        &'a self,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
+    where
+        T: UnmarshalerInto<Item = T> + 'a,
+    {
+        self.check_item_type::<T>()?;
+
+        let tbranch = match self {
+            Branch::Base(bb) => bb,
+            Branch::Element(be) => &be.branch,
+        };
+
+        if tbranch.reader().is_none() {
+            let err: Box<dyn Iterator<Item = crate::Result<T>> + 'a> =
+                Box::new(std::iter::once(Err(crate::error::Error::Format(format!(
+                    "branch `{}` has no file reader",
+                    tbranch.name()
+                )))));
+            return Ok(err);
+        }
+
+        let sel = select_basket_range(
+            tbranch.basket_seek.len().min(tbranch.basket_bytes.len()),
+            &tbranch.basket_entry,
+            !tbranch.baskets.is_empty(),
+            tbranch.entries(),
+            range.start,
+            range.end,
+        );
+
+        if sel.take_entries == 0 {
+            let empty: Box<dyn Iterator<Item = crate::Result<T>> + 'a> =
+                Box::new(std::iter::empty());
+            return Ok(empty);
+        }
+
+        let has_own_baskets = !tbranch.basket_seek.is_empty()
+            || !tbranch.basket_bytes.is_empty()
+            || !tbranch.baskets.is_empty();
+
+        if !tbranch.branches().is_empty() && tbranch.leaves.len() <= 1 && !has_own_baskets {
+            let iter = self
+                .try_get_basket(|r| r.read_object_into::<T>())
+                .skip(range.start as usize)
+                .take(sel.take_entries as usize);
+            return Ok(Box::new(iter));
+        }
+
+        let chunks = self.try_get_baskets_buffer_range(sel.on_disk, sel.include_embedded);
+        let base: Box<dyn Iterator<Item = crate::Result<T>> + 'a> =
+            if T::fixed_wire_size().is_some() {
+                Box::new(FixedSliceBasketIter::<_, T>::new(chunks))
+            } else {
+                Box::new(StreamingBasketIter::new(chunks, |r| {
+                    r.read_object_into::<T>()
+                }))
+            };
+        let ranged = base
+            .skip(sel.skip_entries as usize)
+            .take(sel.take_entries as usize);
+        Ok(Box::new(ranged))
     }
 
     /// Create a fallible iterator over the data of a column (`TBranch`) without
@@ -870,6 +961,89 @@ impl Branch {
             Branch::Base(_bb) => None,
             Branch::Element(be) => Some(be.streamer_type()),
         }
+    }
+}
+
+/// Result of mapping an entry range `[start, end)` onto a branch's on-disk
+/// and embedded baskets using `fBasketEntry`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BasketRangeSelection {
+    pub(crate) on_disk: std::ops::Range<usize>,
+    pub(crate) include_embedded: bool,
+    pub(crate) skip_entries: u64,
+    pub(crate) take_entries: u64,
+}
+
+pub(crate) fn select_basket_range(
+    n_on_disk: usize,
+    basket_entry: &[i64],
+    has_embedded: bool,
+    total_entries: i64,
+    start: u64,
+    end: u64,
+) -> BasketRangeSelection {
+    let total = total_entries.max(0) as u64;
+    let end = end.min(total);
+    if start >= end {
+        return BasketRangeSelection {
+            on_disk: 0..0,
+            include_embedded: false,
+            skip_entries: 0,
+            take_entries: 0,
+        };
+    }
+    let take_entries = end - start;
+
+    let usable = basket_entry.len() >= n_on_disk
+        && basket_entry[..n_on_disk]
+            .windows(2)
+            .all(|w| w[0] >= 0 && w[1] >= w[0])
+        && basket_entry.first().is_none_or(|&e| e >= 0);
+
+    if n_on_disk == 0 || !usable {
+        return BasketRangeSelection {
+            on_disk: 0..n_on_disk,
+            include_embedded: has_embedded,
+            skip_entries: start,
+            take_entries,
+        };
+    }
+
+    let on_disk_end = if has_embedded {
+        basket_entry
+            .get(n_on_disk)
+            .copied()
+            .filter(|&e| e >= 0)
+            .map_or(total, |e| e as u64)
+    } else {
+        total
+    };
+
+    if has_embedded && basket_entry.len() > n_on_disk && start >= on_disk_end {
+        return BasketRangeSelection {
+            on_disk: 0..0,
+            include_embedded: true,
+            skip_entries: start - on_disk_end,
+            take_entries,
+        };
+    }
+
+    let entries = &basket_entry[..n_on_disk];
+    let first = entries
+        .partition_point(|&e| (e as u64) <= start)
+        .saturating_sub(1);
+    let last_excl = entries
+        .partition_point(|&e| (e as u64) < end)
+        .max(first + 1)
+        .min(n_on_disk);
+    let skip_entries = start.saturating_sub(entries[first] as u64);
+    let include_embedded = has_embedded && end > on_disk_end;
+
+    BasketRangeSelection {
+        on_disk: first..last_excl,
+        include_embedded,
+        skip_entries,
+        take_entries,
     }
 }
 
