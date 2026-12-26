@@ -1,4 +1,6 @@
 mod jagged;
+#[cfg(feature = "parallel")]
+mod parallel;
 mod tbranch;
 pub(crate) mod tbranch_element;
 mod tbranch_props;

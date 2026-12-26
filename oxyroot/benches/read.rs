@@ -533,6 +533,22 @@ fn bench_read_large(c: &mut Criterion) {
                 black_box(sum)
             });
         });
+        #[cfg(feature = "parallel")]
+        group.bench_function("open_f64_128mb_par", |b| {
+            b.iter(|| {
+                let branch = tree.branch("v_f64").expect("branch v_f64");
+                let iter = branch
+                    .as_par_batch_iter::<f64>(4096)
+                    .expect("par batch iter f64");
+                let mut sum = 0.0f64;
+                for batch in iter {
+                    for v in batch.expect("batch") {
+                        sum += black_box(v);
+                    }
+                }
+                black_box(sum)
+            });
+        });
         drop(tree);
         drop(file);
         drop(temp);
@@ -550,6 +566,33 @@ fn bench_read_large(c: &mut Criterion) {
                 let sum = iter
                     .map(|v| v.expect("value"))
                     .fold(0.0f64, |acc, v| acc + black_box(v));
+                black_box(sum)
+            });
+        });
+        #[cfg(feature = "parallel")]
+        group.bench_function("single_branch_zstd_par", |b| {
+            b.iter(|| {
+                let branch = tree.branch("v_f64").expect("branch v_f64");
+                let iter = branch.as_par_iter::<f64>().expect("par iter f64");
+                let sum = iter
+                    .map(|v| v.expect("value"))
+                    .fold(0.0f64, |acc, v| acc + black_box(v));
+                black_box(sum)
+            });
+        });
+        #[cfg(feature = "parallel")]
+        group.bench_function("single_branch_zstd_par_batch", |b| {
+            b.iter(|| {
+                let branch = tree.branch("v_f64").expect("branch v_f64");
+                let iter = branch
+                    .as_par_batch_iter::<f64>(4096)
+                    .expect("par batch iter f64");
+                let mut sum = 0.0f64;
+                for batch in iter {
+                    for v in batch.expect("batch") {
+                        sum += black_box(v);
+                    }
+                }
                 black_box(sum)
             });
         });

@@ -35,6 +35,7 @@ zstd = "0.14"
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 itertools = "0.15"
 paste = "1.0"
+rayon = { version = "1.12", optional = true }
 
 
 
@@ -49,6 +50,8 @@ criterion = { version = "0.5", features = ["html_reports"] }
 zlib-ng = ["flate2/zlib-ng"]
 # Provide derive(Serialize, Deserialize) macros.
 derive = ["oxyroot_derive"]
+# Intra-branch parallel basket reading and decoding via rayon.
+parallel = ["dep:rayon"]
 
 [package.metadata.docs.rs]
 features = ["derive"]
