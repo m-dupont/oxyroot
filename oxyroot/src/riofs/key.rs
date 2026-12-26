@@ -476,8 +476,60 @@ impl Key {
         self.obj_len
     }
 
-    fn is_compressed(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn test_with_lens(key_len: i32, n_bytes: i32, obj_len: i32) -> Self {
+        Self {
+            key_len,
+            n_bytes,
+            obj_len,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn is_compressed(&self) -> bool {
         self.obj_len != self.n_bytes - self.key_len
+    }
+
+    /// Extract the uncompressed payload from an already-read full basket
+    /// buffer (`[key header (key_len)][payload]`) without issuing a second
+    /// `read_at` call.
+    ///
+    /// For compressed keys, `raw_buf` is left allocated so the caller can
+    /// reuse it as a scratch buffer across baskets. For uncompressed keys,
+    /// `raw_buf` is moved out, stripped of its header, and returned directly
+    /// with no second allocation.
+    pub(crate) fn payload_from_raw_basket(&self, raw_buf: &mut Vec<u8>) -> Result<Vec<u8>> {
+        let key_len = usize::try_from(self.key_len)
+            .map_err(|_| riofs::Error::Format(format!("negative key_len {}", self.key_len)))?;
+        let obj_len = usize::try_from(self.obj_len)
+            .map_err(|_| riofs::Error::Format(format!("negative obj_len {}", self.obj_len)))?;
+        let n_bytes = usize::try_from(self.n_bytes)
+            .map_err(|_| riofs::Error::Format(format!("negative n_bytes {}", self.n_bytes)))?;
+        let src_len = n_bytes.checked_sub(key_len).ok_or_else(|| {
+            riofs::Error::Format(format!("key_len ({key_len}) exceeds n_bytes ({n_bytes})"))
+        })?;
+        let end = key_len.checked_add(src_len).ok_or_else(|| {
+            riofs::Error::Format(format!(
+                "basket payload range overflow: key_len={key_len}, src_len={src_len}"
+            ))
+        })?;
+        let payload = raw_buf.get(key_len..end).ok_or_else(|| {
+            riofs::Error::Format(format!(
+                "basket buffer too short ({} bytes) for key_len={key_len}, src_len={src_len}",
+                raw_buf.len()
+            ))
+        })?;
+
+        if self.is_compressed() {
+            let mut out = vec![0; obj_len];
+            rcompress::decompress(&mut out, payload)?;
+            return Ok(out);
+        }
+
+        let mut owned = std::mem::take(raw_buf);
+        owned.drain(..key_len);
+        owned.truncate(obj_len);
+        Ok(owned)
     }
 
     pub(crate) fn bytes(&self, file: &mut RootFileReader, _: Option<&[u8]>) -> Result<Vec<u8>> {

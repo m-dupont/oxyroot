@@ -156,13 +156,29 @@ impl RootFileReader {
         }
     }
 
-    pub(crate) fn read_at(&self, start: u64, len: u64) -> Result<Vec<u8>> {
+    #[cfg(test)]
+    pub(crate) fn from_read_at(reader: Arc<dyn ReadAt>) -> Self {
+        Self {
+            path: None,
+            reader: Some(reader),
+        }
+    }
+
+    pub(crate) fn read_at_into(&self, start: u64, len: usize, dst: &mut Vec<u8>) -> Result<()> {
         let reader = self
             .reader
             .as_ref()
             .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?;
-        let mut buf = vec![0; len as usize];
-        reader.read_exact_at(&mut buf, start)?;
+        dst.resize(len, 0);
+        reader.read_exact_at(dst, start)?;
+        Ok(())
+    }
+
+    pub(crate) fn read_at(&self, start: u64, len: u64) -> Result<Vec<u8>> {
+        let len = usize::try_from(len)
+            .map_err(|_| Error::Format(format!("read_at length overflow: {len}")))?;
+        let mut buf = Vec::new();
+        self.read_at_into(start, len, &mut buf)?;
         Ok(buf)
     }
 }

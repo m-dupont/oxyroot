@@ -1,5 +1,6 @@
 use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::{Error, Unmarshaler, ensure_maximum_supported_version};
+#[cfg(test)]
 use crate::riofs::file::RootFileReader;
 use crate::root::traits::Named;
 use crate::rtree::tree::tio_features::TioFeatures;
@@ -128,10 +129,25 @@ impl Basket {
         basket
     }
 
+    /// Decode the basket payload from an already-read full basket buffer
+    /// (`[header][payload]`), avoiding a second `read_at` call and reusing
+    /// `raw_buf` as scratch storage for compressed baskets.
+    pub(crate) fn raw_data_from_raw_buf(
+        &self,
+        raw_buf: &mut Vec<u8>,
+    ) -> crate::riofs::Result<BasketData> {
+        let ret = self.key.payload_from_raw_basket(raw_buf)?;
+        self.split_basket_payload(ret)
+    }
+
+    #[cfg(test)]
     pub(crate) fn raw_data(&self, file: &mut RootFileReader) -> crate::riofs::Result<BasketData> {
         // Lot H5: I/O failures propagate instead of `.unwrap()`.
         let ret = self.key.bytes(file, None)?;
+        self.split_basket_payload(ret)
+    }
 
+    fn split_basket_payload(&self, mut ret: Vec<u8>) -> crate::riofs::Result<BasketData> {
         if self.border() != self.uncompressed_bytes() {
             // The compressed payload is `[data (border bytes)] [offset table]`
             // where each entry offset is a big-endian i32 relative to the key.
@@ -146,8 +162,8 @@ impl Basket {
                     ret.len()
                 )));
             }
-            let (data, byte_offsets) = ret.split_at(border);
 
+            let byte_offsets = &ret[border..];
             // The offset table must be a whole number of 4-byte offsets.
             let (chunks, remainder) = byte_offsets.as_chunks::<4>();
             if !remainder.is_empty() {
@@ -170,11 +186,9 @@ impl Basket {
                 ));
             };
             *last = self.border();
-            return Ok(BasketData::UnTrustNEntries((
-                self.nev_buf,
-                data.to_vec(),
-                bb,
-            )));
+            // Zero-copy: truncate `ret` in place instead of cloning `data.to_vec()`.
+            ret.truncate(border);
+            return Ok(BasketData::UnTrustNEntries((self.nev_buf, ret, bb)));
         }
 
         Ok(BasketData::TrustNEntries((self.nev_buf, ret)))
@@ -508,6 +522,111 @@ mod tests {
         assert!(
             matches!(err, crate::riofs::Error::Format(_)),
             "expected Format error for negative border, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn raw_data_from_raw_buf_rejects_corrupt_key_bounds() {
+        use crate::riofs::Key;
+
+        // key_len > raw_buf length
+        let basket = Basket {
+            key: Key::test_with_lens(120, 120, 0),
+            last: 120,
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; 40];
+        let err = basket.raw_data_from_raw_buf(&mut buf).unwrap_err();
+        assert!(matches!(err, crate::riofs::Error::Format(_)));
+
+        // key_len > n_bytes
+        let basket = Basket {
+            key: Key::test_with_lens(80, 40, 0),
+            last: 80,
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; 100];
+        let err = basket.raw_data_from_raw_buf(&mut buf).unwrap_err();
+        assert!(matches!(err, crate::riofs::Error::Format(_)));
+
+        // negative obj_len
+        let basket = Basket {
+            key: Key::test_with_lens(10, 20, -4),
+            last: 6,
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; 40];
+        let err = basket.raw_data_from_raw_buf(&mut buf).unwrap_err();
+        assert!(matches!(err, crate::riofs::Error::Format(_)));
+    }
+
+    #[test]
+    fn tbranch_reads_each_on_disk_basket_with_exactly_one_read_at() {
+        use crate::riofs::file::{ReadAt, RootFileReader};
+        use crate::{Compression, RootFile, WriterTree};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingReadAt {
+            bytes: Vec<u8>,
+            calls: AtomicUsize,
+        }
+
+        impl ReadAt for CountingReadAt {
+            fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                let start = offset as usize;
+                let end = start + buf.len();
+                let slice = self.bytes.get(start..end).ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "mock read past end")
+                })?;
+                buf.copy_from_slice(slice);
+                Ok(())
+            }
+        }
+
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_single_read_at_{}.root",
+            std::process::id()
+        ));
+        {
+            let mut file = RootFile::create_with_compression(&path, Compression::None)
+                .expect("create fixture");
+            let mut tree = WriterTree::new("t");
+            // 20_000 f64 = 160 KB -> multiple 32 KB baskets on disk.
+            tree.new_branch("x", (0..20_000).map(|i| i as f64));
+            tree.write(&mut file).expect("write tree");
+            file.close().expect("close file");
+        }
+        let bytes = std::fs::read(&path).expect("read fixture bytes");
+        let _ = std::fs::remove_file(&path);
+
+        let counting = Arc::new(CountingReadAt {
+            bytes,
+            calls: AtomicUsize::new(0),
+        });
+        let reader = RootFileReader::from_read_at(counting.clone());
+        let mut file = RootFile::from_reader(std::io::Cursor::new(counting.bytes.clone()))
+            .expect("open from cursor");
+        let tree = file.get_tree("t").expect("get tree");
+        let branch = tree.branch("x").expect("branch x");
+        let crate::Branch::Base(mut tb) = branch.clone() else {
+            panic!("expected TBranch");
+        };
+        let expected_baskets = tb.basket_bytes.iter().filter(|&&len| len > 0).count();
+        assert!(expected_baskets >= 2, "fixture must span multiple baskets");
+
+        tb.set_reader(Some(reader));
+        counting.calls.store(0, Ordering::Relaxed);
+        let chunks: Vec<_> = tb
+            .try_get_baskets_buffer()
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("read all baskets");
+        assert_eq!(chunks.len(), expected_baskets);
+        assert_eq!(
+            counting.calls.load(Ordering::Relaxed),
+            expected_baskets,
+            "each on-disk basket must perform exactly one read_exact_at call"
         );
     }
 }

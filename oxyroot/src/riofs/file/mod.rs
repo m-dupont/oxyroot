@@ -21,6 +21,8 @@ mod write_streamer_info;
 mod tests;
 
 pub use dir::Directory;
+#[cfg(test)]
+pub(crate) use io::ReadAt;
 pub(crate) use io::{RootFileReader, RootFileWriter};
 pub(crate) use paths::split_object_path;
 pub use root::RootFile;

@@ -23,19 +23,22 @@ impl TBranch {
         trace!("We are in branch = {}", self.name());
 
         if let Some(proj) = self.leaf_projection.as_ref() {
+            let mut raw_buf = Vec::new();
             let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
                 .filter(|(_start, len)| **len > 0)
                 .map(move |(start, len)| -> crate::Result<BranchChunks> {
-                    let mut reader = self.reader.as_ref().cloned().ok_or_else(|| {
+                    let reader = self.reader.as_ref().ok_or_else(|| {
                         crate::error::Error::Format(format!(
                             "TBranch({}): no file reader to read on-disk basket",
                             self.name()
                         ))
                     })?;
-                    let buf = reader.read_at(*start as u64, *len as u64)?;
-                    let mut r = RBuffer::new(&buf, 0);
-                    let b = r.read_object_into::<Basket>()?;
-                    match b.raw_data(&mut reader)? {
+                    reader.read_at_into(*start as u64, *len as usize, &mut raw_buf)?;
+                    let b = {
+                        let mut r = RBuffer::new(&raw_buf, 0);
+                        r.read_object_into::<Basket>()?
+                    };
+                    match b.raw_data_from_raw_buf(&mut raw_buf)? {
                         BasketData::TrustNEntries((n, buf)) => Ok(BranchChunks::IrregularSized((
                             n,
                             extract_projected_leaf_entries(&buf, n, None, proj),
@@ -64,18 +67,21 @@ impl TBranch {
         }
 
         if self.leaves.len() > 1 {
+            let mut raw_buf = Vec::new();
             let on_disk = izip!(&self.basket_seek, &self.basket_bytes)
                 .filter(|(_start, len)| **len > 0)
-                .map(|(start, len)| -> crate::Result<BranchChunks> {
-                    let mut reader = self.reader.as_ref().cloned().ok_or_else(|| {
+                .map(move |(start, len)| -> crate::Result<BranchChunks> {
+                    let reader = self.reader.as_ref().ok_or_else(|| {
                         crate::error::Error::Format(
                             "TBranch: no file reader to read on-disk basket".to_string(),
                         )
                     })?;
-                    let buf = reader.read_at(*start as u64, *len as u64)?;
-                    let mut r = RBuffer::new(&buf, 0);
-                    let b = r.read_object_into::<Basket>()?;
-                    match b.raw_data(&mut reader)? {
+                    reader.read_at_into(*start as u64, *len as usize, &mut raw_buf)?;
+                    let b = {
+                        let mut r = RBuffer::new(&raw_buf, 0);
+                        r.read_object_into::<Basket>()?
+                    };
+                    match b.raw_data_from_raw_buf(&mut raw_buf)? {
                         BasketData::TrustNEntries((n, buf)) => {
                             Ok(BranchChunks::RegularSized((n, 1, buf)))
                         }
@@ -212,19 +218,22 @@ impl TBranch {
             None
         };
 
+        let mut raw_buf = Vec::new();
         let ret = izip!(&self.basket_seek, &self.basket_bytes, size_leaves, leaves)
             .filter(|(_start, len, _chunk_size, _leave)| **len > 0)
             .map(
-                |(start, len, mut chunk_size, leave)| -> crate::Result<BranchChunks> {
-                    let mut reader = self.reader.as_ref().cloned().ok_or_else(|| {
+                move |(start, len, mut chunk_size, leave)| -> crate::Result<BranchChunks> {
+                    let reader = self.reader.as_ref().ok_or_else(|| {
                         crate::error::Error::Format(format!(
                             "TBranch({}): no file reader to read on-disk basket",
                             self.name()
                         ))
                     })?;
-                    let buf = reader.read_at(*start as u64, *len as u64)?;
-                    let mut r = RBuffer::new(&buf, 0);
-                    let b = r.read_object_into::<Basket>()?;
+                    reader.read_at_into(*start as u64, *len as usize, &mut raw_buf)?;
+                    let b = {
+                        let mut r = RBuffer::new(&raw_buf, 0);
+                        r.read_object_into::<Basket>()?
+                    };
 
                     trace!(
                         "chunk_size = {}, b.entry_size() = {}",
@@ -240,7 +249,7 @@ impl TBranch {
                         _ => {}
                     }
 
-                    match b.raw_data(&mut reader)? {
+                    match b.raw_data_from_raw_buf(&mut raw_buf)? {
                         BasketData::TrustNEntries((n, buf)) => {
                             trace!("send ({n},{chunk_size},{:?})", buf);
                             Ok(BranchChunks::RegularSized((n, chunk_size, buf)))
