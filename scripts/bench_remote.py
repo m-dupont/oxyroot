@@ -196,8 +196,7 @@ def build_remote_bench_script(
         lines.extend(
             [
                 f"git fetch origin {q_branch}",
-                f"git checkout --detach {q_sha}",
-                f"git reset --hard {q_sha}",
+                f"git checkout --force --detach {q_sha}",
                 "git clean -fd",
             ]
         )

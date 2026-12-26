@@ -82,8 +82,8 @@ class BenchRemoteTests(unittest.TestCase):
         self.assertIn('. "$HOME/.cargo/env"', script)
         self.assertIn("/proc/loadavg", script)
         self.assertIn("git fetch origin _bench", script)
-        self.assertIn("git checkout --detach dfc53d1abcdef", script)
-        self.assertIn("git reset --hard dfc53d1abcdef", script)
+        self.assertIn("git checkout --force --detach dfc53d1abcdef", script)
+        self.assertIn("git clean -fd", script)
         self.assertIn('export CARGO_TARGET_DIR="$TARGET_DIR"', script)
         self.assertIn('rm -rf "$TARGET_DIR/criterion"', script)
         self.assertIn(
