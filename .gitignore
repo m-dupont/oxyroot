@@ -6,3 +6,5 @@ cmake-build-debug*
 .idea/
 /docs/book/
 *~
+/.env
+__pycache__/

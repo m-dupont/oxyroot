@@ -149,7 +149,7 @@ fn setup_parallel() -> TempRootFile {
 fn read_criterion_config() -> Criterion {
     Criterion::default()
         .warm_up_time(Duration::from_secs(1))
-        .measurement_time(Duration::from_secs(3))
+        .measurement_time(Duration::from_secs(6))
         .sample_size(50)
 }
 
@@ -162,6 +162,18 @@ fn bench_read_primitives(c: &mut Criterion) {
 
     let mut file = RootFile::open(temp.path()).expect("open primitives fixture");
     let tree = file.get_tree("bench").expect("get primitives tree");
+
+    // Pre-warm page cache and reader state before the first timed benchmark
+    // so `open_f64` does not absorb one-time setup variance right after fixture creation.
+    {
+        let warmup_branch = tree.branch("v_f64").expect("warmup branch v_f64");
+        let warmup_sum = warmup_branch
+            .as_iter::<f64>()
+            .expect("warmup iter f64")
+            .map(|v| v.expect("warmup value"))
+            .fold(0.0f64, |acc, v| acc + black_box(v));
+        black_box(warmup_sum);
+    }
 
     group.bench_function("open_f64", |b| {
         b.iter(|| {

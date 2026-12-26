@@ -162,6 +162,39 @@ cargo run -p oxyroot --all-features --example histograms_th1d
 oxyroot = { version = "0.1", features = ["derive", "zlib-ng"] }
 ```
 
+## Benchmarks
+
+`oxyroot` includes Criterion benchmarks (`oxyroot/benches/read.rs` and `write.rs`) plus two stdlib-only Python helpers (`scripts/bench_track.py` and `scripts/bench_remote.py`):
+
+### Local runs
+
+```bash
+cargo bench -p oxyroot --all-features           # full Criterion suite
+just bench-quick read_primitives                # fast iteration (0.2s/0.5s/10 samples)
+just bench-local                                # full local suite via just
+```
+
+### Tracking & reports
+
+```bash
+python3 scripts/bench_track.py record --label my-run
+just bench-list                                 # list snapshots in benches/history/<host>.jsonl
+just bench-report -2 -1                         # compare the two latest snapshots
+```
+
+### Remote host runs (SSH)
+
+To run reproducible benchmarks on a dedicated remote Linux machine without committing host-specific details:
+
+```bash
+cp .env.example .env                            # edit OXYROOT_BENCH_SSH (gitignored)
+just bench-remote "opt-label"                   # clean run via refs/heads/_bench -> records JSONL
+just bench-wip read_primitives/open_f64         # rsync WIP tree (does not modify history)
+just bench-ab master read_primitives 2          # alternating A/B comparison (median of rounds)
+```
+
+Settings in `.env` (`OXYROOT_BENCH_SSH`, `OXYROOT_BENCH_HOST`, `OXYROOT_BENCH_GIT_REMOTE`, `OXYROOT_BENCH_REPO_URL`, `OXYROOT_BENCH_DIR`, `OXYROOT_BENCH_CORES`) can also be overridden via environment variables or CLI flags (`CLI > env > .env`).
+
 ## See also
 
 - [`root-io`](https://crates.io/crates/root-io)
