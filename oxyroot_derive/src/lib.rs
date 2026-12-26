@@ -16,10 +16,7 @@ use read_from_tree::{
     write_next_for_readtotree_sliced, write_struct_for_readtotree,
     write_struct_for_readtotree_sliced,
 };
-use write_to_tree::{
-    write_match_it_none_for_write_to_tree, write_match_it_some_for_write_to_tree,
-    write_new_branch_for_write_to_tree, write_send_recv_for_write_to_tree,
-};
+use write_to_tree::{write_register_fields_for_write_to_tree, write_row_fields_for_write_to_tree};
 
 #[derive(FromDeriveInput, Debug)]
 #[darling(attributes(oxyroot))]
@@ -418,13 +415,11 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
     let generics = add_trait_bounds(input.generics);
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    let send_recv = write_send_recv_for_write_to_tree(&input.data);
-    let match_it_some = write_match_it_some_for_write_to_tree(&input.data);
-    let match_it_none = write_match_it_none_for_write_to_tree(&input.data);
-    let new_branch = write_new_branch_for_write_to_tree(&input.data);
+    let register_fields = write_register_fields_for_write_to_tree(&input.data);
+    let write_fields = write_row_fields_for_write_to_tree(&input.data);
 
     let expanded = quote!(
-        impl #impl_generics  #ty_generics #where_clause oxyroot::WriteToTree for #name{
+        impl #impl_generics  #ty_generics #where_clause oxyroot::WriteToTree for #name {
             fn to_branch_tree<'a>(
                 it: impl IntoIterator<Item = #name, IntoIter: 'a>,
                 tree: &mut oxyroot::WriterTree<'a>,
@@ -433,84 +428,55 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
             where
                 Self: Sized + 'a,
             {
+                let mut layout = Vec::new();
+                <Self as oxyroot::WriteToTree>::register_row_branches(
+                    tree,
+                    branch_name,
+                    &mut layout,
+                )?;
                 let mut it = it.into_iter();
-
-                use std::cell::RefCell;
-                use std::rc::Rc;
-
-                struct Channel<T> {
-                    current: Rc<RefCell<Option<T>>>,
-                }
-
-                struct Sender<T> {
-                    channel: Channel<T>,
-                }
-
-                impl<T> Sender<T> {
-                    fn send(&self, value: Option<T>) {
-                        let mut current = self.channel.current.borrow_mut();
-                        *current = value;
+                tree.add_row_writer(move |ctx| {
+                    for row in &mut it {
+                        let mut cursor = 0usize;
+                        <Self as oxyroot::WriteToTree>::write_row(
+                            &row,
+                            &layout,
+                            &mut cursor,
+                            ctx,
+                        )?;
+                        ctx.record_entry();
                     }
-                }
-
-                struct Receiver<T> {
-                    channel: Channel<T>,
-                }
-
-                pub fn make_channel<T>() -> (Sender<T>, Receiver<T>) {
-                    let current = Rc::new(RefCell::new(None));
-                    let channel = Channel {
-                        current: current.clone(),
-                    };
-
-                    let sender = Sender { channel };
-                    let receiver = Receiver {
-                        channel: Channel {
-                            current: current.clone(),
-                        },
-                    };
-                    (sender, receiver)
-                }
-
-                impl<T> Iterator for Receiver<T> {
-                    type Item = T;
-
-                    fn next(&mut self) -> Option<Self::Item> {
-                        let mut current = self.channel.current.borrow_mut();
-                        current.take()
-                    }
-                }
-
-                #send_recv
-
-                let func = move |s: oxyroot::StateCallBack| {
-
-
-                    match s {
-                        oxyroot::StateCallBack::Before => {
-                            match it.next() {
-                                None => {
-                                    #match_it_none
-                                }
-                                Some(struct_instance) => {
-                                    #match_it_some
-                                }
-                            };
-                        }
-                        oxyroot::StateCallBack::Branch(_) => {}
-                        oxyroot::StateCallBack::After => {}
-                    }
-                };
-
-                #new_branch
-                tree.add_callback(Box::new(func));
-
+                    Ok(())
+                });
                 Ok(())
-
             }
 
-        }
+            fn register_row_branches<'a>(
+                tree: &mut oxyroot::WriterTree<'a>,
+                _branch_name: Option<&str>,
+                layout: &mut Vec<usize>,
+            ) -> oxyroot::Result<()>
+            where
+                Self: Sized + 'a,
+            {
+                #register_fields
+                Ok(())
+            }
 
+            #[inline]
+            fn write_row<'a>(
+                &self,
+                layout: &[usize],
+                cursor: &mut usize,
+                ctx: &mut oxyroot::rtree::RowWriteCtx<'a, '_, '_>,
+            ) -> oxyroot::Result<()>
+            where
+                Self: Sized + 'a,
+            {
+                #write_fields
+                Ok(())
+            }
+        }
     );
 
     expanded.into()

@@ -90,6 +90,38 @@ pub trait WriteToTree {
     ) -> crate::Result<()>
     where
         Self: Sized + 'a;
+
+    /// Pre-register the column branches used for direct row-mode writing
+    /// (bypassing `Rc<RefCell>` channels and `StateCallBack` dispatch).
+    #[doc(hidden)]
+    fn register_row_branches<'a>(
+        _tree: &mut crate::WriterTree<'a>,
+        _branch_name: Option<&str>,
+        _layout: &mut Vec<usize>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        Err(crate::Error::Format(
+            "WriteToTree type does not implement row-mode branch registration".to_string(),
+        ))
+    }
+
+    /// Push a single value directly into the pre-registered branch indices.
+    #[doc(hidden)]
+    fn write_row<'a>(
+        &self,
+        _layout: &[usize],
+        _cursor: &mut usize,
+        _ctx: &mut crate::rtree::tree::writer::RowWriteCtx<'a, '_, '_>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        Err(crate::Error::Format(
+            "WriteToTree type does not implement row-mode writing".to_string(),
+        ))
+    }
 }
 
 impl<'a, T> ReadFromTree<'a> for T
@@ -183,5 +215,39 @@ where
         };
         tree.new_branch(branch_name, it);
         Ok(())
+    }
+
+    fn register_row_branches<'a>(
+        tree: &mut crate::WriterTree<'a>,
+        branch_name: Option<&str>,
+        layout: &mut Vec<usize>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        let Some(branch_name) = branch_name else {
+            return Err(crate::Error::InvalidName(
+                "WriteToTree::register_row_branches requires a branch name".to_string(),
+            ));
+        };
+        layout.push(tree.add_push_branch::<T>(branch_name));
+        Ok(())
+    }
+
+    #[inline]
+    fn write_row<'a>(
+        &self,
+        layout: &[usize],
+        cursor: &mut usize,
+        ctx: &mut crate::rtree::tree::writer::RowWriteCtx<'a, '_, '_>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        let idx = layout.get(*cursor).copied().ok_or_else(|| {
+            crate::Error::Format("WriteToTree row layout cursor out of bounds".to_string())
+        })?;
+        *cursor += 1;
+        ctx.push_item(idx, self)
     }
 }

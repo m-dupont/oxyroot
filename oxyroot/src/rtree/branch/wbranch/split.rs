@@ -131,6 +131,22 @@ impl<'a> WBranchOrSplit<'a> {
         }
     }
 
+    /// Push one already-available item directly into this branch (unsplit or
+    /// split), bypassing pull iterators and callbacks.
+    #[inline]
+    pub(crate) fn push_item<U: Marshaler>(
+        &mut self,
+        item: &U,
+        tree_name: &str,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32> {
+        match self {
+            WBranchOrSplit::Unsplit(wb) => wb.push_item(item, tree_name, file, seek_pdir),
+            WBranchOrSplit::Split(ws) => ws.push_item(item, file, seek_pdir),
+        }
+    }
+
     /// Flush the current basket(s) at tree close.
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         match self {
@@ -334,6 +350,28 @@ impl<'a> WSplitBranch<'a> {
         self.children = children;
 
         ret
+    }
+
+    /// Push one already-available struct item into every child branch basket.
+    pub(crate) fn push_item<U: Marshaler>(
+        &mut self,
+        item: &U,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32> {
+        self.seek_pdir = seek_pdir;
+        let mut children = std::mem::take(&mut self.children);
+        let mut total = 0i32;
+        let res = (|| {
+            for (idx, child) in children.iter_mut().enumerate() {
+                total += write_split_child(idx, child, item, &[], self, file, seek_pdir)?;
+            }
+            Ok(total)
+        })();
+        let entries = children.first().map(|c| c.entries()).unwrap_or(0);
+        self.branch.tbranch_mut().entries = entries;
+        self.children = children;
+        res
     }
 
     /// Flush every child branch's current basket (called at tree close).

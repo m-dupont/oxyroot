@@ -2,7 +2,6 @@ use crate::rbytes::rbuffer::RBuffer;
 use crate::rbytes::{Error, Unmarshaler, ensure_maximum_supported_version};
 use crate::riofs::file::RootFileReader;
 use crate::root::traits::Named;
-use crate::rtree::tree::WriterTree;
 use crate::rtree::tree::tio_features::TioFeatures;
 use crate::rtypes::FactoryItemRead;
 use crate::{Branch, Object, RootFile, factory_fn_register_impl, rvers};
@@ -61,19 +60,19 @@ pub(crate) enum BasketData {
 }
 
 impl Basket {
-    pub(crate) fn new_from_branch(
+    pub(crate) fn new_from_branch_name(
         b: &Branch,
         cycle: i16,
         buf_size: i32,
         offset_len: i32,
-        tree: &WriterTree<'_>,
+        tree_name: &str,
         f: &RootFile,
         seek_pdir: i64,
     ) -> Self {
         let mut basket = Basket {
             key: crate::riofs::Key::new_key_for_basket_internal(
                 b.name().to_string(),
-                tree.name().to_string(),
+                tree_name.to_string(),
                 "TBasket".to_string(),
                 cycle,
                 f,
@@ -100,7 +99,6 @@ impl Basket {
             ";Basket.new_from_branch.basket.offsets:{:?}",
             basket.offsets
         );
-        trace!(";Basket.new_from_branch.tree.title:{:?}", tree.title());
         basket
     }
 

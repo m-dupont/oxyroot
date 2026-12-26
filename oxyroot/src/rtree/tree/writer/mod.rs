@@ -28,9 +28,47 @@ file.close().expect("Can not close file");
 ```
  */
 
+/// Context passed to row-mode writers registered by `#[derive(WriteToTree)]`,
+/// allowing each field to be written directly into its pre-registered branch
+/// without `Rc<RefCell>` channels or `StateCallBack` dispatch.
+#[doc(hidden)]
+pub struct RowWriteCtx<'a, 'b, 'f> {
+    tree_name: &'b str,
+    branches: &'b mut [WBranchOrSplit<'a>],
+    file: &'f mut RootFile,
+    seek_pdir: i64,
+    tot_bytes: i64,
+    entries: i64,
+}
+
+impl<'a, 'b, 'f> RowWriteCtx<'a, 'b, 'f> {
+    /// Push a single field value into the branch at `branch_idx`.
+    #[inline]
+    pub fn push_item<T: Marshaler>(&mut self, branch_idx: usize, item: &T) -> crate::Result<()> {
+        let branch = self.branches.get_mut(branch_idx).ok_or_else(|| {
+            crate::Error::Format(format!(
+                "row writer branch index {branch_idx} out of bounds"
+            ))
+        })?;
+        let nbytes = branch.push_item(item, self.tree_name, self.file, self.seek_pdir)?;
+        self.tot_bytes += nbytes as i64;
+        Ok(())
+    }
+
+    /// Account for one completed row written by this row writer.
+    #[inline]
+    pub fn record_entry(&mut self) {
+        self.entries += 1;
+    }
+}
+
+type RowWriterFn<'a> = Box<dyn FnMut(&mut RowWriteCtx<'a, '_, '_>) -> crate::Result<()> + 'a>;
+
 pub struct WriterTree<'a> {
     pub(in crate::rtree) tree: Tree<WBranchOrSplit<'a>>,
     callbacks: Vec<Box<dyn FnMut(StateCallBack) + 'a>>,
+    row_writers: Vec<RowWriterFn<'a>>,
+    row_branch_indices: Vec<usize>,
     /// Default basket size (in bytes) assigned to newly created branches.
     basket_size: i32,
 }
@@ -99,6 +137,8 @@ impl<'a> WriterTree<'a> {
                 ..Default::default()
             },
             callbacks: Vec::new(),
+            row_writers: Vec::new(),
+            row_branch_indices: Vec::new(),
             basket_size: DEFAULT_BASKET_SIZE,
         }
     }
@@ -114,6 +154,42 @@ impl<'a> WriterTree<'a> {
         F: FnMut(StateCallBack) + 'a,
     {
         self.callbacks.push(f);
+    }
+
+    /// Register a branch driven directly through [`RowWriteCtx::push_item`]
+    /// (no iterator, no `Rc<RefCell>`, no `StateCallBack`).
+    #[doc(hidden)]
+    pub fn add_push_branch<T>(&mut self, name: &str) -> usize
+    where
+        T: Marshaler + 'a,
+    {
+        let idx = self.tree.branches.len();
+        if let Ok(mut prepared) =
+            WSplitBranch::prepare_split_branch::<T>(name, self, DEFAULT_SPLIT_LEVEL)
+        {
+            let mut streamers = prepared.take_streamers();
+            self.register_split_streamers(std::mem::take(&mut streamers));
+            let wsplit = WSplitBranch::from_prepared(prepared, std::iter::empty::<T>());
+            self.tree
+                .branches
+                .push(WBranchOrSplit::Split(Box::new(wsplit)));
+        } else {
+            let wbranchwb = WBranch::new_push::<T>(name, self);
+            self.tree
+                .branches
+                .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
+        }
+        self.row_branch_indices.push(idx);
+        idx
+    }
+
+    /// Register a row-mode writer executed during [`WriterTree::write`].
+    #[doc(hidden)]
+    pub fn add_row_writer<F>(&mut self, f: F)
+    where
+        F: FnMut(&mut RowWriteCtx<'a, '_, '_>) -> crate::Result<()> + 'a,
+    {
+        self.row_writers.push(Box::new(f));
     }
 
     pub(crate) fn add_streamer(&mut self, si: StreamerInfo) {
@@ -435,7 +511,36 @@ impl<'a> WriterTree<'a> {
             .map(|_b| false)
             .collect::<Vec<_>>();
         let mut branches = std::mem::take(&mut self.tree.branches);
-        if self.callbacks.is_empty() {
+        let mut row_entries = 0i64;
+        if !self.row_writers.is_empty() {
+            let tree_name = self.tree.named.name().to_string();
+            let mut row_writers = std::mem::take(&mut self.row_writers);
+            let mut tot_bytes = 0i64;
+            for rw in row_writers.iter_mut() {
+                let mut ctx = RowWriteCtx {
+                    tree_name: &tree_name,
+                    branches: &mut branches,
+                    file,
+                    seek_pdir,
+                    tot_bytes: 0,
+                    entries: 0,
+                };
+                rw(&mut ctx)?;
+                tot_bytes += ctx.tot_bytes;
+                row_entries = row_entries.max(ctx.entries);
+            }
+            self.tree.tot_bytes += tot_bytes;
+            self.row_writers = row_writers;
+        }
+        for &idx in &self.row_branch_indices {
+            if let Some(done) = branchs_done.get_mut(idx) {
+                *done = true;
+            }
+        }
+        let mut iter_entries = 0i64;
+        if branchs_done.iter().all(|d| *d) {
+            // All branches were populated by row writers (no pull iterators left).
+        } else if self.callbacks.is_empty() {
             // Batched write path (no registered callback): every branch
             // fills up to `BATCH_ENTRIES` entries per round through
             // `WBranchOrSplit::write_batch` — ONE virtual dispatch per
@@ -490,7 +595,7 @@ impl<'a> WriterTree<'a> {
                     ));
                 }
             }
-            self.tree.entries += branch_totals.iter().max().copied().unwrap_or(0);
+            iter_entries = branch_totals.iter().max().copied().unwrap_or(0);
         } else {
             // Per-entry round-robin path: callbacks are documented as
             // called once per entry (`StateCallBack::Before` / `Branch`),
@@ -503,6 +608,9 @@ impl<'a> WriterTree<'a> {
                     f(StateCallBack::Before);
                 }
                 for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
+                    if *d {
+                        continue;
+                    }
                     // The callback branch name is only consumed by registered
                     // callbacks: build it (a per-entry heap allocation) ONLY when
                     // at least one callback is registered, so the hot write path
@@ -531,9 +639,10 @@ impl<'a> WriterTree<'a> {
                 if branchs_done.iter().all(|d| *d) {
                     break;
                 }
-                self.tree.entries += 1;
+                iter_entries += 1;
             }
         }
+        self.tree.entries += row_entries.max(iter_entries);
         self.tree.branches = branches;
 
         trace!(";WriterTree.write_all.entries:{:?}", self.tree.entries);

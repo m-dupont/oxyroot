@@ -8,4 +8,5 @@ pub(crate) mod tree;
 pub(crate) mod wbasket;
 
 pub use branch::Branch;
+pub use tree::RowWriteCtx;
 pub use tree::StateCallBack;

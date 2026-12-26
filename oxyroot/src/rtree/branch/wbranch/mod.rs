@@ -309,6 +309,15 @@ impl<'a> WBranch<'a> {
         Self::new_with_basket_size(name, it, tree, tree.basket_size())
     }
 
+    /// Create a branch driven directly through [`push_item`](Self::push_item)
+    /// rather than a pull iterator (zero `Rc<RefCell>`, zero `StateCallBack`).
+    pub(crate) fn new_push<U>(name: &str, tree: &mut WriterTree<'a>) -> Self
+    where
+        U: Marshaler + 'a,
+    {
+        Self::new_with_basket_size::<U>(name, std::iter::empty(), tree, tree.basket_size())
+    }
+
     /// Create a branch with an explicit basket size (in bytes), overriding the
     /// tree's default basket size for this branch only. Values below ROOT
     /// 6.32.24's minimum ([`MIN_BASKET_SIZE`](crate::rtree::branch::tbranch::MIN_BASKET_SIZE))
@@ -514,6 +523,92 @@ impl<'a> WBranch<'a> {
             None => None,
         };
         Ok(ret)
+    }
+
+    /// Push a single already-available item directly into this branch's
+    /// current basket without going through a pull iterator or callback,
+    /// flushing the basket to `file` when the ROOT threshold is crossed.
+    #[inline]
+    pub(crate) fn push_item<U: Marshaler>(
+        &mut self,
+        item: &U,
+        tree_name: &str,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<i32> {
+        if self.init_error.is_some() || self.basket.is_none() {
+            self.prepare_push_basket(tree_name, file, seek_pdir)?;
+        }
+        let tbranch = self.branch.tbranch_mut();
+        let leaf = tbranch.leaves.first_mut().ok_or_else(|| {
+            crate::riofs::Error::Format("WBranch::push_item expects exactly one leaf".into())
+        })?;
+        let basket = self
+            .basket
+            .as_mut()
+            .ok_or_else(|| crate::riofs::Error::Format("wbranch basket not initialized".into()))?;
+        let n = if leaf.is_direct_primitive_write() {
+            let n = basket.wbuf.write_object(item)? as i32;
+            basket.basket.nev_buf += 1;
+            n
+        } else {
+            let sz_old = basket.wbuf.len();
+            let n = leaf.write_to_buffer(&mut basket.wbuf, item)? as i32;
+            basket.update(sz_old as i64)?;
+            n
+        };
+        tbranch.entries += 1;
+        tbranch.entry_number += 1;
+        if n > basket.basket.nev_size {
+            basket.basket.nev_size = n;
+        }
+        let sz_new = basket.wbuf.len();
+        let basket_size = tbranch.basket_size as usize;
+        if sz_new + n as usize >= basket_size {
+            self.flush_and_roll_push_basket(tree_name, file, seek_pdir, basket_size)?;
+        }
+        Ok(n)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prepare_push_basket(
+        &mut self,
+        tree_name: &str,
+        file: &mut RootFile,
+        seek_pdir: i64,
+    ) -> crate::riofs::Result<()> {
+        if let Some(err) = self.init_error.take() {
+            return Err(err);
+        }
+        if self.branch.tbranch().leaves.len() != 1 {
+            return Err(crate::riofs::Error::Format(
+                "WBranch::push_item expects exactly one leaf".into(),
+            ));
+        }
+        if self.basket.is_none() {
+            let mut basket = self.create_new_basket_for_tree_name(tree_name, file, seek_pdir);
+            let reserve = (self.branch.tbranch().basket_size as usize).saturating_add(64);
+            basket.wbuf.reserve(reserve);
+            self.basket = Some(basket);
+        }
+        Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn flush_and_roll_push_basket(
+        &mut self,
+        tree_name: &str,
+        file: &mut RootFile,
+        seek_pdir: i64,
+        basket_size: usize,
+    ) -> crate::riofs::Result<()> {
+        self.flush(file)?;
+        let mut basket = self.create_new_basket_for_tree_name(tree_name, file, seek_pdir);
+        basket.wbuf.reserve(basket_size.saturating_add(64));
+        self.basket = Some(basket);
+        Ok(())
     }
 
     /// Batched counterpart of [`write`](#method.write): pull up to
@@ -940,6 +1035,15 @@ impl<'a> WBranch<'a> {
         f: &RootFile,
         seek_pdir: i64,
     ) -> WBasket {
+        self.create_new_basket_for_tree_name(tree.name(), f, seek_pdir)
+    }
+
+    fn create_new_basket_for_tree_name(
+        &mut self,
+        tree_name: &str,
+        f: &RootFile,
+        seek_pdir: i64,
+    ) -> WBasket {
         trace!(";WBranch.create_new_basket.call:{:?}", true);
         trace!(
             ";WBranch.create_new_basket.b.write_basket:{:?}",
@@ -948,12 +1052,12 @@ impl<'a> WBranch<'a> {
         let cycle = self.branch.tbranch_mut().write_basket as i16 + 1;
         let basket_size = self.branch.tbranch_mut().basket_size;
         let offset_len = self.branch.tbranch_mut().entry_offset_len;
-        let basket = Basket::new_from_branch(
+        let basket = Basket::new_from_branch_name(
             &self.branch,
             cycle,
             basket_size,
             offset_len,
-            tree,
+            tree_name,
             f,
             seek_pdir,
         );
