@@ -63,7 +63,6 @@ pub struct TDirectoryFile {
 impl Default for TDirectoryFile {
     fn default() -> Self {
         TDirectoryFile {
-            // FIXME: use now time
             ctime: utils::now(),
             mtime: utils::now(),
             n_bytes_keys: 0,
@@ -553,7 +552,7 @@ impl Marshaler for TDirectoryFile {
         trace!(";TDirectoryFile.marshal.seek_parent:{:?}", self.seek_parent);
         trace!(";TDirectoryFile.marshal.seek_keys:{:?}", self.seek_keys);
 
-        // TODO: marshal uuid version
+        // Write the ROOT TUUID class version.
         w.write_i16(rvers::UUID)?;
 
         w.write_array_u8(self.dir._uuid.as_ref())?;

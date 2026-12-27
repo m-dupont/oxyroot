@@ -144,7 +144,7 @@ impl RootFile {
             w.write_i32(self.header.n_bytes_info)?;
         }
 
-        // TODO: marshal uuid version
+        // Write the ROOT TUUID class version.
         w.write_i16(rvers::UUID)?;
         w.write_array_u8(self.header.uuid.as_ref())?;
 
@@ -154,8 +154,6 @@ impl RootFile {
         let buf = w.buffer();
         trace!(";RootFile.write_header.buf.len:{:?}", buf.len());
         self.write_at(&buf, 0)?;
-
-        //
 
         Ok(())
     }
