@@ -1,0 +1,24 @@
+[package]
+name = "oxyroot-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+oxyroot = { path = "../oxyroot" }
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+doc = false
+
+[[bin]]
+name = "open_and_iterate"
+path = "fuzz_targets/open_and_iterate.rs"
+doc = false
