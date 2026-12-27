@@ -804,11 +804,14 @@ fn write_single_scalar(path: &std::path::Path, compression: crate::Compression, 
 
 #[test]
 fn batched_single_branch_file_parity_across_compression() {
-    for (name, compression) in [
-        ("none", crate::Compression::None),
-        ("lz4", crate::Compression::Lz4(4)),
-        ("zstd", crate::Compression::Zstd(5)),
-    ] {
+    let mut cases = vec![("none", crate::Compression::None)];
+    if cfg!(feature = "lz4") {
+        cases.push(("lz4", crate::Compression::Lz4(4)));
+    }
+    if cfg!(feature = "zstd") {
+        cases.push(("zstd", crate::Compression::Zstd(5)));
+    }
+    for (name, compression) in cases {
         let output = TestRootFile::new(&format!("single_parity_{name}"));
         write_single_scalar(output.path(), compression, false);
         let batched_snapshot = snapshot_tree(output.path());
