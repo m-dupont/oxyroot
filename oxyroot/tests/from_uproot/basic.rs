@@ -199,6 +199,7 @@ fn open_tree_with_struct_p3() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn open_tree_with_vector_parse() -> Result<()> {
     let s = "examples/from_uproot/data/tree_with_jagged_array.root";
@@ -256,6 +257,7 @@ fn open_tree_with_vector_parse() -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn open_tree_with_vector_into() -> Result<()> {
     let s = "examples/from_uproot/data/tree_with_jagged_array.root";

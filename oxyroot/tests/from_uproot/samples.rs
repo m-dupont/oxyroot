@@ -2,12 +2,19 @@ use anyhow::Result;
 use oxyroot::{RBuffer, RootFile, SizedSlice, Slice, Unmarshaler};
 use std::path::Path;
 
-const SAMPLE_PATH: [&str; 4] = [
-    "tests_data/from_uproot/sample-6.10.05-uncompressed.root",
-    "tests_data/from_uproot/sample-6.10.05-zlib.root",
-    "tests_data/from_uproot/sample-6.10.05-lzma.root",
-    "tests_data/from_uproot/sample-6.10.05-lz4.root",
-];
+fn sample_paths() -> Vec<&'static str> {
+    let mut paths = vec![
+        "tests_data/from_uproot/sample-6.10.05-uncompressed.root",
+        "tests_data/from_uproot/sample-6.10.05-zlib.root",
+    ];
+    if cfg!(feature = "lzma") {
+        paths.push("tests_data/from_uproot/sample-6.10.05-lzma.root");
+    }
+    if cfg!(feature = "lz4") {
+        paths.push("tests_data/from_uproot/sample-6.10.05-lz4.root");
+    }
+    paths
+}
 
 fn open_sample_n_impl<P>(path: P) -> Result<()>
 where
@@ -30,7 +37,7 @@ where
 
 #[test]
 fn open_sample_n() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_n_impl(s)?;
     }
     Ok(())
@@ -66,7 +73,7 @@ where
 
 #[test]
 fn open_sample_b() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_b_impl(s)?;
     }
     Ok(())
@@ -100,7 +107,7 @@ where
 
 #[test]
 fn open_sample_i4() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_i4_impl(s)?;
     }
     Ok(())
@@ -178,7 +185,7 @@ where
 
 #[test]
 fn open_sample_ab() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_ab_impl(s)?;
     }
     Ok(())
@@ -243,7 +250,7 @@ where
 
 #[test]
 fn open_sample_ai4() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_ai4_impl(s)?;
     }
     Ok(())
@@ -311,7 +318,7 @@ where
 
 #[test]
 fn open_sample_ab_sizedslice() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_ab_sizedslice_impl(s)?;
     }
     Ok(())
@@ -379,7 +386,7 @@ where
 
 #[test]
 fn open_sample_ai4_sizedslice() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_ai4_sizedslice_impl(s)?;
     }
     Ok(())
@@ -446,7 +453,7 @@ where
 #[test]
 #[allow(non_snake_case)]
 fn open_sample_Ab() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_Ab_impl(s)?;
     }
     Ok(())
@@ -480,7 +487,7 @@ where
 
 #[test]
 fn open_sample_str() -> Result<()> {
-    for s in SAMPLE_PATH {
+    for s in sample_paths() {
         open_sample_str_impl(s)?;
     }
     Ok(())
