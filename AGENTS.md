@@ -28,6 +28,7 @@
 - **Temporary files:** Tests writing to `/tmp` must clean up any temporary directories they create before finishing.
 - **Documentation:** Whenever adding or changing public APIs, supported ROOT types, compression modes, derive attributes, or CLI behavior, keep documentation synchronized across `readme.md` (support matrices), `oxyroot/src/lib.rs` and item/module rustdoc, `oxyroot/examples/`, and the mdBook user guide in `docs/src/`, and verify with `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features` and `cargo test -p oxyroot --doc --all-features`.
 - **No warning suppression or test weakening:** Do not add `#[allow(...)]` attributes, delete/weaken existing tests, or remove assertions just to make checks pass. Fix root causes or ask before relaxing scope.
+- **Fuzzing & crash regressions:** Every crash, panic, or OOM found by a `cargo-fuzz` target (such as the `Key::load` capacity overflow) must be frozen as a permanent unit regression test in `oxyroot/src/` so it runs under `cargo test` on stable and never regresses.
 - **ROOT test macros (`.C`):** Never emit bare top-level function calls (e.g. `verify();`) outside a function body in generated ROOT `.C` macros. `root -l -b -q <name>.C` automatically invokes `void <name>()`; bare top-level calls are invalid C++ and fail under ROOT 6.28/6.30 Cling ("C++ requires a type specifier for all declarations") even when ROOT 6.32+ tolerates them.
 
 ## Scope Discipline
