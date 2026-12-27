@@ -187,6 +187,58 @@ test_geant4:
     - cargo test -p oxyroot --test 107_geant4_io -- --ignored --nocapture
     - cargo test -p oxyroot --all-features --test 107_geant4_io -- --ignored --nocapture
 
+fuzz_build:
+  stage: build
+  image: rustlang/rust:nightly
+  variables:
+    RUSTUP_TOOLCHAIN: nightly
+  <<: *cargo_cache
+  script:
+    - *install_cmake
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - |
+      if ! command -v cargo-fuzz >/dev/null 2>&1; then
+        cargo install cargo-fuzz --locked
+      fi
+    - cd fuzz && cargo fuzz build
+  allow_failure: true
+
+fuzz_scheduled:
+  stage: test_full
+  image: rustlang/rust:nightly
+  variables:
+    RUSTUP_TOOLCHAIN: nightly
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  cache:
+    key:
+      prefix: fuzz-$CI_JOB_IMAGE
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo/bin/
+      - .cargo/registry/index/
+      - .cargo/registry/cache/
+      - .cargo/git/db/
+      - fuzz/corpus/
+  script:
+    - *install_cmake
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - |
+      if ! command -v cargo-fuzz >/dev/null 2>&1; then
+        cargo install cargo-fuzz --locked
+      fi
+    - cd fuzz
+    - mkdir -p corpus/decompress corpus/rbuffer_unmarshal corpus/open_and_iterate
+    - cp ../oxyroot/examples/from_uproot/data/*.root corpus/open_and_iterate/ 2>/dev/null || true
+    - cargo fuzz run decompress -- -max_total_time=180 -rss_limit_mb=4096
+    - cargo fuzz run rbuffer_unmarshal -- -max_total_time=180 -rss_limit_mb=4096
+    - cargo fuzz run open_and_iterate -- -max_total_time=180 -rss_limit_mb=4096
+  artifacts:
+    when: on_failure
+    paths:
+      - fuzz/artifacts/
+
 pages:
   stage: pages
   image: alpine:latest
