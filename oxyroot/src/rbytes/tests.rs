@@ -16,6 +16,37 @@ fn bool_array_root_code_uses_o() {
     assert_eq!(<[bool; 3] as Marshaler>::root_code(), "[3]/O");
 }
 
+/// Regression test for the `fuzz_rbuffer_unmarshal` crash (`[64, 255, 255, 255, 255, 64]`):
+/// negative or oversized container counts must return `Err(Error::Format)` instead
+/// of panicking with `capacity overflow` or OOM.
+#[test]
+fn container_unmarshal_rejects_negative_and_oversized_lengths() {
+    use std::collections::{HashMap, HashSet};
+
+    for bad_len in [-1i32, i32::MIN, 1_000_000_000i32] {
+        let mut payload = bad_len.to_be_bytes().to_vec();
+        payload.push(0x40);
+
+        let mut r = RBuffer::new(&payload, 0);
+        assert!(matches!(
+            r.read_object_into::<Vec<Vec<i32>>>(),
+            Err(crate::rbytes::Error::Format(_))
+        ));
+
+        let mut r = RBuffer::new(&payload, 0);
+        assert!(matches!(
+            r.read_object_into::<HashSet<i32>>(),
+            Err(crate::rbytes::Error::Format(_))
+        ));
+
+        let mut r = RBuffer::new(&payload, 0);
+        assert!(matches!(
+            r.read_object_into::<HashMap<String, i32>>(),
+            Err(crate::rbytes::Error::Format(_))
+        ));
+    }
+}
+
 #[test]
 fn manual_marshaler_defaults_are_non_panicking() {
     struct ManualOnly(i32);

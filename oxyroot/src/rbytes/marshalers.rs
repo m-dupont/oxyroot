@@ -1,7 +1,8 @@
 // Concrete `Marshaler` / `Unmarshaler` implementations (pure code motion).
 
 use super::{
-    Marshaler, MarshallerKind, MarshallerKindStd, Result, Unmarshaler, UnmarshalerInto, WBuffer,
+    Error, Marshaler, MarshallerKind, MarshallerKindStd, Result, Unmarshaler, UnmarshalerInto,
+    WBuffer,
 };
 use crate::rbytes::rbuffer::RBuffer;
 use paste::paste;
@@ -210,15 +211,32 @@ impl Marshaler for String {
     }
 }
 
+/// Validate a container element count against remaining buffer bytes so
+/// negative or impossibly large wire lengths return `Err(Error::Format)`
+/// instead of panicking with `capacity overflow` / OOM.
+fn checked_container_size(size: i32, r: &RBuffer) -> Result<usize> {
+    let count = usize::try_from(size)
+        .map_err(|_| Error::Format(format!("negative container length: {size}")))?;
+    let remaining = usize::try_from(r.len().max(0)).unwrap_or(usize::MAX);
+    if count > remaining {
+        return Err(Error::Format(format!(
+            "container length {count} exceeds remaining buffer bytes ({remaining})"
+        )));
+    }
+    Ok(count)
+}
+
 impl<T> Unmarshaler for Vec<T>
 where
     T: UnmarshalerInto<Item = T>,
 {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {
         r.do_skip_header()?;
-        let size = r.read_i32()?;
+        let size = checked_container_size(r.read_i32()?, r)?;
 
-        self.reserve(size as usize);
+        self.try_reserve(size).map_err(|e| {
+            Error::Format(format!("Vec allocation failed for {size} elements: {e}"))
+        })?;
         r.set_skip_header(None);
 
         for _ in 0..size {
@@ -283,8 +301,12 @@ where
 {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {
         r.do_skip_header()?;
-        let size = r.read_i32()?;
-        self.reserve(size as usize);
+        let size = checked_container_size(r.read_i32()?, r)?;
+        self.try_reserve(size).map_err(|e| {
+            Error::Format(format!(
+                "HashSet allocation failed for {size} elements: {e}"
+            ))
+        })?;
         r.set_skip_header(None);
         for _ in 0..size {
             let a = r.read_object_into::<T>()?;
@@ -309,9 +331,19 @@ where
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {
         r.do_skip_header()?;
 
-        let size = r.read_i32()?;
-        let mut keys = Vec::with_capacity(size as usize);
-        let mut values = Vec::with_capacity(size as usize);
+        let size = checked_container_size(r.read_i32()?, r)?;
+        let mut keys = Vec::new();
+        keys.try_reserve_exact(size).map_err(|e| {
+            Error::Format(format!(
+                "HashMap keys allocation failed for {size} elements: {e}"
+            ))
+        })?;
+        let mut values = Vec::new();
+        values.try_reserve_exact(size).map_err(|e| {
+            Error::Format(format!(
+                "HashMap values allocation failed for {size} elements: {e}"
+            ))
+        })?;
 
         r.set_skip_header(Some(6));
 
@@ -329,7 +361,11 @@ where
             values.push(v);
         }
 
-        self.reserve(size as usize);
+        self.try_reserve(size).map_err(|e| {
+            Error::Format(format!(
+                "HashMap allocation failed for {size} elements: {e}"
+            ))
+        })?;
 
         keys.into_iter().zip(values).for_each(|(k, v)| {
             self.insert(k, v);
