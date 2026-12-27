@@ -1,5 +1,6 @@
+use darling::util::SpannedValue;
 use darling::{FromDeriveInput, FromField, ast};
-use proc_macro2::Ident;
+use proc_macro2::{Ident, TokenStream};
 use std::collections::HashMap;
 
 use quote::{format_ident, quote};
@@ -10,7 +11,7 @@ mod marshaler;
 mod read_from_tree;
 mod write_to_tree;
 
-use common::add_trait_bounds;
+use common::{named_fields, reject_generics, require_named_struct};
 use read_from_tree::{
     write_func_for_readtotree, write_func_for_readtotree_sliced, write_next_for_readtotree,
     write_next_for_readtotree_sliced, write_struct_for_readtotree,
@@ -21,18 +22,9 @@ use write_to_tree::{write_register_fields_for_write_to_tree, write_row_fields_fo
 #[derive(FromDeriveInput, Debug)]
 #[darling(attributes(oxyroot))]
 struct GOpts {
-    // The struct ident.
-    // ident: syn::Ident,
-    // rename: Option<String>,
     branch_prefix: Option<String>,
     slicable: Option<bool>,
-
-    // Receives the body of the struct or enum. We don't care about
-    // struct fields because we previously told darling we only accept structs.
     data: ast::Data<(), FOpts>,
-    // The type's generics. You'll need these any time your trait is expected
-    // to work with types that declare generics.
-    // generics: syn::Generics,
 }
 
 #[derive(FromField, Default, Debug)]
@@ -41,10 +33,7 @@ struct FOpts {
     rename: Option<String>,
     branch_prefix: Option<String>,
     absolute_name: Option<String>,
-    slicable: Option<String>,
-
-    /// Get the ident of the field. For fields in tuple or newtype structs or
-    /// enum bodies, this can be `None`.
+    slicable: Option<SpannedValue<String>>,
     ident: Option<syn::Ident>,
 }
 
@@ -54,7 +43,7 @@ struct OptionByField {
     local_branch_prefix: HashMap<Ident, String>,
     global_branch_prefix: HashMap<Ident, String>,
     absolute_names: HashMap<Ident, String>,
-    slicables: HashMap<Ident, String>,
+    slicables: HashMap<Ident, syn::Type>,
 }
 
 /// Derive macro for reading struct fields from a `TTree` (`oxyroot::ReadFromTree`).
@@ -183,166 +172,182 @@ struct OptionByField {
 #[proc_macro_derive(ReadFromTree, attributes(oxyroot))]
 pub fn derive_ead_from_tree(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    // eprintln!("ast: {:#?}", input);
+    match expand_read_from_tree(input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
 
-    let opts = GOpts::from_derive_input(&input).expect("Wrong options");
-    // eprintln!("ropts: {:#?}", opts);
-    let mut opts_by_fiels = OptionByField::default();
+fn expand_read_from_tree(input: DeriveInput) -> syn::Result<TokenStream> {
+    let fields_named = require_named_struct(&input, "ReadFromTree")?;
+    reject_generics(&input, "ReadFromTree")?;
+    let fields = named_fields(fields_named)?;
 
-    let data = opts
-        .data
-        .as_ref()
-        .take_struct()
-        .expect("should be struct")
-        .fields;
-    for f in data.iter() {
-        let original_name = f.ident.as_ref().expect("de");
+    let opts = GOpts::from_derive_input(&input).map_err(syn::Error::from)?;
+    let struct_opts = opts.data.as_ref().take_struct().ok_or_else(|| {
+        syn::Error::new_spanned(&input, "expected a struct for #[derive(ReadFromTree)]")
+    })?;
+
+    let mut opts_by_fields = OptionByField::default();
+    for (f, (syn_ident, syn_field)) in struct_opts.fields.iter().zip(fields.iter()) {
+        let original_name = f.ident.as_ref().unwrap_or(*syn_ident);
         let final_name = match &f.rename {
             None => original_name.to_string(),
-
             Some(i) => i.to_string(),
         };
-        opts_by_fiels
+        opts_by_fields
             .renames
             .insert(original_name.clone(), final_name);
 
         if let Some(l) = &f.branch_prefix {
-            opts_by_fiels
+            opts_by_fields
                 .local_branch_prefix
                 .insert(original_name.clone(), l.to_string());
         }
 
         if let Some(g) = &opts.branch_prefix {
-            opts_by_fiels
+            opts_by_fields
                 .global_branch_prefix
                 .insert(original_name.clone(), g.to_string());
         }
 
         if let Some(a) = &f.absolute_name {
-            opts_by_fiels
+            opts_by_fields
                 .absolute_names
                 .insert(original_name.clone(), a.to_string());
         }
 
-        if let Some(a) = &f.slicable {
-            opts_by_fiels
-                .slicables
-                .insert(original_name.clone(), a.to_string());
+        if let Some(sv) = &f.slicable {
+            let ty = syn::parse_str::<syn::Type>(sv.as_str()).map_err(|e| {
+                syn::Error::new(
+                    sv.span(),
+                    format!(
+                        "invalid type `{}` in `#[oxyroot(slicable = \"...\")]` on field `{}`: {e}",
+                        sv.as_str(),
+                        syn_ident
+                    ),
+                )
+            })?;
+            let _ = syn_field;
+            opts_by_fields.slicables.insert(original_name.clone(), ty);
         }
     }
 
-    // eprintln!("opts_by_fiels: {:#?}", opts_by_fiels);
-
-    // Used in the quasi-quotation below as `#name`.
-    let name = input.ident;
+    let name = &input.ident;
     let slicable = opts.slicable.unwrap_or(false);
-    let generics = add_trait_bounds(input.generics);
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    let func = write_func_for_readtotree(&input.data, &opts_by_fiels);
-    let func_sliced = write_func_for_readtotree_sliced(&input.data, &opts_by_fiels);
-    let stru = write_struct_for_readtotree(&input.data, &opts_by_fiels);
-    let stru_sliced = write_struct_for_readtotree_sliced(&input.data, &opts_by_fiels);
+    let func = write_func_for_readtotree(&fields, &opts_by_fields);
+    let func_sliced = write_func_for_readtotree_sliced(&fields, &opts_by_fields);
+    let stru = write_struct_for_readtotree(&fields, &opts_by_fields);
+    let stru_sliced = write_struct_for_readtotree_sliced(&fields);
 
-    let next = write_next_for_readtotree(&input.data, &opts_by_fiels);
-    let next_sliced = write_next_for_readtotree_sliced(name.clone(), &input.data);
+    let next = write_next_for_readtotree(&fields, &opts_by_fields);
+    let next_sliced = write_next_for_readtotree_sliced(name.clone(), &fields);
 
     let iterator_name = format_ident!("{name}Iterator");
     let iterator_name_sliced = format_ident!("{name}IteratorSliced");
 
     let iterator = if slicable {
         quote!(
-                    use oxyroot::Slice;
-                    struct #iterator_name_sliced<'a>  {
-                       #stru_sliced
-                    }
+            use oxyroot::Slice;
+            struct #iterator_name_sliced<'a> {
+                #stru_sliced
+            }
 
-                    impl<'a> #iterator_name_sliced<'a> {
-                        fn new(tree: &'a oxyroot::ReaderTree, branch_name: oxyroot::BranchName) -> oxyroot::Result<Self> {
-                            use oxyroot::ReadFromTree;
-                            #func_sliced
-                        }
-                    }
+            impl<'a> #iterator_name_sliced<'a> {
+                fn new(
+                    tree: &'a oxyroot::ReaderTree,
+                    branch_name: oxyroot::BranchName,
+                ) -> oxyroot::Result<Self> {
+                    use oxyroot::ReadFromTree;
+                    #func_sliced
+                }
+            }
 
-                    impl Iterator for #iterator_name_sliced<'_> {
-                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
-                        fn next(&mut self) -> Option<Self::Item> {
-                            #next_sliced
-                        }
-                    }
+            impl Iterator for #iterator_name_sliced<'_> {
+                type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                fn next(&mut self) -> Option<Self::Item> {
+                    #next_sliced
+                }
+            }
         )
     } else {
         quote!()
     };
 
     let ok = if slicable {
-        quote!(
-            #iterator_name_sliced::new(tree, branch_name)
-        )
+        quote!(#iterator_name_sliced::new(tree, branch_name))
     } else {
         quote!(#iterator_name::new(tree, branch_name))
     };
 
-    let expanded = quote!(
-
-            impl<'a> #impl_generics  #ty_generics #where_clause oxyroot::ReadFromTree<'a> for #name{
-                fn from_branch_tree(tree: &'a oxyroot::ReaderTree,
-                                    branch_name: oxyroot::BranchName)
-                -> oxyroot::Result<impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> +'a >{
-                    use oxyroot::ReadFromTreeResult;
-                    struct #iterator_name<'a>  {
-                       #stru
-                    }
-
-                    impl<'a> #iterator_name<'a> {
-                        fn new(tree: &'a oxyroot::ReaderTree, branch_name: oxyroot::BranchName) -> oxyroot::Result<Self> {
-                            use oxyroot::ReadFromTree;
-                            #func
-                        }
-                    }
-
-                    impl Iterator for #iterator_name<'_> {
-                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
-                        fn next(&mut self) -> Option<Self::Item> {
-                            Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
-                        }
-                    }
-
-
-                   #iterator_name::new(tree, branch_name)
+    Ok(quote!(
+        impl<'a> oxyroot::ReadFromTree<'a> for #name {
+            fn from_branch_tree(
+                tree: &'a oxyroot::ReaderTree,
+                branch_name: oxyroot::BranchName,
+            ) -> oxyroot::Result<
+                impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> + 'a,
+            > {
+                use oxyroot::ReadFromTreeResult;
+                struct #iterator_name<'a> {
+                    #stru
                 }
 
-
-            fn from_branch_tree_sliced(tree: &'a oxyroot::ReaderTree,
-                                       branch_name: oxyroot::BranchName)
-                -> oxyroot::Result<impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> +'a >{
-                    use oxyroot::ReadFromTreeResult;
-                    struct #iterator_name<'a>  {
-                       #stru
+                impl<'a> #iterator_name<'a> {
+                    fn new(
+                        tree: &'a oxyroot::ReaderTree,
+                        branch_name: oxyroot::BranchName,
+                    ) -> oxyroot::Result<Self> {
+                        use oxyroot::ReadFromTree;
+                        #func
                     }
-
-                    impl<'a> #iterator_name<'a> {
-                        fn new(tree: &'a oxyroot::ReaderTree, branch_name: oxyroot::BranchName) -> oxyroot::Result<Self> {
-                            use oxyroot::ReadFromTree;
-                            #func
-                        }
-                    }
-
-                    impl Iterator for #iterator_name<'_> {
-                        type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
-                        fn next(&mut self) -> Option<Self::Item> {
-                            Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
-                        }
-                    }
-
-                    #iterator
-
-                    #ok
                 }
-    }
-        );
 
-    expanded.into()
+                impl Iterator for #iterator_name<'_> {
+                    type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                    fn next(&mut self) -> Option<Self::Item> {
+                        Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
+                    }
+                }
+
+                #iterator_name::new(tree, branch_name)
+            }
+
+            fn from_branch_tree_sliced(
+                tree: &'a oxyroot::ReaderTree,
+                branch_name: oxyroot::BranchName,
+            ) -> oxyroot::Result<
+                impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> + 'a,
+            > {
+                use oxyroot::ReadFromTreeResult;
+                struct #iterator_name<'a> {
+                    #stru
+                }
+
+                impl<'a> #iterator_name<'a> {
+                    fn new(
+                        tree: &'a oxyroot::ReaderTree,
+                        branch_name: oxyroot::BranchName,
+                    ) -> oxyroot::Result<Self> {
+                        use oxyroot::ReadFromTree;
+                        #func
+                    }
+                }
+
+                impl Iterator for #iterator_name<'_> {
+                    type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                    fn next(&mut self) -> Option<Self::Item> {
+                        Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
+                    }
+                }
+
+                #iterator
+
+                #ok
+            }
+        }
+    ))
 }
 
 /// Derive `Marshaler` for a custom struct, making it writable as a single
@@ -406,20 +411,23 @@ pub fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStr
 #[proc_macro_derive(WriteToTree)]
 pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    // eprintln!("ast: {:#?}", input);
+    match expand_write_to_tree(input) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
 
-    //let opts = GOpts::from_derive_input(&input).expect("Wrong options");
-    // eprintln!("opts: {:#?}", opts);
-    // Used in the quasi-quotation below as `#name`.
-    let name = input.ident;
-    let generics = add_trait_bounds(input.generics);
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+fn expand_write_to_tree(input: DeriveInput) -> syn::Result<TokenStream> {
+    let fields_named = require_named_struct(&input, "WriteToTree")?;
+    reject_generics(&input, "WriteToTree")?;
+    let fields = named_fields(fields_named)?;
 
-    let register_fields = write_register_fields_for_write_to_tree(&input.data);
-    let write_fields = write_row_fields_for_write_to_tree(&input.data);
+    let name = &input.ident;
+    let register_fields = write_register_fields_for_write_to_tree(&fields);
+    let write_fields = write_row_fields_for_write_to_tree(&fields);
 
-    let expanded = quote!(
-        impl #impl_generics  #ty_generics #where_clause oxyroot::WriteToTree for #name {
+    Ok(quote!(
+        impl oxyroot::WriteToTree for #name {
             fn to_branch_tree<'a>(
                 it: impl IntoIterator<Item = #name, IntoIter: 'a>,
                 tree: &mut oxyroot::WriterTree<'a>,
@@ -477,7 +485,5 @@ pub fn derive_write_to_tree(input: proc_macro::TokenStream) -> proc_macro::Token
                 Ok(())
             }
         }
-    );
-
-    expanded.into()
+    ))
 }

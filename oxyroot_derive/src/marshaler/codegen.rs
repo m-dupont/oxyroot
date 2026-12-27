@@ -3,14 +3,22 @@ use super::analysis::{
     vec_meta_custom_tokens, vec_meta_tokens, vec_write_stmt,
 };
 use super::{FieldOpts, StructOpts};
+use crate::common::{reject_generics, require_named_struct};
 use darling::FromDeriveInput;
-use darling::ast;
 use quote::quote;
-use syn::{Data, DeriveInput, Fields};
+use syn::DeriveInput;
 
 /// Generate the `#[derive(Marshaler)]` impl for a flat struct.
 pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let input = syn::parse_macro_input!(input as DeriveInput);
+
+    let named = match require_named_struct(&input, "Marshaler") {
+        Ok(n) => n,
+        Err(e) => return e.to_compile_error().into(),
+    };
+    if let Err(e) = reject_generics(&input, "Marshaler") {
+        return e.to_compile_error().into();
+    }
 
     let opts = match StructOpts::from_derive_input(&input) {
         Ok(o) => o,
@@ -19,71 +27,16 @@ pub(crate) fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::T
 
     let name = &input.ident;
 
-    if !input.generics.params.is_empty() {
-        return syn::Error::new_spanned(
-            &input.generics,
-            "generic structs are not supported by #[derive(Marshaler)]",
-        )
-        .to_compile_error()
-        .into();
-    }
-
-    // darling rejects unions at parse time (`Data::try_from` errors with
-    // "Unions are not supported"), so `opts.data` is either a struct or an
-    // enum here. The `FieldOpts` carry the parsed `#[oxyroot(...)]` options;
-    // the original `syn::Field`s (from `input.data`) carry the type and the
-    // spans, so iterate the original fields in parallel.
-    let field_opts: Vec<FieldOpts> = match &opts.data {
-        ast::Data::Struct(s) => {
-            if s.is_tuple() {
-                return syn::Error::new_spanned(
-                    &input,
-                    "tuple structs are not supported by #[derive(Marshaler)]",
-                )
+    let field_opts: Vec<FieldOpts> = match opts.data.as_ref().take_struct() {
+        Some(s) => s.fields.into_iter().cloned().collect(),
+        None => {
+            return syn::Error::new_spanned(&input, "expected a struct for #[derive(Marshaler)]")
                 .to_compile_error()
                 .into();
-            }
-            if s.is_unit() {
-                return syn::Error::new_spanned(
-                    &input,
-                    "unit structs are not supported by #[derive(Marshaler)]",
-                )
-                .to_compile_error()
-                .into();
-            }
-            s.fields.to_vec()
-        }
-        ast::Data::Enum(_) => {
-            return syn::Error::new_spanned(
-                &input,
-                "enums are not supported by #[derive(Marshaler)]",
-            )
-            .to_compile_error()
-            .into();
         }
     };
 
-    let syn_fields = match &input.data {
-        Data::Struct(s) => match &s.fields {
-            Fields::Named(named) => named.named.clone(),
-            _ => {
-                return syn::Error::new_spanned(
-                    &input,
-                    "tuple structs are not supported by #[derive(Marshaler)]",
-                )
-                .to_compile_error()
-                .into();
-            }
-        },
-        _ => {
-            return syn::Error::new_spanned(
-                &input,
-                "enums and unions are not supported by #[derive(Marshaler)]",
-            )
-            .to_compile_error()
-            .into();
-        }
-    };
+    let syn_fields = &named.named;
 
     let class_name = opts.class_name.clone().unwrap_or_else(|| name.to_string());
 
