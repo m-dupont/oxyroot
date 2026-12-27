@@ -20,22 +20,22 @@ readme = "../readme.md"
 oxyroot_derive = { path = "../oxyroot_derive", optional = true, version = "0.1" }
 log.workspace = true
 num = "0.4"
-uuid = "1"
-chrono = "0.4"
+uuid.workspace = true
+chrono.workspace = true
 
-flate2 = { version = "1" }
+flate2.workspace = true
 trait-set = "0.5"
 downcast = "0.11.0"
 num-traits = "0.2"
 num-derive = "0.5"
 regex.workspace = true
-liblzma = "0.4"
-lz4 = "1"
-zstd = "0.14"
-xxhash-rust = { version = "0.8", features = ["xxh64"] }
+liblzma = { workspace = true, optional = true }
+lz4 = { workspace = true, optional = true }
+zstd = { workspace = true, optional = true }
+xxhash-rust = { workspace = true, optional = true }
 itertools = "0.15"
 paste = "1.0"
-rayon = { version = "1.12", optional = true }
+rayon = { workspace = true, optional = true }
 
 
 
@@ -47,8 +47,12 @@ env_logger.workspace = true
 criterion = { version = "0.5", features = ["html_reports"] }
 
 [features]
+default = ["lzma", "lz4", "zstd"]
+lzma = ["dep:liblzma"]
+lz4 = ["dep:lz4", "dep:xxhash-rust"]
+zstd = ["dep:zstd"]
 zlib-ng = ["flate2/zlib-ng"]
-# Provide derive(Serialize, Deserialize) macros.
+# Provide derive(ReadFromTree, WriteToTree, Marshaler) macros.
 derive = ["oxyroot_derive"]
 # Intra-branch parallel basket reading and decoding via rayon.
 parallel = ["dep:rayon"]

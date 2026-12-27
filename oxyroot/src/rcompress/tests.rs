@@ -1,13 +1,19 @@
 use super::Error;
 use super::codecs::K_MAX_COMPRESSED_BLOCK_SIZE;
-use super::codecs::{
-    compress, compress_lz4_blocks, compress_lzma_blocks, compress_zlib_blocks,
-    compress_zstd_blocks, decompress,
-};
+#[cfg(feature = "lz4")]
+use super::codecs::compress_lz4_blocks;
+#[cfg(feature = "lzma")]
+use super::codecs::compress_lzma_blocks;
+#[cfg(feature = "zstd")]
+use super::codecs::compress_zstd_blocks;
+use super::codecs::{compress, compress_zlib_blocks, decompress};
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
+#[cfg(feature = "lzma")]
 use liblzma::read::XzDecoder;
-use std::io::{Read, Write};
+#[cfg(feature = "lzma")]
+use std::io::Read;
+use std::io::Write;
 
 /// Frame one block the ROOT way: 9-byte header ('Z' 'L' Z_DEFLATED,
 /// 3-byte LE compressed payload size, 3-byte LE uncompressed size)
@@ -105,6 +111,7 @@ fn decompress_unsupported_algorithm_returns_error() {
     );
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn decompress_truncated_lz4_checksum_returns_error() {
     // an 'L','4' LZ4 block declaring a 4-byte payload (shorter than the
@@ -212,6 +219,7 @@ fn compress_unsupported_algorithm_returns_error() {
     }
 }
 
+#[cfg(feature = "lzma")]
 #[test]
 fn compress_lzma_produces_root_header() {
     let src = compressible_payload(4096);
@@ -233,6 +241,7 @@ fn compress_lzma_produces_root_header() {
     assert_eq!(dst, src);
 }
 
+#[cfg(feature = "lzma")]
 #[test]
 fn compress_lzma_roundtrip_all_levels() {
     for compression in [201, 202, 203, 204, 205, 207, 209] {
@@ -247,6 +256,7 @@ fn compress_lzma_roundtrip_all_levels() {
     }
 }
 
+#[cfg(feature = "lzma")]
 #[test]
 fn compress_lzma_level_zero_returns_input_verbatim() {
     let src = compressible_payload(4096);
@@ -254,6 +264,7 @@ fn compress_lzma_level_zero_returns_input_verbatim() {
     assert_eq!(compress(src.clone(), 200).unwrap(), src);
 }
 
+#[cfg(feature = "lzma")]
 #[test]
 fn compress_lzma_incompressible_data_returns_input_verbatim() {
     let mut src = Vec::with_capacity(65536);
@@ -266,6 +277,7 @@ fn compress_lzma_incompressible_data_returns_input_verbatim() {
     assert_eq!(out, src);
 }
 
+#[cfg(feature = "lzma")]
 #[test]
 fn compress_lzma_multi_chunk_concatenation_roundtrip() {
     // use a tiny chunk size to exercise multi-block framing without
@@ -297,6 +309,7 @@ fn compress_lzma_multi_chunk_concatenation_roundtrip() {
     assert_eq!(dst, src);
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn compress_lz4_produces_root_header_and_checksum() {
     let src = compressible_payload(4096);
@@ -319,6 +332,7 @@ fn compress_lz4_produces_root_header_and_checksum() {
     assert_eq!(&out[9..17], &expected[..]);
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn compress_lz4_roundtrip_all_levels() {
     for compression in [401, 402, 403, 404, 405, 409] {
@@ -333,6 +347,7 @@ fn compress_lz4_roundtrip_all_levels() {
     }
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn compress_lz4_level_zero_returns_input_verbatim() {
     let src = compressible_payload(4096);
@@ -340,6 +355,7 @@ fn compress_lz4_level_zero_returns_input_verbatim() {
     assert_eq!(compress(src.clone(), 400).unwrap(), src);
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn compress_lz4_incompressible_data_returns_input_verbatim() {
     let mut src = Vec::with_capacity(65536);
@@ -352,6 +368,7 @@ fn compress_lz4_incompressible_data_returns_input_verbatim() {
     assert_eq!(out, src);
 }
 
+#[cfg(feature = "lz4")]
 #[test]
 fn compress_lz4_multi_chunk_concatenation_roundtrip() {
     // use a tiny chunk size to exercise multi-block framing without
@@ -388,6 +405,7 @@ fn compress_lz4_multi_chunk_concatenation_roundtrip() {
     assert_eq!(dst, src);
 }
 
+#[cfg(feature = "zstd")]
 #[test]
 fn compress_zstd_produces_root_header() {
     let src = compressible_payload(4096);
@@ -409,6 +427,7 @@ fn compress_zstd_produces_root_header() {
     assert_eq!(dst, src);
 }
 
+#[cfg(feature = "zstd")]
 #[test]
 fn compress_zstd_roundtrip_all_levels() {
     for compression in [501, 502, 503, 504, 505, 509] {
@@ -423,6 +442,7 @@ fn compress_zstd_roundtrip_all_levels() {
     }
 }
 
+#[cfg(feature = "zstd")]
 #[test]
 fn compress_zstd_level_zero_returns_input_verbatim() {
     let src = compressible_payload(4096);
@@ -430,6 +450,7 @@ fn compress_zstd_level_zero_returns_input_verbatim() {
     assert_eq!(compress(src.clone(), 500).unwrap(), src);
 }
 
+#[cfg(feature = "zstd")]
 #[test]
 fn compress_zstd_incompressible_data_returns_input_verbatim() {
     let mut src = Vec::with_capacity(65536);
@@ -442,6 +463,7 @@ fn compress_zstd_incompressible_data_returns_input_verbatim() {
     assert_eq!(out, src);
 }
 
+#[cfg(feature = "zstd")]
 #[test]
 fn compress_zstd_multi_chunk_concatenation_roundtrip() {
     // use a tiny chunk size to exercise multi-block framing without
@@ -473,6 +495,7 @@ fn compress_zstd_multi_chunk_concatenation_roundtrip() {
     assert_eq!(dst, src);
 }
 
+#[cfg(all(feature = "lz4", feature = "zstd"))]
 #[test]
 fn compress_lz4_and_zstd_chunk_size_never_exceeds_k_max() {
     assert_eq!(K_MAX_COMPRESSED_BLOCK_SIZE, 0x00ff_ffff);
@@ -639,5 +662,33 @@ fn compression_enum_conversions_and_validation() {
             Compression::from_root_code(bad_lvl),
             Err(crate::rcompress::Error::InvalidCompressionLevel(_))
         ));
+    }
+}
+
+#[cfg(not(all(feature = "lzma", feature = "lz4", feature = "zstd")))]
+#[test]
+fn disabled_codecs_return_unsupported_algorithm() {
+    let payload = compressible_payload(128);
+    let cases = [
+        (!cfg!(feature = "lzma"), 207, [b'X', b'Z', 0]),
+        (!cfg!(feature = "lz4"), 404, [b'L', b'4', 1]),
+        (!cfg!(feature = "zstd"), 505, [b'Z', b'S', 1]),
+    ];
+    for (disabled, code, magic) in cases {
+        if !disabled {
+            continue;
+        }
+        let err = compress(payload.clone(), code).unwrap_err();
+        assert!(
+            matches!(err, Error::UnsupportedCompressionAlgorithm(_)),
+            "compress({code}) must return UnsupportedCompressionAlgorithm, got {err:?}"
+        );
+        let src = vec![magic[0], magic[1], magic[2], 4, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+        let mut dst = vec![0u8; 1];
+        let err = decompress(&mut dst, &src).unwrap_err();
+        assert!(
+            matches!(err, Error::UnsupportedCompressionAlgorithm(_)),
+            "decompress({magic:?}) must return UnsupportedCompressionAlgorithm, got {err:?}"
+        );
     }
 }

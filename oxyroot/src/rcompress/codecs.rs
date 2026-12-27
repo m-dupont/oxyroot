@@ -2,13 +2,19 @@ use super::Error::UnsupportedCompressionAlgorithm;
 use super::{Error, Result};
 use flate2::read::ZlibDecoder;
 use flate2::write::ZlibEncoder;
+#[cfg(feature = "lzma")]
 use liblzma::read::XzDecoder;
+#[cfg(feature = "lzma")]
 use liblzma::write::XzEncoder;
+#[cfg(feature = "lz4")]
 use lz4::block::decompress_to_buffer as LZ4_decompress_to_buffer;
+#[cfg(feature = "zstd")]
 use std::cell::RefCell;
 use std::io::{Read, Write};
+#[cfg(feature = "zstd")]
 use zstd::bulk::{Compressor, Decompressor};
 
+#[cfg(feature = "zstd")]
 thread_local! {
     static ZSTD_DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> =
         const { RefCell::new(None) };
@@ -121,36 +127,60 @@ pub fn decompress(dst: &mut [u8], mut src: &[u8]) -> Result<usize> {
                 d.read_exact(block_dst)?;
             }
             Kind::Lzma => {
-                let mut d = XzDecoder::new(payload);
-                d.read_exact(block_dst)?;
+                #[cfg(feature = "lzma")]
+                {
+                    let mut d = XzDecoder::new(payload);
+                    d.read_exact(block_dst)?;
+                }
+                #[cfg(not(feature = "lzma"))]
+                {
+                    let _ = (payload, block_dst);
+                    return Err(UnsupportedCompressionAlgorithm(Kind::Lzma as i32));
+                }
             }
             Kind::LZ4 => {
-                // LZ4 blocks carry an 8-byte XXH64 checksum right after the
-                // 9-byte header (ZipLZ4.cxx kChecksumOffset = 9): the payload
-                // to decompress starts 8 bytes into the block payload. A
-                // truncated payload (shorter than the checksum) must not be
-                // sliced.
-                if payload.len() < 8 {
-                    return Err(Error::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        "ROOT LZ4 compressed block payload is shorter than the 8-byte checksum",
-                    )));
+                #[cfg(feature = "lz4")]
+                {
+                    // LZ4 blocks carry an 8-byte XXH64 checksum right after the
+                    // 9-byte header (ZipLZ4.cxx kChecksumOffset = 9): the payload
+                    // to decompress starts 8 bytes into the block payload. A
+                    // truncated payload (shorter than the checksum) must not be
+                    // sliced.
+                    if payload.len() < 8 {
+                        return Err(Error::Io(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "ROOT LZ4 compressed block payload is shorter than the 8-byte checksum",
+                        )));
+                    }
+                    LZ4_decompress_to_buffer(&payload[8..], Some(tgtsz as i32), block_dst)?;
                 }
-                LZ4_decompress_to_buffer(&payload[8..], Some(tgtsz as i32), block_dst)?;
+                #[cfg(not(feature = "lz4"))]
+                {
+                    let _ = (payload, block_dst);
+                    return Err(UnsupportedCompressionAlgorithm(Kind::LZ4 as i32));
+                }
             }
             Kind::Zstd => {
-                // ZSTD blocks are plain single ZSTD frames right after the
-                // 9-byte header (ZipZSTD.cxx: ZSTD_decompressDCtx over
-                // &src[kHeaderSize]), no checksum.
-                ZSTD_DECOMPRESSOR.with(|cell| -> Result<()> {
-                    let mut guard = cell.borrow_mut();
-                    let d = match guard.as_mut() {
-                        Some(d) => d,
-                        None => guard.insert(Decompressor::new()?),
-                    };
-                    d.decompress_to_buffer(payload, block_dst)?;
-                    Ok(())
-                })?;
+                #[cfg(feature = "zstd")]
+                {
+                    // ZSTD blocks are plain single ZSTD frames right after the
+                    // 9-byte header (ZipZSTD.cxx: ZSTD_decompressDCtx over
+                    // &src[kHeaderSize]), no checksum.
+                    ZSTD_DECOMPRESSOR.with(|cell| -> Result<()> {
+                        let mut guard = cell.borrow_mut();
+                        let d = match guard.as_mut() {
+                            Some(d) => d,
+                            None => guard.insert(Decompressor::new()?),
+                        };
+                        d.decompress_to_buffer(payload, block_dst)?;
+                        Ok(())
+                    })?;
+                }
+                #[cfg(not(feature = "zstd"))]
+                {
+                    let _ = (payload, block_dst);
+                    return Err(UnsupportedCompressionAlgorithm(Kind::Zstd as i32));
+                }
             }
         }
 
@@ -238,6 +268,7 @@ pub(crate) fn compress_zlib_blocks(src: &[u8], level: u32, max_chunk: usize) -> 
 /// Returns `None` if any block would exceed the 24-bit size fields
 /// (`K_MAX_COMPRESSED_BLOCK_SIZE`); the caller then falls back to the
 /// uncompressed input.
+#[cfg(feature = "lz4")]
 pub(crate) fn compress_lz4_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<u8>> {
     // R__zipLZ4: "if (cxlevel > 9) cxlevel = 9; if (cxlevel >= 4)
     // LZ4_compress_HC(..., cxlevel) else LZ4_compress_default(...)".
@@ -281,6 +312,7 @@ pub(crate) fn compress_lz4_blocks(src: &[u8], level: i32, max_chunk: usize) -> O
 /// Returns `None` if any block would exceed the 24-bit size fields
 /// (`K_MAX_COMPRESSED_BLOCK_SIZE`); the caller then falls back to the
 /// uncompressed input.
+#[cfg(feature = "zstd")]
 pub(crate) fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<u8>> {
     // ZipZSTD.cxx: ZSTD_compressCCtx(..., 2 * cxlevel); R__zipZSTD's caller
     // passes the ROOT level (1..=9), zstd itself clamps to <= 22.
@@ -327,6 +359,7 @@ pub(crate) fn compress_zstd_blocks(src: &[u8], level: i32, max_chunk: usize) -> 
 /// Returns `None` if any block would exceed the 24-bit size fields
 /// (`K_MAX_COMPRESSED_BLOCK_SIZE`); the caller then falls back to the
 /// uncompressed input.
+#[cfg(feature = "lzma")]
 pub(crate) fn compress_lzma_blocks(src: &[u8], level: i32, max_chunk: usize) -> Option<Vec<u8>> {
     // R__zipLZMA: "if (cxlevel > 9) cxlevel = 9" then
     // lzma_lzma_preset(&opt_lzma2, cxlevel); liblzma maps the preset directly.
@@ -383,8 +416,11 @@ pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
 
     let out = match alg {
         0 | 1 => compress_zlib_blocks(&src, level as u32, K_MAX_COMPRESSED_BLOCK_SIZE),
+        #[cfg(feature = "lzma")]
         2 => compress_lzma_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
+        #[cfg(feature = "lz4")]
         4 => compress_lz4_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
+        #[cfg(feature = "zstd")]
         5 => compress_zstd_blocks(&src, level, K_MAX_COMPRESSED_BLOCK_SIZE),
         _ => return Err(UnsupportedCompressionAlgorithm(alg)),
     };
