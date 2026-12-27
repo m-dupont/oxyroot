@@ -731,4 +731,62 @@ mod tests {
             "got {err:?}"
         );
     }
+
+    /// Regression test for the `fuzz_open_and_iterate` crash (`capacity overflow`):
+    /// forged negative `obj_len`, `seek_key`, `key_len`, or compressed
+    /// `n_bytes < key_len` must return `Err(Error::Format)` instead of panicking.
+    #[test]
+    fn key_load_rejects_negative_and_underflowing_bounds() {
+        let mut reader = crate::riofs::file::RootFileReader::from_bytes(vec![0u8; 64]);
+
+        let cases = [
+            Key {
+                obj_len: -1,
+                key_len: 16,
+                n_bytes: 32,
+                ..Default::default()
+            },
+            Key {
+                seek_key: -8,
+                obj_len: 8,
+                key_len: 16,
+                n_bytes: 24,
+                ..Default::default()
+            },
+            Key {
+                obj_len: 8,
+                key_len: -4,
+                n_bytes: 24,
+                ..Default::default()
+            },
+            // Compressed (`obj_len != n_bytes - key_len`) with `n_bytes < key_len`
+            Key {
+                obj_len: 32,
+                key_len: 40,
+                n_bytes: 16,
+                ..Default::default()
+            },
+        ];
+
+        for key in cases {
+            let err = key.bytes(&mut reader, None).unwrap_err();
+            assert!(
+                matches!(err, crate::riofs::Error::Format(_)),
+                "expected Format error for {key:?}, got {err:?}"
+            );
+        }
+    }
+
+    /// `RootFileReader::read_at_into` must fail cleanly via `try_reserve` on an
+    /// unallocatable length instead of panicking with `capacity overflow`.
+    #[test]
+    fn read_at_into_rejects_unallocatable_length() {
+        let reader = crate::riofs::file::RootFileReader::from_bytes(vec![0u8; 16]);
+        let mut dst = Vec::new();
+        let err = reader.read_at_into(0, usize::MAX, &mut dst).unwrap_err();
+        assert!(
+            matches!(err, crate::riofs::Error::Format(_)),
+            "expected Format error, got {err:?}"
+        );
+    }
 }
