@@ -11,11 +11,16 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-oxyroot = { path = "../oxyroot" }
+oxyroot = { path = "../oxyroot", features = ["parallel"] }
 
 [[bin]]
 name = "decompress"
 path = "fuzz_targets/decompress.rs"
+doc = false
+
+[[bin]]
+name = "rbuffer_unmarshal"
+path = "fuzz_targets/rbuffer_unmarshal.rs"
 doc = false
 
 [[bin]]
