@@ -169,6 +169,11 @@ impl RootFileReader {
             .reader
             .as_ref()
             .ok_or(Error::InvalidFileMode("file is not opened".to_string()))?;
+        if let Some(extra) = len.checked_sub(dst.len()) {
+            dst.try_reserve(extra).map_err(|e| {
+                Error::Format(format!("read_at allocation failed for {len} bytes: {e}"))
+            })?;
+        }
         dst.resize(len, 0);
         reader.read_exact_at(dst, start)?;
         Ok(())

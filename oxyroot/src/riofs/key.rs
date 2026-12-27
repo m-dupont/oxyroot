@@ -537,19 +537,41 @@ impl Key {
     }
 
     fn load(&self, file: &mut RootFileReader) -> Result<Vec<u8>> {
+        let seek_key = u64::try_from(self.seek_key).map_err(|_| {
+            riofs::Error::Format(format!("negative key seek_key: {}", self.seek_key))
+        })?;
+        let key_len = u64::try_from(self.key_len)
+            .map_err(|_| riofs::Error::Format(format!("negative key key_len: {}", self.key_len)))?;
+        let obj_len = usize::try_from(self.obj_len)
+            .map_err(|_| riofs::Error::Format(format!("invalid key obj_len: {}", self.obj_len)))?;
+        let start = seek_key
+            .checked_add(key_len)
+            .ok_or_else(|| riofs::Error::Format("key payload offset overflow".to_string()))?;
+
         if self.is_compressed() {
-            let mut buf = vec![0; self.obj_len as usize];
-            let start = self.seek_key as u64 + self.key_len as u64;
-            let sr = file.read_at(start, (self.n_bytes as u64) - (self.key_len as u64))?;
+            let n_bytes = u64::try_from(self.n_bytes).map_err(|_| {
+                riofs::Error::Format(format!("negative key n_bytes: {}", self.n_bytes))
+            })?;
+            let compressed_len = n_bytes.checked_sub(key_len).ok_or_else(|| {
+                riofs::Error::Format(format!(
+                    "key n_bytes ({n_bytes}) is smaller than key_len ({key_len})"
+                ))
+            })?;
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(obj_len).map_err(|e| {
+                riofs::Error::Format(format!(
+                    "key obj_len allocation failed for {obj_len} bytes: {e}"
+                ))
+            })?;
+            buf.resize(obj_len, 0);
+            let sr = file.read_at(start, compressed_len)?;
 
             rcompress::decompress(&mut buf, &sr)?;
 
             return Ok(buf);
         }
 
-        let start = self.seek_key as u64 + self.key_len as u64;
-
-        let buf = file.read_at(start, self.obj_len as u64)?;
+        let buf = file.read_at(start, obj_len as u64)?;
         Ok(buf)
     }
 
