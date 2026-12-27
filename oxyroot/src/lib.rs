@@ -269,6 +269,8 @@ mod rvers;
 mod utils;
 
 pub use rcompress::Compression;
+#[doc(hidden)]
+pub use rcompress::decompress;
 pub use rhist::{TAxis, TH1D};
 pub use riofs::KeyInfo;
 pub use riofs::file::RootFile;

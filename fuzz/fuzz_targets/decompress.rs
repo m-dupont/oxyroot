@@ -13,5 +13,5 @@ fuzz_target!(|data: &[u8]| {
     let requested = usize::from(u16::from_le_bytes([data[0], data[1]]));
     let dst_len = requested.min(MAX_DST_LEN);
     let mut dst = vec![0u8; dst_len];
-    let _ = oxyroot::rcompress::decompress(&mut dst, &data[2..]);
+    let _ = oxyroot::decompress(&mut dst, &data[2..]);
 });

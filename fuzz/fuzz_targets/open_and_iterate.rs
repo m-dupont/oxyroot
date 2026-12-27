@@ -11,7 +11,11 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut file) = RootFile::from_bytes(data.to_vec()) else {
         return;
     };
-    let names: Vec<String> = file.keys().map(|k| k.name().to_string()).collect();
+    let names: Vec<String> = file
+        .keys()
+        .into_iter()
+        .map(|k| k.name().to_string())
+        .collect();
     for name in names {
         let Ok(tree) = file.get_tree(&name) else {
             continue;
