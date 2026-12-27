@@ -213,6 +213,11 @@ impl Leaf {
             // payload is written without framing — see
             // `Leaf::write_to_buffer`.
             MarshallerKind::Struct { .. } => Leaf::Element(LeafElement::new(tleaf)),
+            MarshallerKind::Unsupported => {
+                return Err(crate::rdict::Error::Unsupported(format!(
+                    "type `{tys}` does not implement Marshaler::kind() for TTree branch writing"
+                )));
+            }
         };
 
         trace!(";Leaf.new.leaf:{:?}", leaf);

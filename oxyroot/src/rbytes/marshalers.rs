@@ -5,7 +5,7 @@ use super::{
 };
 use crate::rbytes::rbuffer::RBuffer;
 use paste::paste;
-use std::any::{TypeId, type_name};
+use std::any::type_name;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::mem::size_of;
@@ -57,7 +57,7 @@ impl DecodeFixedBe for bool {
 }
 
 macro_rules! impl_marshalers_primitive {
-    ($ftype:ty, $buffer_read_fn:ident, $buffer_write_fn:ident) => {
+    ($ftype:ty, $buffer_read_fn:ident, $buffer_write_fn:ident, $root_class_name:literal, $root_code:literal) => {
         impl Unmarshaler for $ftype {
             fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {
                 *self = r.$buffer_read_fn()?;
@@ -101,22 +101,7 @@ macro_rules! impl_marshalers_primitive {
             where
                 Self: Sized,
             {
-                let tys = type_name::<Self>();
-                let ret = match tys {
-                    "i32" => "int32_t",
-                    "u32" => "uint32_t",
-                    "i64" => "int64_t",
-                    "u64" => "uint64_t",
-                    "i16" => "int16_t",
-                    "u16" => "uint16_t",
-                    "i8" => "int8_t",
-                    "u8" => "uint8_t",
-                    "f32" => "float",
-                    "f64" => "double",
-                    "bool" => "bool",
-                    _ => unimplemented!("Unmarshaler.class_name for {}", type_name::<Self>()),
-                };
-                Some(vec![ret.to_string()])
+                Some(vec![$root_class_name.to_string()])
             }
         }
 
@@ -143,83 +128,24 @@ macro_rules! impl_marshalers_primitive {
             where
                 Self: Sized,
             {
-                let tys = type_name::<Self>();
-                let ret = match tys {
-                    "i32" => "int32_t",
-                    "u32" => "uint32_t",
-                    "i64" => "int64_t",
-                    "u64" => "uint64_t",
-                    "i16" => "int16_t",
-                    "u16" => "uint16_t",
-                    "i8" => "int8_t",
-                    "u8" => "uint8_t",
-                    "f32" => "float",
-                    "f64" => "double",
-                    "bool" => "bool",
-
-                    _ => unimplemented!("Marshaler.class_name for {}", type_name::<Self>()),
-                };
-                ret.to_string()
+                $root_class_name.to_string()
             }
 
             fn root_code() -> String {
-                // TODO: use a macro to generate this
-                let ty = TypeId::of::<Self>();
-                if ty == TypeId::of::<i8>() {
-                    return "B".to_string();
-                }
-
-                if ty == TypeId::of::<u8>() {
-                    return "b".to_string();
-                }
-
-                if ty == TypeId::of::<i16>() {
-                    return "S".to_string();
-                }
-
-                if ty == TypeId::of::<u16>() {
-                    return "s".to_string();
-                }
-
-                if ty == TypeId::of::<i32>() {
-                    return "I".to_string();
-                }
-
-                if ty == TypeId::of::<u32>() {
-                    return "i".to_string();
-                }
-
-                if ty == TypeId::of::<i64>() {
-                    return "L".to_string();
-                }
-
-                if ty == TypeId::of::<u64>() {
-                    return "l".to_string();
-                }
-
-                if ty == TypeId::of::<f32>() {
-                    return "F".to_string();
-                }
-
-                if ty == TypeId::of::<f64>() {
-                    return "D".to_string();
-                }
-
-                if ty == TypeId::of::<bool>() {
-                    // ROOT 6.32.24 maps the leaftype tag 'O' to a `TLeafO`
-                    // leaf read back as `Bool_t` (TBranch.cxx:366); "B" would
-                    // instead yield a signed `TLeafB` (`Char_t`).
-                    return "O".to_string();
-                }
-
-                unimplemented!("Marshaler.root_code for {}", type_name::<Self>())
+                $root_code.to_string()
             }
         }
     };
 
-    ($ftype:ty) => {
+    ($ftype:ty, $root_class_name:literal, $root_code:literal) => {
         paste! {
-            impl_marshalers_primitive!($ftype, [<read_$ftype>], [<write_$ftype>]);
+            impl_marshalers_primitive!(
+                $ftype,
+                [<read_$ftype>],
+                [<write_$ftype>],
+                $root_class_name,
+                $root_code
+            );
         }
 
         paste! {
@@ -232,19 +158,19 @@ macro_rules! impl_marshalers_primitive {
     };
 }
 
-impl_marshalers_primitive!(i8);
-
-impl_marshalers_primitive!(u8);
-impl_marshalers_primitive!(i16);
-impl_marshalers_primitive!(u16);
-impl_marshalers_primitive!(i32);
-impl_marshalers_primitive!(u32);
-impl_marshalers_primitive!(i64);
-impl_marshalers_primitive!(u64);
-
-impl_marshalers_primitive!(f32);
-impl_marshalers_primitive!(f64);
-impl_marshalers_primitive!(bool);
+impl_marshalers_primitive!(i8, "int8_t", "B");
+impl_marshalers_primitive!(u8, "uint8_t", "b");
+impl_marshalers_primitive!(i16, "int16_t", "S");
+impl_marshalers_primitive!(u16, "uint16_t", "s");
+impl_marshalers_primitive!(i32, "int32_t", "I");
+impl_marshalers_primitive!(u32, "uint32_t", "i");
+impl_marshalers_primitive!(i64, "int64_t", "L");
+impl_marshalers_primitive!(u64, "uint64_t", "l");
+impl_marshalers_primitive!(f32, "float", "F");
+impl_marshalers_primitive!(f64, "double", "D");
+// ROOT 6.32.24 maps the leaftype tag 'O' to a `TLeafO` leaf read back as
+// `Bool_t` (TBranch.cxx:366); "B" would instead yield a signed `TLeafB`.
+impl_marshalers_primitive!(bool, "bool", "O");
 
 impl Unmarshaler for String {
     fn unmarshal(&mut self, r: &mut RBuffer) -> Result<()> {

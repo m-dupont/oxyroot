@@ -605,6 +605,12 @@ fn make_streamer_for_marshaler_type_non_struct<T: Marshaler>()
         MarshallerKind::Struct { fields } => {
             return make_struct_streamer_info(&T::class_name(), &fields);
         }
+        MarshallerKind::Unsupported => {
+            return Err(crate::rdict::Error::Unsupported(format!(
+                "no TStreamerInfo builder for unsupported marshaler kind `{}`",
+                T::class_name()
+            )));
+        }
     };
 
     // ROOT (6.32.24 and 6.40.06, on both libstdc++ and libc++) writes STL

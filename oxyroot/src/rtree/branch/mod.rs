@@ -1,13 +1,23 @@
+mod chunks;
+mod fixed_iter;
+mod iter;
 mod jagged;
 #[cfg(feature = "parallel")]
 mod parallel;
 mod tbranch;
 pub(crate) mod tbranch_element;
 mod tbranch_props;
+mod zipper;
 
 pub(crate) mod wbranch;
 
+pub(crate) use chunks::{BranchChunks, FlatChunks};
+use fixed_iter::FixedSliceBasketIter;
+use iter::StreamingBasketIter;
+pub(crate) use iter::stop_after_err;
 pub use jagged::{JaggedBatch, StringBatch};
+use zipper::TryZiperBranches;
+pub use zipper::ZiperBranches;
 
 #[cfg(test)]
 pub(crate) use crate::rtree::branch::tbranch::MIN_BASKET_SIZE;
@@ -18,417 +28,13 @@ use std::fmt::Debug;
 
 use crate::error::TypeMismatchError;
 use crate::rbytes::UnmarshalerInto;
-use crate::rbytes::rbuffer::{RBuffer, RBufferRefsItem};
+use crate::rbytes::rbuffer::RBuffer;
 use crate::riofs::file::{RootFileReader, RootFileStreamerInfoContext};
 use crate::root::traits::{Named, Object};
 
 use crate::rtree::streamer_type::type_name_cpp_to_rust;
 use crate::rtypes::FactoryItemRead;
 use log::trace;
-use std::collections::HashMap;
-use std::marker::PhantomData;
-
-/// Contiguous per-entry buffer for `IrregularSized` baskets: one shared
-/// `data` buffer plus a `(start, end)` range per entry, avoiding the
-/// per-entry `Vec<u8>` allocation and `memcpy` of a `Vec<Vec<u8>>`.
-///
-/// All slicing goes through [`FlatChunks::get`], which is bounds-checked and
-/// never panics on empty, zero-length or out-of-bounds ranges.
-#[derive(Debug, Default)]
-pub(crate) struct FlatChunks {
-    data: Vec<u8>,
-    ranges: Vec<(usize, usize)>,
-}
-
-impl FlatChunks {
-    #[inline]
-    pub(crate) fn new(data: Vec<u8>, ranges: Vec<(usize, usize)>) -> Self {
-        Self { data, ranges }
-    }
-
-    #[inline]
-    pub(crate) fn empty() -> Self {
-        Self::default()
-    }
-
-    /// Borrow entry `idx` as a slice, or `None` when `idx` is out of bounds
-    /// or the stored range is invalid (start > end, end > data.len()).
-    #[inline]
-    pub(crate) fn get(&self, idx: usize) -> Option<&[u8]> {
-        let &(start, end) = self.ranges.get(idx)?;
-        self.data.get(start..end)
-    }
-
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.ranges.len()
-    }
-
-    #[inline]
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
-    }
-}
-
-pub(crate) enum BranchChunks {
-    RegularSized((i32, i32, Vec<u8>)),
-    IrregularSized((i32, FlatChunks, i32)), // _,_, header_bytes
-}
-
-enum ActiveBasket {
-    Regular {
-        buf: Vec<u8>,
-        pos: i64,
-        remaining: i32,
-        refs: BasketRefs,
-    },
-    Irregular {
-        chunks: FlatChunks,
-        idx: usize,
-        header_bytes: i32,
-    },
-}
-
-type BasketRefs = Option<HashMap<i64, RBufferRefsItem>>;
-
-struct StreamingBasketIter<I, F, T> {
-    chunks: I,
-    active: Option<ActiveBasket>,
-    func: F,
-    marker: PhantomData<fn() -> T>,
-}
-
-impl<I, F, T> StreamingBasketIter<I, F, T>
-where
-    I: Iterator<Item = crate::Result<BranchChunks>>,
-    F: Fn(&mut RBuffer) -> crate::Result<T>,
-{
-    fn new(chunks: I, func: F) -> Self {
-        Self {
-            chunks,
-            active: None,
-            func,
-            marker: PhantomData,
-        }
-    }
-}
-
-impl<I, F, T> Iterator for StreamingBasketIter<I, F, T>
-where
-    I: Iterator<Item = crate::Result<BranchChunks>>,
-    F: Fn(&mut RBuffer) -> crate::Result<T>,
-{
-    type Item = crate::Result<T>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            match self.active.as_mut() {
-                Some(ActiveBasket::Regular {
-                    buf,
-                    pos,
-                    remaining,
-                    refs,
-                }) => {
-                    let (result, new_pos) = {
-                        let mut r = RBuffer::new(buf, 0);
-                        r.set_pos(*pos);
-                        if refs.is_some() {
-                            r.swap_refs(refs);
-                        }
-                        let result = (self.func)(&mut r);
-                        if r.has_refs() {
-                            r.swap_refs(refs);
-                        }
-                        (result, r.pos())
-                    };
-                    *pos = new_pos;
-                    *remaining -= 1;
-                    // Drop the basket buffer as soon as it is exhausted (or a
-                    // decode error stops it) so memory is freed promptly.
-                    if result.is_err() || *remaining == 0 {
-                        self.active = None;
-                    }
-                    return Some(result);
-                }
-                Some(ActiveBasket::Irregular {
-                    chunks,
-                    idx,
-                    header_bytes,
-                }) => {
-                    let Some(entry_buf) = chunks.get(*idx) else {
-                        self.active = None;
-                        continue;
-                    };
-                    *idx += 1;
-                    let result = {
-                        let mut r = RBuffer::new(entry_buf, 0);
-                        r.set_skip_header(Some(*header_bytes));
-                        (self.func)(&mut r)
-                    };
-                    return Some(result);
-                }
-                None => match self.chunks.next()? {
-                    Err(e) => return Some(Err(e)),
-                    Ok(BranchChunks::RegularSized((n, _chunk_size, buf))) => {
-                        if n <= 0 {
-                            continue;
-                        }
-                        self.active = Some(ActiveBasket::Regular {
-                            buf,
-                            pos: 0,
-                            remaining: n,
-                            refs: None,
-                        });
-                    }
-                    Ok(BranchChunks::IrregularSized((_n, data_chuncked, header_bytes))) => {
-                        trace!(
-                            ";Branch.try_get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
-                            header_bytes
-                        );
-                        if data_chuncked.is_empty() {
-                            continue;
-                        }
-                        self.active = Some(ActiveBasket::Irregular {
-                            chunks: data_chuncked,
-                            idx: 0,
-                            header_bytes,
-                        });
-                    }
-                },
-            }
-        }
-    }
-}
-
-/// Yield items from `iter`, stopping immediately after the first `Err` so
-/// downstream consumers never observe shifted entries after a basket failure.
-pub(crate) fn stop_after_err<'a, T: 'a>(
-    mut iter: impl Iterator<Item = crate::Result<T>> + 'a,
-) -> impl Iterator<Item = crate::Result<T>> + 'a {
-    let mut stopped = false;
-    std::iter::from_fn(move || {
-        if stopped {
-            return None;
-        }
-        match iter.next() {
-            Some(Ok(v)) => Some(Ok(v)),
-            Some(Err(e)) => {
-                stopped = true;
-                Some(Err(e))
-            }
-            None => None,
-        }
-    })
-}
-
-// ---------------------------------------------------------------------------
-// FixedSliceBasketIter: zero-`RBuffer` fast path for fixed-size primitives
-// in `RegularSized` baskets.
-// ---------------------------------------------------------------------------
-
-/// Fast-path basket iterator for fixed-size primitive types (`T` with
-/// `T::fixed_wire_size().is_some()`).
-///
-/// Decodes contiguous big-endian `RegularSized` basket slices directly via
-/// [`UnmarshalerInto::decode_fixed`] without constructing an [`RBuffer`] per
-/// element. Falls back to the exact [`StreamingBasketIter`] `RBuffer`-based
-/// stepping for:
-///
-/// * truncated `RegularSized` baskets (not enough bytes for all `n` entries),
-/// * `IrregularSized` baskets (per-entry `RBuffer` with `header_bytes`),
-/// * chunk-level errors (propagated as `Some(Err(e))`, iteration continues).
-///
-/// Error semantics match [`StreamingBasketIter`] exactly:
-/// * chunk `Some(Err(e))` → yield `Err(e)`, iteration continues;
-/// * `Regular` decode error → yield `Err`, drop basket, next chunk;
-/// * `Irregular` decode error → yield `Err`, stay active.
-///
-/// When a fallback basket is exhausted (all its entries decoded, or its chunk
-/// vector drained), `next_slow` falls through and pulls the next chunk, so
-/// every basket of the column is read; iteration ends only once the chunk
-/// iterator itself is exhausted.
-struct FixedSliceBasketIter<I, T> {
-    chunks: I,
-    /// Fast-path buffer: truncated to `n * elem_size` so trailing basket
-    /// padding is never read.
-    buf: Vec<u8>,
-    /// Entry boundary offset/buffer for fast batch decoding (`FixedBatchIter`).
-    offset: usize,
-    /// Entries remaining in the current fast-path basket.
-    remaining: i32,
-    /// Fallback basket for truncated `RegularSized` or `IrregularSized`
-    /// baskets, stepped with the exact `RBuffer` logic of `StreamingBasketIter`.
-    fallback: Option<ActiveBasket>,
-    _marker: PhantomData<fn() -> T>,
-}
-
-impl<I, T> FixedSliceBasketIter<I, T>
-where
-    I: Iterator<Item = crate::Result<BranchChunks>>,
-    T: UnmarshalerInto<Item = T>,
-{
-    fn new(chunks: I) -> Self {
-        Self {
-            chunks,
-            buf: Vec::new(),
-            offset: 0,
-            remaining: 0,
-            fallback: None,
-            _marker: PhantomData,
-        }
-    }
-
-    /// Decode one element from the fast-path buffer at `self.offset`.
-    #[inline]
-    fn decode_fast(&mut self) -> Option<crate::Result<T>> {
-        let elem_size = T::fixed_wire_size()?;
-        let next_offset = self.offset.checked_add(elem_size)?;
-        let slice = self.buf.get(self.offset..next_offset)?;
-        let val = T::decode_fixed(slice)?;
-        self.offset = next_offset;
-        self.remaining -= 1;
-        if self.remaining == 0 {
-            self.buf.clear();
-            self.offset = 0;
-        }
-        Some(Ok(val))
-    }
-
-    /// Step the fallback `ActiveBasket` using the exact `RBuffer` logic of
-    /// `StreamingBasketIter`, decoding via `UnmarshalerInto::unmarshal_into`.
-    fn step_fallback(&mut self) -> Option<crate::Result<T>> {
-        match self.fallback.as_mut() {
-            Some(ActiveBasket::Regular {
-                buf,
-                pos,
-                remaining,
-                refs,
-            }) => {
-                let (result, new_pos) = {
-                    let mut r = RBuffer::new(buf, 0);
-                    r.set_pos(*pos);
-                    if refs.is_some() {
-                        r.swap_refs(refs);
-                    }
-                    let result = T::unmarshal_into(&mut r);
-                    if r.has_refs() {
-                        r.swap_refs(refs);
-                    }
-                    (result, r.pos())
-                };
-                *pos = new_pos;
-                *remaining -= 1;
-                if result.is_err() || *remaining == 0 {
-                    self.fallback = None;
-                }
-                Some(result)
-            }
-            Some(ActiveBasket::Irregular {
-                chunks,
-                idx,
-                header_bytes,
-            }) => {
-                match chunks.get(*idx) {
-                    Some(entry_buf) => {
-                        *idx += 1;
-                        let result = {
-                            let mut r = RBuffer::new(entry_buf, 0);
-                            r.set_skip_header(Some(*header_bytes));
-                            T::unmarshal_into(&mut r)
-                        };
-                        Some(result)
-                    }
-                    None => {
-                        self.fallback = None;
-                        // Signal exhaustion; caller loops to pull next chunk.
-                        None
-                    }
-                }
-            }
-            None => None,
-        }
-    }
-
-    /// Cold path: pull the next chunk or step the fallback.
-    #[cold]
-    #[inline(never)]
-    fn next_slow(&mut self) -> Option<crate::Result<T>> {
-        // If a fallback basket is active, step it; if exhausted, fall through
-        // to pull the next chunk.
-        if let Some(item) = self.step_fallback() {
-            return Some(item);
-        }
-
-        // Pull the next chunk.
-        let elem_size = T::fixed_wire_size()?;
-
-        loop {
-            match self.chunks.next()? {
-                Err(e) => return Some(Err(e)),
-                Ok(BranchChunks::RegularSized((n, _chunk_size, mut buf))) => {
-                    if n <= 0 {
-                        continue;
-                    }
-                    let needed = (n as usize).checked_mul(elem_size);
-                    match needed {
-                        Some(len) if len <= buf.len() => {
-                            // Fast path: truncate to exactly n*elem_size so
-                            // trailing basket padding is never read.
-                            buf.truncate(len);
-                            self.buf = buf;
-                            self.offset = 0;
-                            self.remaining = n;
-                            // Decode the first element immediately.
-                            return self.decode_fast();
-                        }
-                        _ => {
-                            // Truncated basket or overflow: fall back to
-                            // RBuffer-based stepping for exact error semantics.
-                            self.fallback = Some(ActiveBasket::Regular {
-                                buf,
-                                pos: 0,
-                                remaining: n,
-                                refs: None,
-                            });
-                            return self.step_fallback();
-                        }
-                    }
-                }
-                Ok(BranchChunks::IrregularSized((_n, data_chuncked, header_bytes))) => {
-                    if data_chuncked.is_empty() {
-                        continue;
-                    }
-                    self.fallback = Some(ActiveBasket::Irregular {
-                        chunks: data_chuncked,
-                        idx: 0,
-                        header_bytes,
-                    });
-                    return self.step_fallback();
-                }
-            }
-        }
-    }
-}
-
-impl<I, T> Iterator for FixedSliceBasketIter<I, T>
-where
-    I: Iterator<Item = crate::Result<BranchChunks>>,
-    T: UnmarshalerInto<Item = T>,
-{
-    type Item = crate::Result<T>;
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        // Fast path: try to decode from the buffered slice.
-        if self.remaining > 0
-            && let Some(result) = self.decode_fast()
-        {
-            return Some(result);
-        }
-        // Cold path: pull next chunk or step fallback.
-        self.next_slow()
-    }
-}
 
 /// Rust equivalent of [`TBranch`](https://root.cern/doc/master/classTBranch.html)
 /// or [`TBranchElement`](https://root.cern/doc/master/classTBranchElement.html) (ie column) of a TTree
@@ -469,18 +75,6 @@ impl TryFrom<Box<dyn FactoryItemRead>> for Branch {
         }
     }
 }
-
-// impl Debug for Branch {
-//     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-//         match self {
-//             Branch::Base(_) => f.write_str("TBranch{")?,
-//             Branch::Element(_) => f.write_str("TBranchElement{")?,
-//         };
-//         f.write_str(format!("name: {}", self.name()).as_str())?;
-//         f.write_str(format!("item_t: {}", self.item_type_name()).as_str())?;
-//         f.write_str("}")
-//     }
-// }
 
 impl Branch {
     pub(crate) fn tbranch(&self) -> &TBranch {
@@ -793,46 +387,43 @@ impl Branch {
                 ),
             ) as Box<dyn Iterator<Item = T>>
         } else {
-            Box::new(self.get_baskets_buffer().flat_map(move |chunk| {
-                match chunk {
-                    BranchChunks::RegularSized((n, _chunk_size, buf)) => {
-                        let mut r = RBuffer::new(&buf, 0);
-                        let mut v = Vec::with_capacity(n as usize);
+            Box::new(
+                self.get_baskets_buffer()
+                    .flat_map(move |chunk| match chunk {
+                        BranchChunks::RegularSized((n, _chunk_size, buf)) => {
+                            let mut r = RBuffer::new(&buf, 0);
+                            let mut v = Vec::with_capacity(n as usize);
 
-                        for _i in 0..n {
-                            v.push(func(&mut r));
+                            for _i in 0..n {
+                                v.push(func(&mut r));
+                            }
+                            v
                         }
-                        v
-                    }
-                    BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
-                        trace!(";Branch.get_baskets.unzip.IrregularSized.call:{:?}", true);
-                        trace!(
-                            ";Branch.get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
-                            header_bytes
-                        );
+                        BranchChunks::IrregularSized((_n, data_chuncked, header_bytes)) => {
+                            trace!(";Branch.get_baskets.unzip.IrregularSized.call:{:?}", true);
+                            trace!(
+                                ";Branch.get_baskets.unzip.IrregularSized.start.header_bytes:{:?}",
+                                header_bytes
+                            );
 
-                        (0..data_chuncked.len())
-                            .filter_map(|i| data_chuncked.get(i))
-                            .map(|buf| {
-                                trace!("buf = {:?}", buf);
-                                // if buf.is_empty() {
-                                //     return T::default();
-                                // }
+                            (0..data_chuncked.len())
+                                .filter_map(|i| data_chuncked.get(i))
+                                .map(|buf| {
+                                    trace!("buf = {:?}", buf);
+                                    trace!(
+                                        ";Branch.get_baskets.unzip.IrregularSized.map.buf:{:?}",
+                                        buf
+                                    );
 
-                                trace!(
-                                    ";Branch.get_baskets.unzip.IrregularSized.map.buf:{:?}",
-                                    buf
-                                );
+                                    let mut r = RBuffer::new(buf, 0);
+                                    r.set_skip_header(Some(header_bytes));
 
-                                let mut r = RBuffer::new(buf, 0);
-                                r.set_skip_header(Some(header_bytes));
-
-                                func(&mut r)
-                            })
-                            .collect::<Vec<_>>()
-                    }
-                }
-            }))
+                                    func(&mut r)
+                                })
+                                .collect::<Vec<_>>()
+                        }
+                    }),
+            )
         }
     }
 
@@ -1049,322 +640,6 @@ pub(crate) fn select_basket_range(
         include_embedded,
         skip_entries,
         take_entries,
-    }
-}
-
-pub struct ZiperBranches<'a, T> {
-    _branches: &'a Vec<Branch>,
-    phantom: PhantomData<T>,
-    iterators: Vec<Box<dyn Iterator<Item = BranchChunks> + 'a>>,
-    output_buffers: Vec<Option<BranchChunks>>,
-    current_size: Vec<usize>,
-    nb_entries: Vec<i32>,
-}
-
-impl<'a, T> ZiperBranches<'a, T> {
-    pub fn new(branches: &'a Vec<Branch>, _nb_entries: u32) -> Self {
-        let mut v = Vec::new();
-        // let mut v: Vec<dyn Iterator<Item = (u32, i32, Vec<u8>)>> = Vec::new();
-        for branch in branches {
-            let tbranch: &TBranch = branch.into();
-            let data = tbranch.get_baskets_buffer();
-
-            // let b = data.collect::<Vec<_>>();
-            //
-            // trace!("b = {:?}", b);
-
-            // todo!();
-
-            v.push(data);
-
-            // let d = data as &dyn Iterator<Item = (u32, i32, Vec<u8>)>;
-            // v.push(Box::new(data));
-        }
-
-        // todo!();
-
-        ZiperBranches {
-            _branches: branches,
-            phantom: Default::default(),
-            iterators: v,
-            output_buffers: Vec::new(),
-            current_size: Default::default(),
-            nb_entries: Default::default(),
-        }
-    }
-}
-
-impl<'a, T> ZiperBranches<'a, T> {
-    fn fill_output(&mut self) {
-        for it_branch in &mut self.iterators {
-            if let Some(chunk) = it_branch.next() {
-                // let (n, chunk_size, buf) = data;
-                // trace!("n = {}", n);
-
-                let n = match chunk {
-                    BranchChunks::RegularSized((n, _, _)) => n,
-                    BranchChunks::IrregularSized((n, _, _)) => n,
-                };
-
-                self.output_buffers.push(Some(chunk));
-                self.nb_entries.push(n);
-                self.current_size.push(0);
-            }
-        }
-    }
-
-    fn fill_output_one_branch(&mut self, num_branch: usize) {
-        trace!("self.fill_output_one_branch, num_branch = {}", num_branch);
-
-        let it_branch = &mut self.iterators[num_branch];
-        if let Some(chunk) = it_branch.next() {
-            let n = match chunk {
-                BranchChunks::RegularSized((n, _, _)) => n,
-                BranchChunks::IrregularSized((n, _, _)) => n,
-            };
-
-            trace!("n = {}", n);
-
-            self.output_buffers[num_branch] = Some(chunk);
-            self.nb_entries[num_branch] = n;
-            self.current_size[num_branch] = 0;
-        }
-    }
-}
-
-impl<'a, T> Iterator for ZiperBranches<'a, T> {
-    type Item = (u32, i32, Vec<u8>);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // let mut ret = Vec::new();
-
-        if self.output_buffers.is_empty() {
-            trace!("self.output_buffers.is_empty()");
-            self.fill_output();
-        }
-
-        if self.output_buffers.is_empty() {
-            return None;
-        }
-
-        for b in &self.output_buffers {
-            if b.is_none() {
-                return None;
-            }
-        }
-
-        let mut size = 0_usize;
-        for par in &self.output_buffers {
-            let Some(par) = par else {
-                return None;
-            };
-            let s = match par {
-                BranchChunks::RegularSized((_, s, _)) => *s,
-                BranchChunks::IrregularSized(_) => {
-                    todo!()
-                }
-            };
-            size += s as usize;
-        }
-        // let mut outbuf = vec![0 as u8; size];
-
-        let mut outbuf: Vec<u8> = Vec::with_capacity(size);
-
-        // for (ib, bbuffer) in enumerate(&self.output_buffers) {
-        for ib in 0..self.current_size.len() {
-            let Some(chunk) = &self.output_buffers[ib] else {
-                return None;
-            };
-            let (chunk_size, buf) = match chunk {
-                BranchChunks::RegularSized((_, c, b)) => (c, b),
-                BranchChunks::IrregularSized(_) => {
-                    todo!()
-                }
-            };
-
-            let csize = *chunk_size as usize;
-            let begin = self.current_size[ib] * csize;
-            let end = (self.current_size[ib] + 1) * csize;
-
-            let mut ibuffer = buf[begin..end].to_vec();
-            outbuf.append(&mut ibuffer);
-
-            self.current_size[ib] += 1;
-
-            // trace!(
-            //     "self.current_size = {:?}, self.nb_entries = {:?}",
-            //     self.current_size,
-            //     self.nb_entries
-            // );
-
-            if self.current_size[ib] == self.nb_entries[ib] as usize {
-                self.output_buffers[ib] = None;
-
-                self.fill_output_one_branch(ib);
-            }
-        }
-
-        Some((0, size as i32, outbuf))
-    }
-}
-
-struct TryZiperBranches<'a> {
-    iterators: Vec<Box<dyn Iterator<Item = crate::Result<BranchChunks>> + 'a>>,
-    output_buffers: Vec<Option<BranchChunks>>,
-    current_size: Vec<usize>,
-    nb_entries: Vec<i32>,
-    stopped: bool,
-}
-
-impl<'a> TryZiperBranches<'a> {
-    fn new(branches: &'a [Branch]) -> Self {
-        let iterators = branches
-            .iter()
-            .map(|branch| branch.try_get_baskets_buffer())
-            .collect();
-        Self {
-            iterators,
-            output_buffers: Vec::new(),
-            current_size: Vec::new(),
-            nb_entries: Vec::new(),
-            stopped: false,
-        }
-    }
-
-    fn fill_output(&mut self) -> crate::Result<()> {
-        for it_branch in &mut self.iterators {
-            if let Some(chunk) = it_branch.next() {
-                let chunk = chunk?;
-                let n = match chunk {
-                    BranchChunks::RegularSized((n, _, _)) => n,
-                    BranchChunks::IrregularSized((n, _, _)) => n,
-                };
-                self.output_buffers.push(Some(chunk));
-                self.nb_entries.push(n);
-                self.current_size.push(0);
-            }
-        }
-        Ok(())
-    }
-
-    fn fill_output_one_branch(&mut self, num_branch: usize) -> crate::Result<()> {
-        let it_branch = &mut self.iterators[num_branch];
-        if let Some(chunk) = it_branch.next() {
-            let chunk = chunk?;
-            let n = match chunk {
-                BranchChunks::RegularSized((n, _, _)) => n,
-                BranchChunks::IrregularSized((n, _, _)) => n,
-            };
-            self.output_buffers[num_branch] = Some(chunk);
-            self.nb_entries[num_branch] = n;
-            self.current_size[num_branch] = 0;
-        }
-        Ok(())
-    }
-}
-
-impl Iterator for TryZiperBranches<'_> {
-    type Item = crate::Result<(u32, i32, Vec<u8>)>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.stopped {
-            return None;
-        }
-
-        if self.output_buffers.is_empty()
-            && let Err(e) = self.fill_output()
-        {
-            self.stopped = true;
-            return Some(Err(e));
-        }
-
-        if self.output_buffers.is_empty() {
-            return None;
-        }
-
-        for b in &self.output_buffers {
-            if b.is_none() {
-                return None;
-            }
-        }
-
-        let mut size = 0_usize;
-        for par in &self.output_buffers {
-            let Some(par) = par else {
-                return None;
-            };
-            let s = match par {
-                BranchChunks::RegularSized((_, s, _)) => *s,
-                BranchChunks::IrregularSized(_) => {
-                    self.stopped = true;
-                    return Some(Err(crate::error::Error::Format(
-                        "zipped irregular-sized branches are not supported".to_string(),
-                    )));
-                }
-            };
-            let Ok(s_usize) = usize::try_from(s) else {
-                self.stopped = true;
-                return Some(Err(crate::error::Error::Format(format!(
-                    "negative chunk size {s} in zipped branch"
-                ))));
-            };
-            size = match size.checked_add(s_usize) {
-                Some(v) => v,
-                None => {
-                    self.stopped = true;
-                    return Some(Err(crate::error::Error::Format(
-                        "chunk size overflow in zipped branch".to_string(),
-                    )));
-                }
-            };
-        }
-
-        let mut outbuf: Vec<u8> = Vec::with_capacity(size);
-
-        for ib in 0..self.current_size.len() {
-            let Some(chunk) = &self.output_buffers[ib] else {
-                return None;
-            };
-            let (chunk_size, buf) = match chunk {
-                BranchChunks::RegularSized((_, c, b)) => (*c, b),
-                BranchChunks::IrregularSized(_) => {
-                    self.stopped = true;
-                    return Some(Err(crate::error::Error::Format(
-                        "zipped irregular-sized branches are not supported".to_string(),
-                    )));
-                }
-            };
-
-            let Ok(csize) = usize::try_from(chunk_size) else {
-                self.stopped = true;
-                return Some(Err(crate::error::Error::Format(format!(
-                    "negative chunk size {chunk_size} in zipped branch"
-                ))));
-            };
-            let begin = self.current_size[ib] * csize;
-            let end = (self.current_size[ib] + 1) * csize;
-
-            let Some(slice) = buf.get(begin..end) else {
-                self.stopped = true;
-                return Some(Err(crate::error::Error::Format(format!(
-                    "zipped branch slice [{begin}..{end}] out of range (buf len {})",
-                    buf.len()
-                ))));
-            };
-            outbuf.extend_from_slice(slice);
-
-            self.current_size[ib] += 1;
-
-            if self.current_size[ib] == self.nb_entries[ib] as usize {
-                self.output_buffers[ib] = None;
-                if let Err(e) = self.fill_output_one_branch(ib) {
-                    self.stopped = true;
-                    return Some(Err(e));
-                }
-            }
-        }
-
-        Some(Ok((0, size as i32, outbuf)))
     }
 }
 

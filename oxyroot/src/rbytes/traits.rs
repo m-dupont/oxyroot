@@ -193,6 +193,9 @@ pub enum MarshallerKind {
     Struct {
         fields: Vec<StructField>,
     },
+    /// Default kind for internal or metadata [`Marshaler`] implementations
+    /// that do not describe a standalone `TTree` branch column.
+    Unsupported,
 }
 
 /// Trait that permits writing a type to an ROOT file.
@@ -435,21 +438,21 @@ pub trait Marshaler {
     where
         Self: Sized,
     {
-        unimplemented!("Marshaler.rust_type_to_kind for {}", type_name::<Self>())
+        MarshallerKind::Unsupported
     }
 
     fn root_code() -> String
     where
         Self: Sized,
     {
-        unimplemented!("Marshaler.root_code for {}", type_name::<Self>())
+        String::new()
     }
 
     fn class_name() -> String
     where
         Self: Sized,
     {
-        unimplemented!("Marshaler.class_name for {}", type_name::<Self>())
+        type_name::<Self>().to_string()
     }
 }
 

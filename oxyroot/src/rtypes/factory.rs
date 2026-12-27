@@ -161,13 +161,14 @@ impl<'a> Factory<'a> {
     where
         T: FactoryItemRead,
     {
-        if let Some(boxed) = self.get_as_box(s)
-            && let Ok(v) = boxed.downcast::<T>()
-        {
-            return Ok(v);
-        }
-
-        unimplemented!("should not happen")
+        let fct = self.get(s)?;
+        let boxed: Box<dyn FactoryItemRead> = fct();
+        boxed.downcast::<T>().map_err(|_| {
+            Error::Format(format!(
+                "factory item `{s}` cannot be downcast to `{}`",
+                std::any::type_name::<T>()
+            ))
+        })
     }
 
     #[allow(dead_code)] // used in tests
@@ -317,5 +318,17 @@ mod tests {
             assert_eq!(v.class(), "TList");
             assert_eq!(v.name(), "TList");
         }
+    }
+
+    #[test]
+    fn factory_get_as_boxtyped_reports_errors() {
+        let missing = FACTORY.get_as_boxtyped::<ReaderList>("NoSuchClass");
+        assert!(matches!(
+            missing,
+            Err(super::Error::ClassNameNotRegisteredInFactory(_))
+        ));
+
+        let mismatch = FACTORY.get_as_boxtyped::<crate::rcont::tmap::TMap>("TList");
+        assert!(matches!(mismatch, Err(super::Error::Format(_))));
     }
 }

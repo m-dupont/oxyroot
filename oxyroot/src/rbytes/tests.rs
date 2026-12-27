@@ -16,6 +16,31 @@ fn bool_array_root_code_uses_o() {
     assert_eq!(<[bool; 3] as Marshaler>::root_code(), "[3]/O");
 }
 
+#[test]
+fn manual_marshaler_defaults_are_non_panicking() {
+    struct ManualOnly(i32);
+
+    impl Marshaler for ManualOnly {
+        fn marshal(&self, w: &mut WBuffer) -> crate::rbytes::Result<i64> {
+            self.0.marshal(w)
+        }
+    }
+
+    assert_eq!(ManualOnly::kind(), MarshallerKind::Unsupported);
+    assert_eq!(ManualOnly::root_code(), "");
+    assert!(ManualOnly::class_name().contains("ManualOnly"));
+
+    let mut tree = crate::WriterTree::new("t");
+    tree.new_branch("m", std::iter::once(ManualOnly(42)));
+    let out = std::env::temp_dir().join(format!(
+        "oxyroot_q2_manual_marshaler_{}.root",
+        std::process::id()
+    ));
+    let mut file = crate::RootFile::create(&out).expect("create");
+    assert!(tree.write(&mut file).is_err());
+    let _ = std::fs::remove_file(&out);
+}
+
 /// `MarshallerKind::Array` for a 1D `[T; N]` keeps the single-extent shape
 /// `vec![N]` with the element Rust type name (unchanged behavior).
 #[test]

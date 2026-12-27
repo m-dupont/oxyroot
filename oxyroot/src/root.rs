@@ -15,10 +15,10 @@ pub mod traits {
 
     pub trait Named: Object {
         fn name(&self) -> &'_ str {
-            unimplemented!()
+            ""
         }
         fn title(&self) -> &'_ str {
-            unimplemented!()
+            ""
         }
 
         fn size_of(&self) -> i32 {
