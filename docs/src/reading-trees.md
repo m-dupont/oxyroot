@@ -148,8 +148,10 @@ Available methods on `Branch` when `parallel` is enabled:
 Use `RAYON_NUM_THREADS` (or a custom `rayon::ThreadPool`) to control the worker count.
 
 ```rust,no_run
+# #[cfg(feature = "parallel")]
 use oxyroot::RootFile;
 
+# #[cfg(feature = "parallel")]
 fn main() -> oxyroot::Result<()> {
     let mut file = RootFile::open("events.root")?;
     let tree = file.get_tree("events")?;
@@ -157,6 +159,8 @@ fn main() -> oxyroot::Result<()> {
     println!("read {} entries in parallel", pt.len());
     Ok(())
 }
+# #[cfg(not(feature = "parallel"))]
+# fn main() {}
 ```
 
 ### Multi-leaf Branches & Geant4 Row-wise Ntuples
