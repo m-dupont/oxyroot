@@ -491,6 +491,11 @@ def build_parser(dotenv: dict[str, str] | None = None) -> argparse.ArgumentParse
         help="never append the snapshot to benches/history/<host>.jsonl",
     )
     parser.add_argument(
+        "--commit",
+        action="store_true",
+        help="stage and commit benches/history/<host>.jsonl after recording",
+    )
+    parser.add_argument(
         "--base",
         default=None,
         help="base selector from history JSONL for comparison report (default: -1)",
@@ -557,6 +562,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # A/B compare mode runs base and head back-to-back on the remote host.
     if args.compare:
+        if args.commit:
+            raise SystemExit("error: --commit cannot be combined with --compare.")
         assert git_remote is not None
         base_sha = _run_capture(["git", "rev-parse", "--short=12", args.compare])
         base_script = build_remote_bench_script(
@@ -724,12 +731,18 @@ def main(argv: list[str] | None = None) -> int:
         wip=args.wip,
     )
     record_enabled = should_record(args)
+    if args.commit and not record_enabled:
+        raise SystemExit(
+            "error: --commit requires recording a snapshot "
+            "(cannot combine with --no-record, --wip, or --filter without --record)."
+        )
 
     if args.dry_run:
         print(f"# mode: {'wip (rsync)' if args.wip else f'clean (git {git_remote})'}")
         print(f"# host: {host} ({args.ssh_target}, {cores_label})")
         print(f"# local HEAD: {local_sha} ({local_branch}, dirty={local_dirty})")
         print(f"# record to history: {record_enabled}")
+        print(f"# commit history: {args.commit}")
         if args.wip:
             print("# step 1: ensure remote clone exists")
             print(f"ssh {args.ssh_target} bash -s  # clone if missing")
@@ -831,6 +844,17 @@ def main(argv: list[str] | None = None) -> int:
             host=host,
         )
     )
+
+    if args.commit:
+        tag = args.label or local_sha[:7]
+        commit_msg = f"chore(bench): record {tag} baseline"
+        subprocess.run(["git", "add", "--", str(history_file)], check=True)
+        subprocess.run(["git", "commit", "-m", commit_msg], check=True)
+        committed_sha = _run_capture(["git", "rev-parse", "--short=7", "HEAD"])
+        print(
+            f"==> Committed {history_file} ({committed_sha}: {commit_msg})",
+            file=sys.stderr,
+        )
     return 0
 
 

@@ -12,6 +12,10 @@ publish:
 bench-remote label="":
     python3 scripts/bench_remote.py {{ if label != "" { "--label " + label } else { "" } }}
 
+# Run official remote benchmark, print comparison vs last snapshot, and commit history JSONL
+bench-record label="":
+    python3 scripts/bench_remote.py --commit {{ if label != "" { "--label " + label } else { "" } }}
+
 # Run WIP benchmark on the remote host via rsync (does not record history by default)
 bench-wip filter="":
     python3 scripts/bench_remote.py --wip {{ if filter != "" { "--filter " + filter } else { "" } }}
@@ -39,3 +43,7 @@ bench-report base="-2" head="-1":
 # Compare oxyroot vs ROOT vs uproot vs groot on the remote host configured in .env
 bench-compare warmup="1" runs="7":
     python3 benches/compare/run.py --remote --warmup {{warmup}} --runs {{runs}}
+
+# Run cross-engine comparison, print table + delta vs last snapshot, and commit history JSONL
+bench-compare-record label="" warmup="1" runs="7":
+    python3 benches/compare/run.py --remote --commit --warmup {{warmup}} --runs {{runs}} {{ if label != "" { "--label " + label } else { "" } }}

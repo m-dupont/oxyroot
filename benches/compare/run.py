@@ -13,6 +13,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import math
 import os
@@ -21,6 +22,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+JSONL_BEGIN = "__OXYROOT_COMPARE_JSONL_BEGIN__"
+JSONL_END = "__OXYROOT_COMPARE_JSONL_END__"
+DEFAULT_THRESHOLD = 5.0
 
 CASE_ORDER = [
     ("read_f64_128mb", "16M f64, none (1T)", 128.0),
@@ -59,6 +64,126 @@ def load_dotenv(path: Path) -> dict[str, str]:
         k, v = line.split("=", 1)
         values[k.strip()] = v.strip().strip('"').strip("'")
     return values
+
+
+def derive_host_from_ssh(ssh_target: str) -> str:
+    host_part = ssh_target.rsplit("@", 1)[-1].strip()
+    short = host_part.split(".", 1)[0].strip()
+    return short or "remote"
+
+
+def _git_capture(repo_root: Path, *git_args: str) -> str:
+    return subprocess.check_output(
+        ["git", *git_args], cwd=repo_root, text=True
+    ).strip()
+
+
+def _local_git_state(repo_root: Path) -> tuple[str, str, bool]:
+    sha = _git_capture(repo_root, "rev-parse", "--short=12", "HEAD")
+    branch = _git_capture(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
+    dirty = bool(_git_capture(repo_root, "status", "--porcelain"))
+    return sha, branch, dirty
+
+
+def records_to_results(records: list[dict]) -> dict[str, dict[str, dict]]:
+    results: dict[str, dict[str, dict]] = {}
+    for rec in records:
+        case = rec.get("case")
+        engine = rec.get("engine")
+        if not case or not engine:
+            continue
+        results.setdefault(case, {})[engine] = {
+            "median_ms": rec.get("median_ms"),
+            "checksum": rec.get("checksum"),
+            "status": rec.get("status"),
+        }
+    return results
+
+
+def load_compare_history(path: Path) -> list[dict]:
+    if not path.is_file():
+        return []
+    entries: list[dict] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            entries.append(json.loads(line))
+    return entries
+
+
+def append_compare_history(path: Path, entry: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, sort_keys=True) + "\n")
+
+
+def _fmt_ms(ms: float) -> str:
+    return f"{ms * 1000.0:.1f} us" if ms < 1.0 else f"{ms:.2f} ms"
+
+
+def render_delta_report(
+    previous_entry: dict | None,
+    head_entry: dict,
+    threshold: float = DEFAULT_THRESHOLD,
+) -> str:
+    if previous_entry is None:
+        return "\n_(No previous cross-engine snapshot to compare against yet.)_"
+
+    base_res = previous_entry.get("results") or {}
+    head_res = head_entry.get("results") or {}
+    base_label = previous_entry.get("label") or previous_entry.get("commit", "?")
+    head_label = head_entry.get("label") or head_entry.get("commit", "?")
+
+    lines = [
+        "",
+        "## Delta vs previous recorded snapshot",
+        "",
+        f"- base: `{previous_entry.get('commit', '?')}` ({base_label}, {previous_entry.get('timestamp', '?')})",
+        f"- head: `{head_entry.get('commit', '?')}` ({head_label}, {head_entry.get('timestamp', '?')})",
+        f"- threshold: {threshold:.1f}%",
+        "",
+        "| Case | Engine | Base | Head | Delta | Speedup | Status |",
+        "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+    ]
+    rows = 0
+    for case, _, _ in CASE_ORDER:
+        h_engines = head_res.get(case) or {}
+        b_engines = base_res.get(case) or {}
+        for engine, h_rec in sorted(h_engines.items()):
+            b_rec = b_engines.get(engine)
+            if not b_rec:
+                continue
+            if h_rec.get("status") != "ok" or b_rec.get("status") != "ok":
+                continue
+            b_ms = b_rec.get("median_ms")
+            h_ms = h_rec.get("median_ms")
+            if not b_ms or not h_ms or b_ms <= 0 or h_ms <= 0:
+                continue
+            delta_pct = (h_ms - b_ms) / b_ms * 100.0
+            speedup = b_ms / h_ms
+            if delta_pct <= -threshold:
+                status = "🚀"
+            elif delta_pct >= threshold:
+                status = "⚠️"
+            else:
+                status = "≈"
+            lines.append(
+                f"| `{case}` | {engine} | {_fmt_ms(b_ms)} | {_fmt_ms(h_ms)} | "
+                f"{delta_pct:+.1f}% | {speedup:.2f}x | {status} |"
+            )
+            rows += 1
+    if rows == 0:
+        return "\n_(No overlapping benchmark cases with previous snapshot.)_"
+    return "\n".join(lines)
+
+
+def extract_compare_json(stdout: str) -> tuple[str, list[dict]]:
+    if JSONL_BEGIN not in stdout or JSONL_END not in stdout:
+        return stdout, []
+    before, rest = stdout.split(JSONL_BEGIN, 1)
+    payload, after = rest.split(JSONL_END, 1)
+    cleaned = before.rstrip() + ("\n" + after.lstrip() if after.strip() else "\n")
+    return cleaned, json.loads(payload.strip())
 
 
 def run_json_cmd(cmd: list[str], env: dict[str, str] | None = None, cwd: Path | None = None) -> list[dict]:
@@ -249,6 +374,10 @@ def run_local(args: argparse.Namespace) -> int:
         return 2
 
     print("\nChecksum parity: OK across all engines and cases.")
+    if args.emit_json:
+        print(JSONL_BEGIN)
+        print(json.dumps(all_records))
+        print(JSONL_END)
     return 0
 
 
@@ -262,6 +391,15 @@ def run_remote(args: argparse.Namespace) -> int:
     ssh_dest = cfg("OXYROOT_BENCH_SSH")
     if not ssh_dest:
         print("ERROR: OXYROOT_BENCH_SSH is not set (configure .env or env var).", file=sys.stderr)
+        return 1
+
+    host = cfg("OXYROOT_BENCH_HOST") or derive_host_from_ssh(ssh_dest)
+    local_sha, local_branch, local_dirty = _local_git_state(repo_root)
+    if args.commit and local_dirty:
+        print(
+            "ERROR: local git worktree has uncommitted changes; commit them before using --commit.",
+            file=sys.stderr,
+        )
         return 1
 
     remote_dir = cfg("OXYROOT_BENCH_DIR", ".cache/oxyroot-bench")
@@ -280,7 +418,7 @@ def run_remote(args: argparse.Namespace) -> int:
     if thisroot:
         setup_parts.append(f"source {shlex.quote(thisroot)} >/dev/null 2>&1")
     py_cmd = (
-        f"python3 benches/compare/run.py --local "
+        f"python3 benches/compare/run.py --local --emit-json "
         f"--warmup {int(args.warmup)} --runs {int(args.runs)}"
     )
     if cores:
@@ -289,8 +427,52 @@ def run_remote(args: argparse.Namespace) -> int:
     remote_script = " && ".join(setup_parts)
 
     print(f"==> Running cross-engine comparison on {ssh_dest}" + (f" (taskset -c {cores})" if cores else "") + " ...", file=sys.stderr, flush=True)
-    proc = subprocess.run(["ssh", ssh_dest, "bash", "-lc", shlex.quote(remote_script)], check=False)
-    return proc.returncode
+    proc = subprocess.run(
+        ["ssh", ssh_dest, "bash", "-lc", shlex.quote(remote_script)],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=sys.stderr,
+        check=False,
+    )
+    table_output, records = extract_compare_json(proc.stdout or "")
+    if table_output:
+        sys.stdout.write(table_output)
+        sys.stdout.flush()
+    if proc.returncode != 0:
+        return proc.returncode
+
+    history_file = repo_root / "benches" / "history" / f"compare-{host}.jsonl"
+    previous_entries = load_compare_history(history_file)
+    previous_entry = previous_entries[-1] if previous_entries else None
+
+    entry = {
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "host": host,
+        "commit": local_sha,
+        "branch": local_branch,
+        "dirty": local_dirty,
+        "label": args.label,
+        "warmup": args.warmup,
+        "runs": args.runs,
+        "results": records_to_results(records),
+    }
+
+    print(render_delta_report(previous_entry, entry, threshold=args.threshold))
+
+    if args.record or args.commit:
+        append_compare_history(history_file, entry)
+        print(f"==> Recorded snapshot into {history_file.relative_to(repo_root)}", file=sys.stderr)
+
+    if args.commit:
+        tag = args.label or local_sha[:7]
+        commit_msg = f"chore(bench): record compare {tag} baseline"
+        rel_history = str(history_file.relative_to(repo_root))
+        subprocess.run(["git", "add", "--", rel_history], cwd=repo_root, check=True)
+        subprocess.run(["git", "commit", "-m", commit_msg], cwd=repo_root, check=True)
+        committed_sha = _git_capture(repo_root, "rev-parse", "--short=7", "HEAD")
+        print(f"==> Committed {rel_history} ({committed_sha}: {commit_msg})", file=sys.stderr)
+
+    return 0
 
 
 def main() -> int:
@@ -301,6 +483,11 @@ def main() -> int:
     parser.add_argument("--workdir", type=Path, default=Path("/tmp/oxyroot-compare"))
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--runs", type=int, default=7)
+    parser.add_argument("--label", default=None, help="optional label for the recorded snapshot")
+    parser.add_argument("--record", action="store_true", help="append snapshot to benches/history/compare-<host>.jsonl")
+    parser.add_argument("--commit", action="store_true", help="record and commit benches/history/compare-<host>.jsonl")
+    parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD, help="percent threshold for delta markers")
+    parser.add_argument("--emit-json", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.local:

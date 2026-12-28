@@ -207,29 +207,29 @@ Settings in `.env` (`OXYROOT_BENCH_SSH`, `OXYROOT_BENCH_HOST`, `OXYROOT_BENCH_GI
   just bench-ab HEAD~1 read_large 2             # compare previous commit vs HEAD (2 rounds)
   just bench-ab master read_primitives 2        # compare master vs current feature branch
   ```
-- **Official recorded run** (requires a clean working tree; pushes `HEAD` to `refs/heads/_bench`, runs the full suite, and appends a snapshot to `benches/history/<host>.jsonl`):
+- **Official recorded run** (requires a clean working tree; pushes `HEAD` to `refs/heads/_bench`, runs the full suite, appends a snapshot to `benches/history/<host>.jsonl`, and prints the comparison against the previous snapshot):
   ```bash
-  just bench-remote "short-label"
+  just bench-remote "short-label"               # record & print report (uncommitted)
+  just bench-record "short-label"               # record, print report, and commit history JSONL
   ```
 
-#### Inspecting & committing history
+#### Inspecting history
 
-Only `just bench-remote` (without `--filter`) and `python3 scripts/bench_track.py record` write to `benches/history/<host>.jsonl`. After an official run:
+Only `just bench-remote`, `just bench-record`, and `python3 scripts/bench_track.py record` write to `benches/history/<host>.jsonl`:
 
 ```bash
 just bench-list                                 # list snapshots in benches/history/<host>.jsonl
 just bench-report -2 -1                         # compare the two latest snapshots
-git add benches/history/<host>.jsonl
-git commit -m "chore(bench): record <short-label> baseline"
 ```
 
 ### 2. Cross-engine comparison (ROOT / uproot / groot)
 
-Runs `oxyroot`, ROOT (`TTreeReader` + `RDataFrame`), `uproot`, and `groot` on shared ROOT-generated fixtures, checks numerical parity across all engines, and prints a Markdown summary table (does not modify `benches/history/`):
+Runs `oxyroot`, ROOT (`TTreeReader` + `RDataFrame`), `uproot`, and `groot` on shared ROOT-generated fixtures, checks numerical parity across all engines, and prints a Markdown summary table plus the delta against the last recorded snapshot in `benches/history/compare-<host>.jsonl`:
 
 ```bash
-just bench-compare                              # uses OXYROOT_BENCH_SSH and OXYROOT_BENCH_THISROOT from .env
+just bench-compare                              # run & print table + delta (does not record)
 just bench-compare 1 7                          # custom warmup / measured runs
+just bench-compare-record "short-label"         # run, print table + delta, and commit history JSONL
 ```
 
 ## See also
