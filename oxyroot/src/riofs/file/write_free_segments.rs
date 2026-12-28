@@ -52,7 +52,7 @@ impl RootFile {
             span.marshal(&mut buf)?;
         }
 
-        if buf.pos() != nbytes.into() {
+        if buf.pos() != i64::from(nbytes) {
             return Err(Error::Format(format!(
                 "free-segment buffer length mismatch: marshalled {} bytes, expected {}",
                 buf.pos(),
