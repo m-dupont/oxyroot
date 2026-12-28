@@ -212,8 +212,7 @@ struct ParFixedBatchIter<'a, T> {
     embedded_done: bool,
     batch_size: usize,
     pending: VecDeque<Vec<T>>,
-    current: Vec<T>,
-    current_pos: usize,
+    current: std::vec::IntoIter<T>,
     stopped: bool,
     _marker: PhantomData<fn() -> T>,
 }
@@ -237,8 +236,7 @@ where
             embedded_done: false,
             batch_size: batch_size.max(1),
             pending: VecDeque::new(),
-            current: Vec::new(),
-            current_pos: 0,
+            current: Vec::new().into_iter(),
             stopped: false,
             _marker: PhantomData,
         }
@@ -293,14 +291,14 @@ where
         }
 
         loop {
-            if self.current_pos >= self.current.len() {
-                self.current.clear();
-                self.current_pos = 0;
+            if self.current.len() == 0 {
                 if let Some(next_vec) = self.pending.pop_front() {
                     if next_vec.len() <= self.batch_size {
+                        // Zero-copy fast path: the whole decoded basket
+                        // fits in one batch.
                         return Some(Ok(next_vec));
                     }
-                    self.current = next_vec;
+                    self.current = next_vec.into_iter();
                 } else if self.next_basket < self.end_basket
                     || (self.include_embedded && !self.embedded_done)
                 {
@@ -314,16 +312,8 @@ where
                 }
             }
 
-            let avail = self.current.len() - self.current_pos;
-            if avail <= self.batch_size && self.current_pos == 0 {
-                let whole = std::mem::take(&mut self.current);
-                return Some(Ok(whole));
-            }
-            let take = avail.min(self.batch_size);
-            let out: Vec<T> = self
-                .current
-                .drain(self.current_pos..self.current_pos + take)
-                .collect();
+            let take = self.batch_size.min(self.current.len());
+            let out: Vec<T> = self.current.by_ref().take(take).collect();
             return Some(Ok(out));
         }
     }
@@ -546,6 +536,159 @@ impl Branch {
 #[cfg(test)]
 mod tests {
     use crate::{Compression, RootFile, WriterTree};
+
+    /// Collect `as_par_batch_iter` batches for an `f64` branch, preserving the
+    /// exact sequence of `Vec<f64>` batches (lengths and contents).
+    fn par_batches(
+        tree: &crate::ReaderTree,
+        branch_name: &str,
+        batch_size: usize,
+    ) -> Vec<Vec<f64>> {
+        tree.branch(branch_name)
+            .expect("branch")
+            .as_par_batch_iter::<f64>(batch_size)
+            .expect("as_par_batch_iter")
+            .map(|batch| batch.expect("batch"))
+            .collect()
+    }
+
+    /// Write an uncompressed `f64` tree with a single branch of `n` entries
+    /// (`i as f64 * 0.5 + 1.25`) using the given on-disk basket size, and
+    /// return the file path plus the expected values.
+    fn write_f64_fixture(tag: &str, n: usize, basket_size: i32) -> (std::path::PathBuf, Vec<f64>) {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_par_batch_{tag}_{}.root",
+            std::process::id()
+        ));
+        let expected: Vec<f64> = (0..n).map(|i| i as f64 * 0.5 + 1.25).collect();
+        {
+            let mut file =
+                RootFile::create_with_compression(&path, Compression::None).expect("create");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch_with_basket_size("v", expected.iter().copied(), basket_size);
+            tree.write(&mut file).expect("write");
+            file.close().expect("close");
+        }
+        (path, expected)
+    }
+
+    /// A single large basket split into many batches: exact element ordering
+    /// and exact batch lengths, including the final partial batch. A 1 MiB
+    /// basket holds the whole 100_000-entry branch (800 KiB), so `refill_wave`
+    /// decodes exactly one chunk and `batch_size = 1024` forces multiple
+    /// `IntoIter` chunks per decoded basket.
+    #[test]
+    fn par_batch_iter_splits_large_basket_with_exact_lengths() {
+        const N: usize = 100_000;
+        const BATCH: usize = 1024;
+        let (path, expected) = write_f64_fixture("large", N, 1024 * 1024);
+
+        let mut file = RootFile::open(&path).expect("open");
+        let tree = file.get_tree("t").expect("tree");
+        let batches = par_batches(&tree, "v", BATCH);
+
+        assert!(!batches.is_empty());
+        for (idx, batch) in batches.iter().enumerate() {
+            let expected_len = BATCH.min(N - idx * BATCH);
+            assert_eq!(batch.len(), expected_len, "batch {idx} length");
+            assert_eq!(
+                batch.as_slice(),
+                &expected[idx * BATCH..idx * BATCH + expected_len],
+                "batch {idx} contents"
+            );
+        }
+        assert_eq!(batches.iter().map(Vec::len).sum::<usize>(), N);
+
+        drop(tree);
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Batches must never be coalesced across decoded-basket boundaries: with
+    /// tiny baskets (~12 entries each at `MIN_BASKET_SIZE`) and a `batch_size`
+    /// larger than any basket, every batch is exactly one decoded chunk, so
+    /// every batch is shorter than `batch_size` and the concatenation still
+    /// reproduces the input order exactly.
+    #[test]
+    fn par_batch_iter_never_coalesces_across_baskets() {
+        const N: usize = 5_000;
+        const BATCH: usize = 1024;
+        let (path, expected) = write_f64_fixture("tiny_baskets", N, 100);
+
+        let mut file = RootFile::open(&path).expect("open");
+        let tree = file.get_tree("t").expect("tree");
+        let batches = par_batches(&tree, "v", BATCH);
+
+        assert!(batches.len() > 1, "expected multiple decoded baskets");
+        for batch in &batches {
+            assert!(
+                batch.len() < BATCH,
+                "batch of {} entries should not reach batch_size {}",
+                batch.len(),
+                BATCH
+            );
+        }
+        let flattened: Vec<f64> = batches.into_iter().flatten().collect();
+        assert_eq!(flattened, expected);
+
+        drop(tree);
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Exact-multiple basket size: `N == 3 * batch_size` yields exactly three
+    /// full batches (no spurious empty trailing batch). Uses a basket size
+    /// large enough to hold the whole branch in one decoded chunk.
+    #[test]
+    fn par_batch_iter_exact_multiple_has_no_trailing_empty_batch() {
+        const BATCH: usize = 1_000;
+        const N: usize = 3 * BATCH;
+        let (path, expected) = write_f64_fixture("exact_multiple", N, 1024 * 1024);
+
+        let mut file = RootFile::open(&path).expect("open");
+        let tree = file.get_tree("t").expect("tree");
+        let batches = par_batches(&tree, "v", BATCH);
+
+        assert_eq!(batches.len(), 3, "expected exactly three full batches");
+        for (idx, batch) in batches.iter().enumerate() {
+            assert_eq!(batch.len(), BATCH, "batch {idx} length");
+            assert_eq!(
+                batch.as_slice(),
+                &expected[idx * BATCH..(idx + 1) * BATCH],
+                "batch {idx} contents"
+            );
+        }
+
+        drop(tree);
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A basket smaller than `batch_size` is returned as a single batch, and
+    /// `batch_size == 0` behaves as `batch_size == 1` (clamped in `new`).
+    #[test]
+    fn par_batch_iter_small_basket_and_zero_batch_size() {
+        const N: usize = 37;
+        let (path, expected) = write_f64_fixture("small", N, 32 * 1024);
+
+        let mut file = RootFile::open(&path).expect("open");
+        let tree = file.get_tree("t").expect("tree");
+
+        let batches = par_batches(&tree, "v", 1_000);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(batches[0], expected);
+
+        let ones = par_batches(&tree, "v", 0);
+        assert_eq!(ones.len(), N);
+        for (idx, batch) in ones.iter().enumerate() {
+            assert_eq!(batch.len(), 1, "batch {idx} length for batch_size 0");
+            assert_eq!(batch[0], expected[idx]);
+        }
+
+        drop(tree);
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn parallel_iters_and_collect_match_sequential_parity() {
