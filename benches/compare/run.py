@@ -5,8 +5,9 @@ Supports:
   --local   Build all available engines under /tmp/oxyroot-compare, generate
             shared ROOT fixtures, run all cases, verify checksum parity, and
             print a Markdown comparison table.
-  --remote  Rsync the repo to OXYROOT_BENCH_SSH (from env/.env), pin with
-            taskset -c OXYROOT_BENCH_CORES, source OXYROOT_BENCH_THISROOT, and
+  --remote  Rsync the repo to OXYROOT_BENCH_SSH (from env/.env), forward the
+            resolved --taskset (from OXYROOT_BENCH_CORES) so each benchmark
+            runner is pinned remotely, source OXYROOT_BENCH_THISROOT, and
             invoke `--local` remotely.
 """
 
@@ -17,6 +18,7 @@ import datetime
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -64,6 +66,38 @@ def load_dotenv(path: Path) -> dict[str, str]:
         k, v = line.split("=", 1)
         values[k.strip()] = v.strip().strip('"').strip("'")
     return values
+
+
+def resolve_taskset(cli_value: str | None, env_value: str | None) -> str | None:
+    """Return effective CPU spec, or None when pinning is disabled."""
+    if cli_value is not None:
+        return cli_value.strip() or None
+    if env_value is not None:
+        return env_value.strip() or None
+    return None
+
+
+_TASKSET_SPEC_RE = re.compile(r"^[0-9]+([,-][0-9]+)*$")
+
+
+def _validate_taskset_spec(cpus: str) -> None:
+    if not _TASKSET_SPEC_RE.match(cpus):
+        raise ValueError(f"Invalid --taskset CPU spec: {cpus!r}")
+
+
+def wrap_with_taskset(cmd: list[str], cpus: str | None, *, has_taskset: bool) -> list[str]:
+    """Prepend ``taskset -c <cpus>`` to *cmd* when pinning is requested and available.
+
+    Pure helper: no I/O. Returns *cmd* unchanged when *cpus* is ``None`` or
+    empty, or when ``taskset`` is unavailable. Raises ``ValueError`` on a
+    malformed CPU spec so no shell injection can slip through.
+    """
+    if not cpus:
+        return list(cmd)
+    _validate_taskset_spec(cpus)
+    if has_taskset:
+        return ["taskset", "-c", cpus, *cmd]
+    return list(cmd)
 
 
 def derive_host_from_ssh(ssh_target: str) -> str:
@@ -230,6 +264,17 @@ def run_local(args: argparse.Namespace) -> int:
     env = os.environ.copy()
     env["PATH"] = f"{Path.home() / '.local/bin'}:{Path.home() / '.cargo/bin'}:/usr/local/go/bin:{Path.home() / 'go/bin'}:{env.get('PATH', '')}"
 
+    has_taskset = shutil.which("taskset", path=env["PATH"]) is not None
+    if args.taskset:
+        _validate_taskset_spec(args.taskset)
+        if not has_taskset:
+            print(
+                f"WARNING: --taskset {args.taskset} requested but taskset is not available; "
+                "running without CPU pinning.",
+                file=sys.stderr,
+                flush=True,
+            )
+
     if not shutil.which("root-config", path=env["PATH"]):
         print("ERROR: root-config not found in PATH (source thisroot.sh or set OXYROOT_BENCH_THISROOT).", file=sys.stderr)
         return 1
@@ -296,23 +341,27 @@ def run_local(args: argparse.Namespace) -> int:
 
     oxy_run_env = env.copy()
     oxy_run_env.setdefault("RAYON_NUM_THREADS", "4")
-    all_records.extend(run_json_cmd([str(oxy_bin), *common], env=oxy_run_env))
-    all_records.extend(run_json_cmd([str(root_bin), "--mode", "1t", *common], env=env))
-    all_records.extend(run_json_cmd([str(root_bin), "--mode", "4t", *common], env=env))
+    all_records.extend(run_json_cmd(wrap_with_taskset([str(oxy_bin), *common], args.taskset, has_taskset=has_taskset), env=oxy_run_env))
+    all_records.extend(run_json_cmd(wrap_with_taskset([str(root_bin), "--mode", "1t", *common], args.taskset, has_taskset=has_taskset), env=env))
+    all_records.extend(run_json_cmd(wrap_with_taskset([str(root_bin), "--mode", "4t", *common], args.taskset, has_taskset=has_taskset), env=env))
 
     if shutil.which("uv", path=env["PATH"]):
         all_records.extend(
             run_json_cmd(
-                [
-                    "uv", "run", "--quiet",
-                    "--with", "uproot",
-                    "--with", "awkward",
-                    "--with", "numpy",
-                    "--with", "lz4",
-                    "--with", "zstandard",
-                    "python3", str(compare_dir / "bench_uproot.py"),
-                    *common,
-                ],
+                wrap_with_taskset(
+                    [
+                        "uv", "run", "--quiet",
+                        "--with", "uproot",
+                        "--with", "awkward",
+                        "--with", "numpy",
+                        "--with", "lz4",
+                        "--with", "zstandard",
+                        "python3", str(compare_dir / "bench_uproot.py"),
+                        *common,
+                    ],
+                    args.taskset,
+                    has_taskset=has_taskset,
+                ),
                 env=env,
             )
         )
@@ -320,7 +369,7 @@ def run_local(args: argparse.Namespace) -> int:
         print("WARNING: uv not found; skipping uproot.", file=sys.stderr)
 
     if groot_bin is not None:
-        all_records.extend(run_json_cmd([str(groot_bin), *common], env=env))
+        all_records.extend(run_json_cmd(wrap_with_taskset([str(groot_bin), *common], args.taskset, has_taskset=has_taskset), env=env))
 
     # 6. Checksum parity verification on read cases
     parity_errors: list[str] = []
@@ -343,7 +392,8 @@ def run_local(args: argparse.Namespace) -> int:
 
     # 7. Print Markdown table
     print("\n# Cross-engine benchmark comparison\n")
-    print(f"- warmup: {args.warmup}, runs: {args.runs} (median)\n")
+    print(f"- warmup: {args.warmup}, runs: {args.runs} (median)")
+    print(f"- taskset: {'-c ' + args.taskset if args.taskset else 'none'}\n")
     print("| Case | Description | Engine | Median | Throughput | Checksum | Status |")
     print("| --- | --- | --- | ---: | ---: | ---: | --- |")
 
@@ -403,7 +453,6 @@ def run_remote(args: argparse.Namespace) -> int:
         return 1
 
     remote_dir = cfg("OXYROOT_BENCH_DIR", ".cache/oxyroot-bench")
-    cores = cfg("OXYROOT_BENCH_CORES")
     thisroot = cfg("OXYROOT_BENCH_THISROOT")
 
     rsync_cmd = ["rsync", "-az", "--delete"]
@@ -417,16 +466,23 @@ def run_remote(args: argparse.Namespace) -> int:
     setup_parts = [f"cd {shlex.quote(remote_dir)}"]
     if thisroot:
         setup_parts.append(f"source {shlex.quote(thisroot)} >/dev/null 2>&1")
-    py_cmd = (
-        f"python3 benches/compare/run.py --local --emit-json "
-        f"--warmup {int(args.warmup)} --runs {int(args.runs)}"
-    )
-    if cores:
-        py_cmd = f"taskset -c {shlex.quote(cores)} {py_cmd}"
+    py_argv = [
+        "python3", "benches/compare/run.py", "--local", "--emit-json",
+        "--warmup", str(int(args.warmup)),
+        "--runs", str(int(args.runs)),
+        "--taskset", args.taskset or "",
+    ]
+    py_cmd = " ".join(shlex.quote(a) for a in py_argv)
     setup_parts.append(py_cmd)
     remote_script = " && ".join(setup_parts)
 
-    print(f"==> Running cross-engine comparison on {ssh_dest}" + (f" (taskset -c {cores})" if cores else "") + " ...", file=sys.stderr, flush=True)
+    print(
+        f"==> Running cross-engine comparison on {ssh_dest}"
+        + (f" (taskset -c {args.taskset})" if args.taskset else " (no taskset)")
+        + " ...",
+        file=sys.stderr,
+        flush=True,
+    )
     proc = subprocess.run(
         ["ssh", ssh_dest, "bash", "-lc", shlex.quote(remote_script)],
         text=True,
@@ -487,8 +543,19 @@ def main() -> int:
     parser.add_argument("--record", action="store_true", help="append snapshot to benches/history/compare-<host>.jsonl")
     parser.add_argument("--commit", action="store_true", help="record and commit benches/history/compare-<host>.jsonl")
     parser.add_argument("--threshold", type=float, default=DEFAULT_THRESHOLD, help="percent threshold for delta markers")
+    parser.add_argument(
+        "--taskset",
+        type=str,
+        default=None,
+        help="CPU list passed to `taskset -c` for benchmark runners "
+        "(env/.env: OXYROOT_BENCH_CORES; pass --taskset '' to disable pinning)",
+    )
     parser.add_argument("--emit-json", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    dotenv = load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+    env_cores = os.environ.get("OXYROOT_BENCH_CORES") or dotenv.get("OXYROOT_BENCH_CORES")
+    args.taskset = resolve_taskset(args.taskset, env_cores)
 
     if args.local:
         return run_local(args)
