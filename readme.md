@@ -171,9 +171,16 @@ oxyroot = { version = "0.1", features = ["derive", "zlib-ng", "parallel"] }
 
 ## Benchmarks
 
-`oxyroot` includes Criterion benchmarks (`oxyroot/benches/read.rs` and `write.rs`) plus two stdlib-only Python helpers (`scripts/bench_track.py` and `scripts/bench_remote.py`):
+`oxyroot` ships **two distinct benchmark suites**:
 
-### Local runs
+| Suite | Purpose | Code | Fixtures | Commands |
+| --- | --- | --- | --- | --- |
+| **Criterion (internal)** | Track `oxyroot` performance across commits & A/B test changes | `oxyroot/benches/{read,write}.rs` | Generated on the fly by `oxyroot` (32 KiB default baskets) | `just bench-local`, `just bench-wip`, `just bench-ab`, `just bench-remote` |
+| **Cross-engine** | Compare `oxyroot` against ROOT, `uproot`, and `groot` on the same files | `benches/compare/run.py` | Generated once by ROOT C++ (large auto-sized baskets) | `just bench-compare` |
+
+### 1. Criterion suite (internal tracking & A/B)
+
+#### Local runs
 
 ```bash
 cargo bench -p oxyroot --all-features           # full Criterion suite
@@ -181,26 +188,49 @@ just bench-quick read_primitives                # fast iteration (0.2s/0.5s/10 s
 just bench-local                                # full local suite via just
 ```
 
-### Tracking & reports
+#### Remote host runs (SSH)
 
-```bash
-python3 scripts/bench_track.py record --label my-run
-just bench-list                                 # list snapshots in benches/history/<host>.jsonl
-just bench-report -2 -1                         # compare the two latest snapshots
-```
-
-### Remote host runs (SSH)
-
-To run reproducible benchmarks on a dedicated remote Linux machine without committing host-specific details:
+To run reproducible benchmarks on a dedicated remote Linux machine without committing host-specific settings:
 
 ```bash
 cp .env.example .env                            # edit OXYROOT_BENCH_SSH (gitignored)
-just bench-remote "opt-label"                   # clean run via refs/heads/_bench -> records JSONL
-just bench-wip read_primitives/open_f64         # rsync WIP tree (does not modify history)
-just bench-ab master read_primitives 2          # alternating A/B comparison (median of rounds)
 ```
 
-Settings in `.env` (`OXYROOT_BENCH_SSH`, `OXYROOT_BENCH_HOST`, `OXYROOT_BENCH_GIT_REMOTE`, `OXYROOT_BENCH_REPO_URL`, `OXYROOT_BENCH_DIR`, `OXYROOT_BENCH_CORES`) can also be overridden via environment variables or CLI flags (`CLI > env > .env`).
+Settings in `.env` (`OXYROOT_BENCH_SSH`, `OXYROOT_BENCH_HOST`, `OXYROOT_BENCH_GIT_REMOTE`, `OXYROOT_BENCH_REPO_URL`, `OXYROOT_BENCH_DIR`, `OXYROOT_BENCH_CORES`, `OXYROOT_BENCH_THISROOT`) can also be overridden via environment variables or CLI flags (`CLI > env > .env`).
+
+- **Fast WIP check** (rsyncs local working tree, never modifies history):
+  ```bash
+  just bench-wip read_primitives/open_f64
+  ```
+- **Alternating A/B comparison** (compares `<base>` vs `HEAD` in the same SSH session, does not modify history; requires a clean working tree):
+  ```bash
+  just bench-ab HEAD~1 read_large 2             # compare previous commit vs HEAD (2 rounds)
+  just bench-ab master read_primitives 2        # compare master vs current feature branch
+  ```
+- **Official recorded run** (requires a clean working tree; pushes `HEAD` to `refs/heads/_bench`, runs the full suite, and appends a snapshot to `benches/history/<host>.jsonl`):
+  ```bash
+  just bench-remote "short-label"
+  ```
+
+#### Inspecting & committing history
+
+Only `just bench-remote` (without `--filter`) and `python3 scripts/bench_track.py record` write to `benches/history/<host>.jsonl`. After an official run:
+
+```bash
+just bench-list                                 # list snapshots in benches/history/<host>.jsonl
+just bench-report -2 -1                         # compare the two latest snapshots
+git add benches/history/<host>.jsonl
+git commit -m "chore(bench): record <short-label> baseline"
+```
+
+### 2. Cross-engine comparison (ROOT / uproot / groot)
+
+Runs `oxyroot`, ROOT (`TTreeReader` + `RDataFrame`), `uproot`, and `groot` on shared ROOT-generated fixtures, checks numerical parity across all engines, and prints a Markdown summary table (does not modify `benches/history/`):
+
+```bash
+just bench-compare                              # uses OXYROOT_BENCH_SSH and OXYROOT_BENCH_THISROOT from .env
+just bench-compare 1 7                          # custom warmup / measured runs
+```
 
 ## See also
 
