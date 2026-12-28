@@ -135,7 +135,7 @@ Enable the optional `parallel` feature to pull `rayon` in and unlock intra-branc
 
 ```toml
 [dependencies]
-oxyroot = { version = "0.1", features = ["parallel"] }
+oxyroot = { version = "0.3", features = ["parallel"] }
 ```
 
 Available methods on `Branch` when `parallel` is enabled:

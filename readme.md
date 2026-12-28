@@ -160,13 +160,28 @@ cargo run -p oxyroot --all-features --example histograms_th1d
 
 ## Features
 
+Enabled by default (C codec backends for full ROOT compression compatibility):
+
+- `lzma`: LZMA compression/decompression via `liblzma`.
+- `lz4`: LZ4 compression/decompression via `lz4` + `xxhash-rust`.
+- `zstd`: Zstandard compression/decompression via `zstd`.
+
+Optional features (off by default):
+
 - `derive`: Enables `#[derive(ReadFromTree, WriteToTree, Marshaler)]`.
 - `zlib-ng`: Uses the `zlib-ng` C backend for [`flate2`](https://crates.io/crates/flate2) instead of the default pure-Rust `miniz_oxide` backend.
 - `parallel`: Enables intra-branch parallel basket reading and decoding via [`rayon`](https://crates.io/crates/rayon) (`as_par_iter`, `as_par_iter_range`, `as_par_batch_iter`, `par_collect`).
 
 ```toml
 [dependencies]
-oxyroot = { version = "0.1", features = ["derive", "zlib-ng", "parallel"] }
+oxyroot = { version = "0.3", features = ["derive", "zlib-ng", "parallel"] }
+```
+
+For a 100 % pure-Rust build with no C compiler required (uncompressed and zlib-compressed files):
+
+```toml
+[dependencies]
+oxyroot = { version = "0.3", default-features = false }
 ```
 
 ## Benchmarks
