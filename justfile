@@ -3,10 +3,10 @@ set dotenv-load
 publish:
     git push gitlab master --tags
     git push github master --tags
-    cargo publish --allow-dirty -p oxyroot
-    cargo publish --allow-dirty -p oxyroot_derive
-    cargo publish --allow-dirty -p oxyroot-dump
-    cargo publish --allow-dirty -p oxyroot-ls
+    cargo publish -p oxyroot_derive
+    cargo publish -p oxyroot
+    cargo publish -p oxyroot-dump
+    cargo publish -p oxyroot-ls
 
 # Run official clean benchmark on the remote host configured in .env
 bench-remote label="":

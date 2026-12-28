@@ -11,7 +11,7 @@ readme = "readme.md"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-oxyroot = { path = "../oxyroot", version = "0.1" }
+oxyroot = { path = "../oxyroot", version = "0.3" }
 regex.workspace = true
 clap.workspace = true
 env_logger.workspace = true

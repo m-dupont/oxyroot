@@ -17,7 +17,7 @@ readme = "../readme.md"
 
 
 [dependencies]
-oxyroot_derive = { path = "../oxyroot_derive", optional = true, version = "0.1" }
+oxyroot_derive = { path = "../oxyroot_derive", optional = true, version = "0.3" }
 log.workspace = true
 num = "0.4"
 uuid.workspace = true
@@ -58,7 +58,7 @@ derive = ["oxyroot_derive"]
 parallel = ["dep:rayon"]
 
 [package.metadata.docs.rs]
-features = ["derive"]
+features = ["derive", "parallel"]
 rustdoc-args = ["--cfg", "doc_cfg"]
 
 

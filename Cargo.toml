@@ -21,7 +21,7 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 zstd = "0.14"
 
 [workspace.package]
-version = "0.1.25"
+version = "0.3.0"
 edition = "2024"
 authors = ["Mathieu Dupont <mdsoft@rudu.fr>"]
 license = "MIT OR Apache-2.0"
