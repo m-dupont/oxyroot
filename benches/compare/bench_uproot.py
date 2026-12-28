@@ -118,7 +118,10 @@ def main() -> int:
         ms, cs = run_timed(args.warmup, args.runs, lambda p=path: read_f64(p, threads=4))
         emit("uproot (4T)", case, ms, cs)
 
-    # Writes (500k f64 + i32)
+    # Writes (500k f64 + i32). Use f.mktree(...) so uproot writes a real
+    # TTree (f["bench"] = ... would create an RNTuple in uproot >= 5.x).
+    # uproot writes 1 basket per branch and passes ZSTD(5) as libzstd
+    # level 5 directly, unlike ROOT/oxyroot's 2 * level across ~32 KiB baskets.
     n_write = 500_000
     idx = np.arange(n_write, dtype=np.int64)
     f64s = idx.astype(np.float64) * 0.5 + 1.25
@@ -133,7 +136,7 @@ def main() -> int:
 
         def do_write(op=out_path, c=comp) -> float:
             with uproot.recreate(op, compression=c) as f:
-                f["bench"] = {"v_f64": f64s, "v_i32": i32s}
+                f.mktree("bench", {"v_f64": f64s, "v_i32": i32s})
             return float(n_write)
 
         try:
