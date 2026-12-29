@@ -1,4 +1,4 @@
-use oxyroot::{Compression, RootFile, WriteToTree, WriterTree};
+use oxyroot::{Compression, RootFile, TreeFiller, WriteToTree, WriterTree};
 use std::env;
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
@@ -162,6 +162,16 @@ fn write_derive(path: &Path, comp: Compression, basket_size: i32, rows: &[Row]) 
     rows.len() as f64
 }
 
+fn write_filler_batch(path: &Path, comp: Compression, basket_size: i32, rows: &[Row]) -> f64 {
+    let mut file = RootFile::create_with_compression(path, comp).expect("create");
+    let mut filler = TreeFiller::<Row>::new_with_basket_size(&mut file, "bench", basket_size)
+        .expect("new_with_basket_size");
+    filler.fill_batch(black_box(rows)).expect("fill_batch");
+    filler.finish().expect("finish");
+    file.close().expect("close");
+    rows.len() as f64
+}
+
 fn get_arg(args: &[String], name: &str, default: &str) -> String {
     args.windows(2)
         .find(|w| w[0] == name)
@@ -264,5 +274,12 @@ fn main() {
         });
         let _ = std::fs::remove_file(&out_derive);
         emit_json("oxyroot WriteToTree (256KiB)", case, ms, cs);
+
+        let out_filler = workdir.join(format!("out_oxyroot_filler_32k_{case}.root"));
+        let (ms, cs) = run_timed(warmup, runs, || {
+            write_filler_batch(&out_filler, comp, 32 * 1024, &rows)
+        });
+        let _ = std::fs::remove_file(&out_filler);
+        emit_json("oxyroot TreeFiller (32KiB)", case, ms, cs);
     }
 }

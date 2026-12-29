@@ -196,6 +196,32 @@ fn bench_write_tree(c: &mut Criterion) {
                 file.close().expect("close");
             });
         });
+
+        group.bench_function("filler_fill", |b| {
+            b.iter(|| {
+                let mut file = RootFile::create_with_compression(temp.path(), Compression::None)
+                    .expect("create filler write fixture");
+                let mut filler = oxyroot::TreeFiller::<Row>::new(&mut file, "bench")
+                    .expect("create TreeFiller");
+                for row in black_box(&rows) {
+                    filler.fill(row).expect("fill");
+                }
+                filler.finish().expect("finish");
+                file.close().expect("close");
+            });
+        });
+
+        group.bench_function("filler_batch", |b| {
+            b.iter(|| {
+                let mut file = RootFile::create_with_compression(temp.path(), Compression::None)
+                    .expect("create filler batch fixture");
+                let mut filler = oxyroot::TreeFiller::<Row>::new(&mut file, "bench")
+                    .expect("create TreeFiller");
+                filler.fill_batch(black_box(&rows)).expect("fill_batch");
+                filler.finish().expect("finish");
+                file.close().expect("close");
+            });
+        });
     }
 
     drop(temp);
