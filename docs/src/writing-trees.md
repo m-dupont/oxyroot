@@ -210,4 +210,8 @@ let _ = std::fs::remove_file(&path);
 # Ok::<(), oxyroot::Error>(())
 ```
 
+## Large Files (`> 2 GiB`)
+
+Files created with `RootFile::create` or `RootFile::create_with_compression` **automatically promote** to ROOT's 64-bit layout (`fVersion >= 1_000_000`, `fUnits = 8`, `TKey` v4, 64-bit `TDirectoryFile` and `TFree`) as soon as they exceed `kStartBigFile` (`2_000_000_000` bytes). No special constructor is required, matching ROOT, uproot, and groot.
+
 See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), [`oxyroot/examples/create_file_with_derive.rs`](../oxyroot/examples/create_file_with_derive.rs), [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs), and [`oxyroot/examples/split_struct_marshaler.rs`](../oxyroot/examples/split_struct_marshaler.rs).
