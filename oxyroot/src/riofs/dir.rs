@@ -20,7 +20,7 @@ use crate::rtypes::FactoryItemRead;
 use crate::rvers;
 
 #[derive(Clone)]
-pub struct TDirectory {
+pub(crate) struct TDirectory {
     pub(crate) rvers: i16,
     _uuid: Uuid,
     named: ObjNamed,
@@ -43,7 +43,7 @@ impl TDirectory {
 }
 
 #[derive(Clone)]
-pub struct TDirectoryFile {
+pub(crate) struct TDirectoryFile {
     ctime: DateTime<Utc>,
     mtime: DateTime<Utc>, //
     n_bytes_keys: i32,

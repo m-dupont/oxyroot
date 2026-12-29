@@ -1,5 +1,4 @@
-use oxyroot::rcont::ReaderList;
-use oxyroot::{Branch, Compression, ReaderTree, RootFile, WriterTree};
+use oxyroot::{Branch, Compression, ReaderList, ReaderTree, RootFile, WriterTree};
 
 fn assert_send<T: Send>() {}
 fn assert_sync<T: Sync>() {}

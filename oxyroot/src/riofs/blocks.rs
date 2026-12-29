@@ -6,7 +6,7 @@ use crate::root::traits;
 use log::trace;
 
 #[derive(Default)]
-pub struct FreeSegments {
+pub(crate) struct FreeSegments {
     pub(crate) first: i64,
     // first free word of segment
     pub(crate) last: i64, // last free word of segment
@@ -77,7 +77,7 @@ impl traits::Object for FreeSegments {
 }
 
 #[derive(Default)]
-pub struct FreeList(Vec<FreeSegments>);
+pub(crate) struct FreeList(Vec<FreeSegments>);
 
 impl FreeList {
     pub(crate) fn vec(&mut self) -> &mut Vec<FreeSegments> {

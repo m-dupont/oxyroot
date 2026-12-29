@@ -1,11 +1,10 @@
 use crate::{Error, Result};
-use num;
 use num_derive::FromPrimitive;
 use num_derive::ToPrimitive;
 use std::cmp::Ordering;
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Enum {
+pub(crate) enum Enum {
     Named(EnumNamed),
     Int(i32),
 }
@@ -41,7 +40,7 @@ impl Enum {
 }
 
 #[derive(FromPrimitive, ToPrimitive, Default, Debug, Copy, Clone, PartialEq)]
-pub enum EnumNamed {
+pub(crate) enum EnumNamed {
     #[default]
     Base = 0,
     // Base class
@@ -187,7 +186,7 @@ impl EnumNamed {
 }
 
 #[derive(FromPrimitive, ToPrimitive, Default, Debug, Clone)]
-pub enum ESTLType {
+pub(crate) enum ESTLType {
     #[default]
     NotSTL = 0,
     STLvector = 1,
@@ -225,7 +224,7 @@ impl ESTLType {
 }
 
 #[derive(FromPrimitive, ToPrimitive, Default, Debug, Copy, Clone)]
-pub enum EReadWrite {
+pub(crate) enum EReadWrite {
     #[default]
     Base = 0,
     OffsetL = 20,

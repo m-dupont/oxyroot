@@ -4,7 +4,7 @@ use crate::rtree::branch::tbranch::TBranch;
 use log::trace;
 use std::marker::PhantomData;
 
-pub struct ZiperBranches<'a, T> {
+pub(crate) struct ZiperBranches<'a, T> {
     _branches: &'a Vec<Branch>,
     phantom: PhantomData<T>,
     iterators: Vec<Box<dyn Iterator<Item = BranchChunks> + 'a>>,
@@ -14,7 +14,7 @@ pub struct ZiperBranches<'a, T> {
 }
 
 impl<'a, T> ZiperBranches<'a, T> {
-    pub fn new(branches: &'a Vec<Branch>, _nb_entries: u32) -> Self {
+    pub(crate) fn new(branches: &'a Vec<Branch>, _nb_entries: u32) -> Self {
         let mut v = Vec::new();
         for branch in branches {
             let tbranch: &TBranch = branch.into();

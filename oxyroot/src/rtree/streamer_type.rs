@@ -13,7 +13,7 @@ static RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid static regex")
 });
 
-pub fn parse_typename(typename: &str) -> i32 {
+pub(crate) fn parse_typename(typename: &str) -> i32 {
     // Lot H5: a typename with no matchable token (e.g. `""` or `"!!!"`) used
     // to panic on `.unwrap()`; it now degrades to the unknown-type code `0`.
     let Some(tokens) = RE.captures(typename) else {
@@ -241,7 +241,7 @@ pub(crate) fn _from_leaftype_to_str(leaftype: i32) -> Option<&'static str> {
     }
 }
 
-pub fn replace_string(s: &str, from: &str, to: &str) -> String {
+pub(crate) fn replace_string(s: &str, from: &str, to: &str) -> String {
     let mut ret = String::new();
     let indices: Vec<_> = s.match_indices(from).collect();
     let mut g_indices = Vec::new();

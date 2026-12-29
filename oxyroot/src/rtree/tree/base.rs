@@ -3,12 +3,12 @@ use crate::riofs::file::RootFileStreamerInfoContext;
 use crate::rtree::tree::tio_features::TioFeatures;
 
 #[derive(Default)]
-pub struct Clusters {
+pub(crate) struct Clusters {
     pub(crate) ranges: Vec<i64>,
     pub(crate) sizes: Vec<i64>,
 }
 
-pub struct Tree<B> {
+pub(crate) struct Tree<B> {
     pub(crate) rvers: i16,
     pub(crate) named: rbase::Named,
     pub(crate) attline: rbase::AttLine,

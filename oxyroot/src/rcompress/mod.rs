@@ -122,7 +122,8 @@ impl TryFrom<i32> for Compression {
 }
 
 mod codecs;
-pub use codecs::{compress, decompress};
+pub(crate) use codecs::compress;
+pub use codecs::decompress;
 
 #[cfg(test)]
 mod tests;

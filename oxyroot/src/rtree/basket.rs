@@ -9,7 +9,7 @@ use crate::{Branch, Object, RootFile, factory_fn_register_impl, rvers};
 use log::trace;
 
 #[derive(Debug)]
-pub struct Basket {
+pub(crate) struct Basket {
     key: crate::riofs::Key,
     pub(crate) nev_buf: i32,
     pub(crate) last: i32,

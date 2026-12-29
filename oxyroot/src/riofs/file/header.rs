@@ -23,7 +23,7 @@ pub(crate) struct RootFileHeader {
 
 impl RootFileHeader {
     /// Return the ROOT `fCompress` setting configured on this file.
-    pub fn compression(&self) -> i32 {
+    pub(crate) fn compression(&self) -> i32 {
         self.compression
     }
 }

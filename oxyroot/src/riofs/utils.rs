@@ -1,7 +1,7 @@
 use crate::riofs::Error;
 use chrono::{DateTime, Datelike, Timelike, Utc};
 
-pub fn decode_name_cycle(namecycle: &str) -> Result<(&str, u16), Error> {
+pub(crate) fn decode_name_cycle(namecycle: &str) -> Result<(&str, u16), Error> {
     let toks: Vec<_> = namecycle.split(';').collect();
 
     match toks.len() {

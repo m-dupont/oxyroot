@@ -7,7 +7,7 @@ use crate::{factory_all_for_register_impl, rvers};
 use log::trace;
 
 #[derive(Default, Debug, Clone)]
-pub struct LeafC {
+pub(crate) struct LeafC {
     rvers: i16,
     pub(super) tleaf: TLeaf,
     min: i32,

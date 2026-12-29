@@ -13,7 +13,7 @@ pub(crate) trait RVersioner {
 
 /// StreamerInfoContext defines the protocol to retrieve a ROOT STREAMER_INFO
 /// metadata type by name.
-pub trait StreamerInfoContext {}
+pub(crate) trait StreamerInfoContext {}
 
 /// Trait that permits reading a type from an ROOT file.
 ///
@@ -522,7 +522,7 @@ where
     }
 }
 
-pub fn ensure_maximum_supported_version(
+pub(crate) fn ensure_maximum_supported_version(
     read_version: i16,
     max_supported_version: i16,
     class_involved: &str,
@@ -537,7 +537,7 @@ pub fn ensure_maximum_supported_version(
     Ok(())
 }
 
-pub fn ensure_minimum_supported_version(
+pub(crate) fn ensure_minimum_supported_version(
     read_version: i16,
     min_supported_version: i16,
     class_involved: &str,

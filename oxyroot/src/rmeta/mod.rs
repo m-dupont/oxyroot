@@ -1,6 +1,6 @@
-pub mod consts;
+pub(crate) mod consts;
 
-pub use consts::EReadWrite;
-pub use consts::ESTLType;
-pub use consts::Enum;
-pub use consts::EnumNamed;
+pub(crate) use consts::EReadWrite;
+pub(crate) use consts::ESTLType;
+pub(crate) use consts::Enum;
+pub(crate) use consts::EnumNamed;

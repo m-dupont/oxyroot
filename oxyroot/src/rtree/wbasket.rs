@@ -30,7 +30,7 @@ pub(crate) struct BatchMarshalResult {
 }
 
 #[derive(Debug)]
-pub struct WBasket {
+pub(crate) struct WBasket {
     pub(crate) basket: Basket,
     pub(crate) wbuf: WBuffer,
 }

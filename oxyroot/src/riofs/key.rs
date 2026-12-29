@@ -84,7 +84,7 @@ impl From<&Key> for KeyInfo {
 }
 
 #[derive(Debug, Clone)]
-pub struct Key {
+pub(crate) struct Key {
     rvers: i16,
     // version of the KEY struct
     n_bytes: i32,

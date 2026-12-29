@@ -6,9 +6,9 @@ mod tests;
 mod try_from_tests;
 mod variants;
 
-pub use base::TLeaf;
-pub use element::LeafElement;
-pub use variants::{LeafB, LeafC, LeafD, LeafF, LeafI, LeafL, LeafO, LeafS};
+pub(crate) use base::TLeaf;
+pub(crate) use element::LeafElement;
+pub(crate) use variants::{LeafB, LeafC, LeafD, LeafF, LeafI, LeafL, LeafO, LeafS};
 
 use crate::rbytes::wbuffer::WBuffer;
 use crate::rbytes::{Marshaler, MarshallerKind, RVersioner};
@@ -35,7 +35,7 @@ use std::sync::LazyLock;
 ///   (`mat[2][n]`) → `None`: only a fully-numeric bracket sequence yields a
 ///   fixed shape, so a variable-length last dimension is never silently
 ///   parsed as fixed.
-pub fn leaf_dim(s: &str) -> Option<Vec<i32>> {
+pub(crate) fn leaf_dim(s: &str) -> Option<Vec<i32>> {
     #[cfg_attr(
         not(test),
         expect(clippy::expect_used, reason = "compile-time constant regex literal")
@@ -57,7 +57,7 @@ pub fn leaf_dim(s: &str) -> Option<Vec<i32>> {
 }
 
 #[derive(Debug, Clone)]
-pub enum Leaf {
+pub(crate) enum Leaf {
     Base(TLeaf),
     Element(LeafElement),
     I(LeafI),

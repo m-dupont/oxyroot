@@ -17,7 +17,7 @@ use iter::StreamingBasketIter;
 pub(crate) use iter::stop_after_err;
 pub use jagged::{JaggedBatch, StringBatch};
 use zipper::TryZiperBranches;
-pub use zipper::ZiperBranches;
+pub(crate) use zipper::ZiperBranches;
 
 #[cfg(test)]
 pub(crate) use crate::rtree::branch::tbranch::MIN_BASKET_SIZE;
@@ -353,6 +353,20 @@ impl Branch {
         }
     }
 
+    /// Low-level basket decoder taking a custom [`RBuffer`] parsing closure.
+    ///
+    /// # When to use `get_basket` vs [`as_iter`](Self::as_iter)
+    ///
+    /// Prefer [`as_iter`](Self::as_iter) (or [`as_batch_iter`](Self::as_batch_iter)
+    /// / [`as_jagged_iter`](Self::as_jagged_iter) /
+    /// [`as_string_batch_iter`](Self::as_string_batch_iter)) for all supported
+    /// Rust types: they validate the column type upfront and yield
+    /// `Result<T>` instead of panicking.
+    ///
+    /// Use `get_basket` only when reading a custom/unsplit C++ struct whose
+    /// binary layout you decode manually from `&mut RBuffer` (see the crate-level
+    /// *Structures* example). Note that `get_basket` panics on I/O,
+    /// decompression, or missing-reader errors; it is not fallible.
     pub fn get_basket<'a, F, T>(&'a self, mut func: F) -> impl Iterator<Item = T> + 'a
     where
         T: 'a,
@@ -465,6 +479,31 @@ impl Branch {
         Ok(())
     }
 
+    /// Create a fallible, type-checked iterator over the data of this column (`TBranch`).
+    ///
+    /// This is the default single-value reader. Use one of the sibling methods
+    /// when a different trade-off fits better:
+    /// - [`as_batch_iter`](Self::as_batch_iter): fastest sequential read for
+    ///   scalars and fixed arrays `[T; N]` (yields `Result<Vec<T>>`).
+    /// - [`as_jagged_iter`](Self::as_jagged_iter): contiguous offset + value
+    ///   buffers ([`JaggedBatch`]) for `Vec<T>` columns.
+    /// - [`as_string_batch_iter`](Self::as_string_batch_iter): contiguous offset
+    ///   + UTF-8 buffers ([`StringBatch`]) for `String` columns.
+    /// - [`as_iter_range`](Self::as_iter_range): read only `start..end`,
+    ///   skipping unrelated baskets in `O(log B)`.
+    /// - [`as_iter_unchecked`](Self::as_iter_unchecked): skip the upfront C++
+    ///   typename check when reading a compatible layout under a different alias.
+    /// - [`get_basket`](Self::get_basket): low-level closure decoder over
+    ///   `&mut RBuffer` for custom C++ structs.
+    /// - With `features = ["parallel"]`: `as_par_iter`, `as_par_iter_range`,
+    ///   `as_par_batch_iter`, and `par_collect` decode baskets in parallel via
+    ///   `rayon`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TypeMismatch`](crate::error::Error::TypeMismatch) if `T`
+    /// is incompatible with the column's C++ type. Basket I/O, decompression,
+    /// and unmarshaling errors during iteration are yielded as `Err(...)`.
     pub fn as_iter<'a, T>(&'a self) -> crate::Result<impl Iterator<Item = crate::Result<T>> + 'a>
     where
         T: UnmarshalerInto<Item = T> + 'a,
@@ -551,6 +590,11 @@ impl Branch {
 
     /// Create a fallible iterator over the data of a column (`TBranch`) without
     /// checking whether `T` matches the column's C++ type.
+    ///
+    /// Prefer [`as_iter`](Self::as_iter) unless you intentionally need to
+    /// bypass the upfront typename check (for example, interpreting a column
+    /// whose ROOT typename is unrecognized or custom while knowing its binary
+    /// representation matches `T`).
     ///
     /// Basket I/O, decompression, and unmarshaling errors are yielded as `Err(...)`
     /// instead of panicking.

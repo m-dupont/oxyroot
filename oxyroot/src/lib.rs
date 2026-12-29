@@ -326,26 +326,29 @@ oxyroot can write branches containing:
 extern crate core;
 
 mod error;
-pub mod rbase;
+mod rbase;
 
 mod rbytes;
 mod rcolors;
 mod rcompress;
-pub mod rcont;
+mod rcont;
 mod rdict;
-pub mod rhist;
+mod rhist;
 mod riofs;
 mod rmeta;
 mod root;
-pub mod rtree;
+mod rtree;
 mod rtypes;
 mod rusty;
 mod rvers;
 mod utils;
 
+pub use rbase::TObjString;
 pub use rcompress::Compression;
 #[doc(hidden)]
 pub use rcompress::decompress;
+pub use rcont::tmap::Key as TMapKey;
+pub use rcont::{ReaderList, TMap};
 pub use rhist::{TAxis, TH1D};
 pub use riofs::KeyInfo;
 pub use riofs::file::RootFile;
@@ -358,6 +361,8 @@ pub use rtree::tree::traits::ReadFromTree;
 pub use rtree::tree::traits::ReadFromTreeResult;
 pub use rtree::tree::traits::WriteToTree;
 
+#[doc(hidden)]
+pub use rtree::RowWriteCtx;
 pub use rtree::tree::WriterTree;
 pub use rtree::tree::writer::DEFAULT_SPLIT_LEVEL;
 // pub use rtree::tree::Tree;

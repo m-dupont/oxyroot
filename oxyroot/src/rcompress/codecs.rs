@@ -401,7 +401,7 @@ pub(crate) fn compress_lzma_blocks(src: &[u8], level: i32, max_chunk: usize) -> 
 /// `level == 0`, when compression does not reduce the size (the
 /// `nout >= fObjlen` fallback of `TKey::Write`), or when a block would exceed
 /// the 24-bit size fields.
-pub fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
+pub(crate) fn compress(src: Vec<u8>, compression: i32) -> Result<Vec<u8>> {
     if compression <= 0 {
         return Ok(src);
     }

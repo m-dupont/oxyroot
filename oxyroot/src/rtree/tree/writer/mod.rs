@@ -171,8 +171,7 @@ impl<'a> WriterTree<'a> {
 
     /// Register a branch driven directly through [`RowWriteCtx::push_item`]
     /// (no iterator, no `Rc<RefCell>`).
-    #[doc(hidden)]
-    pub fn add_push_branch<T>(&mut self, name: &str) -> usize
+    pub(crate) fn add_push_branch<T>(&mut self, name: &str) -> usize
     where
         T: Marshaler + 'a,
     {
@@ -482,17 +481,31 @@ impl<'a> WriterTree<'a> {
             .push(WBranchOrSplit::Unsplit(Box::new(wbranchwb)));
     }
 
-    /// Effectively write the tree to the file.
+    /// Effectively write the tree to the root directory of `file` under its own name.
     ///
     /// The branches are written until all provided iterators are exhausted.
     /// For event-by-event streaming writes, prefer [`TreeFiller`] or
     /// [`DynamicTreeFiller`].
+    ///
+    /// # `write` vs [`write_at`](Self::write_at) vs [`write_in`](Self::write_in)
+    ///
+    /// | Method | Target location | Key name | When to use |
+    /// |---|---|---|---|
+    /// | `write(&mut file)` | Top-level root directory | `self`'s tree name | Standard single-tree or flat files |
+    /// | [`write_at(&mut file, "mc/jets")`](Self::write_at) | Nested path (auto-creates missing directories) | Final path segment (`"jets"`) | Writing once to a known path without holding a [`Directory`](crate::Directory) |
+    /// | [`write_in(&mut dir)`](Self::write_in) | An existing [`Directory`](crate::Directory) handle | `self`'s tree name | Writing multiple objects into the same directory handle |
     pub fn write(&mut self, file: &mut RootFile) -> crate::Result<()> {
         self.write_in_dir(file, &[], None)
     }
 
     /// Write this tree inside the given [`Directory`](crate::Directory) under
     /// its own tree name.
+    ///
+    /// Use this when you already have a [`Directory`](crate::Directory) handle
+    /// (for example from [`RootFile::mkdir`](crate::RootFile::mkdir)) and are
+    /// placing several trees or histograms in it. See [`write`](Self::write)
+    /// for a comparison with [`write`](Self::write) and
+    /// [`write_at`](Self::write_at).
     pub fn write_in(&mut self, dir: &mut crate::Directory<'_>) -> crate::Result<()> {
         dir.write_tree(self)
     }
@@ -500,6 +513,11 @@ impl<'a> WriterTree<'a> {
     /// Write this tree at a hierarchical path (e.g. `"a/b/mytree"`),
     /// creating any missing parent directories and using the final path
     /// segment as the tree's key name.
+    ///
+    /// Use this for one-shot writes into nested subdirectories without first
+    /// creating a [`Directory`](crate::Directory) handle. See
+    /// [`write`](Self::write) for a comparison with [`write`](Self::write) and
+    /// [`write_in`](Self::write_in).
     pub fn write_at(&mut self, file: &mut RootFile, path: &str) -> crate::Result<()> {
         let (dir_segments, leaf_name) = crate::riofs::file::split_object_path(path)?;
         self.write_in_dir(file, &dir_segments, Some(leaf_name))

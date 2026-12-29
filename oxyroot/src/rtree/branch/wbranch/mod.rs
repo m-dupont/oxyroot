@@ -28,7 +28,7 @@ pub(super) struct PendingBasket {
     entries_at_flush: i64,
 }
 
-pub struct WBranch<'a> {
+pub(crate) struct WBranch<'a> {
     pub(super) branch: Branch,
     pub(super) iterator: Box<dyn MarshalerIter + 'a>,
     pub(super) basket: Option<WBasket>,

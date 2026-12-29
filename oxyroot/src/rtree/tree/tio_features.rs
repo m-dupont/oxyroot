@@ -2,7 +2,7 @@ use crate::rbytes::{RVersioner, WBuffer, ensure_maximum_supported_version};
 use crate::{Marshaler, Object, RBuffer, Unmarshaler, factory_all_for_register_impl, rvers};
 
 #[derive(Default, Debug, Copy, Clone)]
-pub struct TioFeatures(pub(crate) u8);
+pub(crate) struct TioFeatures(pub(crate) u8);
 
 impl Unmarshaler for TioFeatures {
     fn unmarshal(&mut self, r: &mut RBuffer) -> crate::rbytes::Result<()> {

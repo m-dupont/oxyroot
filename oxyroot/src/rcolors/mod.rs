@@ -3,7 +3,7 @@ use num_derive::FromPrimitive;
 use num_derive::ToPrimitive;
 
 #[derive(Debug, Clone)]
-pub enum Color {
+pub(crate) enum Color {
     Named(ColorNamed),
     Int(i16),
 }
@@ -33,7 +33,7 @@ impl Color {
 }
 
 #[derive(FromPrimitive, ToPrimitive, Default, Debug, Clone, Copy)]
-pub enum ColorNamed {
+pub(crate) enum ColorNamed {
     #[default]
     White = 0,
     Black = 1,

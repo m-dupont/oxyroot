@@ -504,7 +504,7 @@ fn expand_write_to_tree(input: DeriveInput) -> syn::Result<TokenStream> {
                 &self,
                 layout: &[usize],
                 cursor: &mut usize,
-                ctx: &mut oxyroot::rtree::RowWriteCtx<'a, '_, '_>,
+                ctx: &mut oxyroot::RowWriteCtx<'a, '_, '_>,
             ) -> oxyroot::Result<()>
             where
                 Self: Sized + 'a,

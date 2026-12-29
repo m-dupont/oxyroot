@@ -57,7 +57,7 @@ impl Debug for &dyn FactoryItemWrite {
     }
 }
 
-pub trait FactoryBuilder {
+pub(crate) trait FactoryBuilder {
     fn register(factory: &mut Factory);
 }
 
@@ -111,7 +111,7 @@ macro_rules! factory_all_for_register_impl {
     };
 }
 
-pub struct Factory<'a> {
+pub(crate) struct Factory<'a> {
     map: HashMap<&'a str, FactoryBuilderValue>,
 }
 
@@ -177,7 +177,7 @@ impl<'a> Factory<'a> {
     }
 }
 
-pub static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
+pub(crate) static FACTORY: LazyLock<Factory<'static>> = LazyLock::new(|| {
     use crate::rcont::list::ReaderList;
     use crate::rcont::objarray::ReaderObjArray;
     use crate::rcont::tmap::TMap;
