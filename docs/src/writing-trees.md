@@ -1,5 +1,21 @@
 # Writing TTrees & Custom Structs
 
+## Which Writer Should I Use?
+
+| API | Data source | Schema | Best for |
+|---|---|---|---|
+| `WriterTree` (`new_branch`) | Iterators / collections (`IntoIterator`) | Static (compile-time) | Existing slices/vecs, ranges, or split `#[derive(Marshaler)]` structs |
+| `TreeFiller` | Event-by-event push (`fill`, `fill_batch`, `fill_iter`) | Static (`#[derive(WriteToTree)]`) | Simulation/analysis loops writing typed rows with optional `auto_save` checkpoints |
+| `DynamicTreeFiller` | Event-by-event push (`push`, `end_row`) | Runtime (`add_column::<T>`) | Geant4-style ntuples where columns are configured dynamically |
+
+For choosing where `WriterTree` writes:
+
+| Method | Target location | Key name | When to use |
+|---|---|---|---|
+| `tree.write(&mut file)` | File root directory | Tree's own name | Flat files |
+| `tree.write_at(&mut file, "mc/jets")` | Nested path (auto-creates dirs) | Last path segment (`"jets"`) | One-shot write into a subdirectory |
+| `tree.write_in(&mut dir)` | Existing `Directory` handle | Tree's own name | Writing several objects into one directory handle |
+
 ## Writing Individual Branches (`WriterTree`)
 
 `WriterTree::new_branch` accepts any [`IntoIterator`] whose items implement `Marshaler` (collections like `vec![...]`, arrays `[...]`, ranges `0..100`, or iterators borrowing local data like `xs.iter().copied()`):
@@ -139,7 +155,38 @@ Constraints:
 
 ## Streaming Push API (`TreeFiller` & `DynamicTreeFiller`)
 
-For event-by-event loops (such as Geant4 simulations) where entries are not known ahead of time as an iterator, use [`TreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.TreeFiller.html) (typed rows via `#[derive(WriteToTree)]`) or [`DynamicTreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.DynamicTreeFiller.html) (runtime schema):
+For event-by-event loops (such as Geant4 simulations) where entries are not known ahead of time as an iterator, use [`TreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.TreeFiller.html) (typed rows via `#[derive(WriteToTree)]`) or [`DynamicTreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.DynamicTreeFiller.html) (runtime schema).
+
+### Typed Rows with `TreeFiller`
+
+```rust
+use oxyroot::{RootFile, TreeFiller, WriteToTree};
+
+#[derive(WriteToTree)]
+struct Hit {
+    id: i32,
+    energy: f64,
+}
+
+let path = std::env::temp_dir().join("oxyroot_doc_tree_filler.root");
+let mut file = RootFile::create(&path)?;
+let mut filler = TreeFiller::<Hit>::new(&mut file, "hits")?;
+
+for id in 0..10_i32 {
+    filler.fill(&Hit {
+        id,
+        energy: f64::from(id) * 1.5,
+    })?;
+}
+
+filler.auto_save()?; // optional incremental TTree checkpoint
+filler.finish()?;
+file.close()?;
+let _ = std::fs::remove_file(&path);
+# Ok::<(), oxyroot::Error>(())
+```
+
+### Runtime Schema with `DynamicTreeFiller`
 
 ```rust
 use oxyroot::{DynamicTreeFiller, RootFile};

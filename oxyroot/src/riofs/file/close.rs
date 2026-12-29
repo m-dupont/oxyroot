@@ -7,6 +7,29 @@ impl RootFile {
     ///
     /// Idempotent on already-closed writers and a no-op on read-only files.
     /// Once closed, subsequent writes to this `RootFile` return an error.
+    ///
+    /// # `close` vs [`RootFile::finish`]
+    ///
+    /// Both methods perform the exact same finalization work:
+    /// - Use `close(&mut self)` when you only have a `&mut RootFile` (e.g. from a
+    ///   struct field or helper function) or want to call it explicitly before
+    ///   dropping the handle.
+    /// - Use [`finish(self)`](Self::finish) when you want to consume the handle
+    ///   by value at the end of a scope so the compiler guarantees nothing else
+    ///   can write to it afterward.
+    ///
+    /// ```rust
+    /// use oxyroot::{Compression, RootFile};
+    ///
+    /// let path = std::env::temp_dir().join("oxyroot_doctest_close_vs_finish.root");
+    /// let mut file = RootFile::create_with_compression(&path, Compression::None)?;
+    /// file.close()?;
+    /// // Or equivalently, consuming `file`:
+    /// let file = RootFile::create_with_compression(&path, Compression::None)?;
+    /// file.finish()?;
+    /// # std::fs::remove_file(&path).ok();
+    /// # Ok::<(), oxyroot::Error>(())
+    /// ```
     pub fn close(&mut self) -> crate::Result<()> {
         if self.closed || !matches!(self.inner, RootFileInner::Writer(_)) {
             return Ok(());
@@ -30,8 +53,10 @@ impl RootFile {
     /// Consume this `RootFile` and finalize it to disk, returning any I/O or
     /// serialization error.
     ///
-    /// Prefer calling `finish()` (or [`RootFile::close`]) explicitly over
-    /// relying on `Drop`, which ignores finalization errors.
+    /// Performs the same work as [`RootFile::close`] but takes `self` by value,
+    /// preventing accidental further writes after finalization. Prefer calling
+    /// `finish()` or [`RootFile::close`] explicitly over relying on `Drop`,
+    /// which ignores finalization errors.
     pub fn finish(mut self) -> crate::Result<()> {
         self.close()
     }

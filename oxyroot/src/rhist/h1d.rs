@@ -383,12 +383,23 @@ impl TH1D {
         self.h1.option = opt.into();
     }
 
-    /// Write this histogram into `file` under its own [`TH1D::name`].
+    /// Write this histogram into the root directory of `file` under its own [`TH1D::name`].
+    ///
+    /// Convenience wrapper around `file.put(self.name(), self)`. To write under
+    /// a different key or path (e.g. `"qc/pt"`), use [`write_as`](Self::write_as)
+    /// or [`RootFile::put`](RootFile::put); to write into an existing
+    /// [`Directory`](crate::Directory) handle, use
+    /// [`Directory::put`](crate::Directory::put).
     pub fn write(&self, file: &mut RootFile) -> crate::Result<()> {
         file.put(self.name(), self)
     }
 
-    /// Write this histogram into `file` under a custom key `name`.
+    /// Write this histogram into `file` under a custom key or path `name`.
+    ///
+    /// Convenience wrapper around `file.put(name, self)` (missing parent
+    /// directories in paths like `"qc/pt"` are created automatically). See
+    /// [`RootFile::put`](RootFile::put) and
+    /// [`Directory::put`](crate::Directory::put) for the generic API.
     pub fn write_as(&self, file: &mut RootFile, name: &str) -> crate::Result<()> {
         file.put(name, self)
     }

@@ -30,6 +30,20 @@ let mut file = RootFile::from_reader(Cursor::new(bytes))?;
 # Ok::<(), oxyroot::Error>(())
 ```
 
+## Which Reader Should I Use?
+
+| Method | Return type | Type-checked | Best for |
+|---|---|---|---|
+| `branch.as_iter::<T>()` | `Result<impl Iterator<Item = Result<T>>>` | Yes | General entry-by-entry reading of any supported type |
+| `branch.as_iter_unchecked::<T>()` | `impl Iterator<Item = Result<T>>` | No | Bypassing the upfront C++ typename check for custom/aliased layouts |
+| `branch.as_iter_range::<T>(start..end)` | `Result<impl Iterator<Item = Result<T>>>` | Yes | Reading a slice of entries while skipping unrelated baskets in `O(log B)` |
+| `branch.as_batch_iter::<T>(n)` | `Result<impl Iterator<Item = Result<Vec<T>>>>` | Yes | Highest sequential throughput for scalars and `[T; N]` |
+| `branch.as_jagged_iter::<T>(n)` | `Result<impl Iterator<Item = Result<JaggedBatch<T>>>>` | Yes | Contiguous Arrow-style offset + value buffers for `Vec<T>` |
+| `branch.as_string_batch_iter(n)` | `Result<impl Iterator<Item = Result<StringBatch>>>` | Yes | Contiguous Arrow-style offset + UTF-8 buffers for `String` |
+| `branch.as_par_*` / `par_collect::<T>()` | Parallel wave iterators / `Result<Vec<T>>` | Yes | Multi-threaded decoding (`features = ["parallel"]`) |
+| `branch.get_basket(\|r\| ...)` | `impl Iterator<Item = T>` (panics on error) | No | Low-level manual decoding of custom unsplit C++ structs via `RBuffer` |
+| `MyStruct::from_tree(&tree)` | `Result<impl Iterator<Item = Result<MyStruct>>>` | Yes | Reading multiple branches directly into a typed struct (`#[derive(ReadFromTree)]`) |
+
 ## Reading Individual Branches (`as_iter`)
 
 [`Branch::as_iter`](https://docs.rs/oxyroot/latest/oxyroot/struct.Branch.html#method.as_iter) streams entries lazily basket-by-basket:
@@ -62,7 +76,11 @@ let threes: Vec<String> = tree
 | `std::set<T>` | `HashSet<T>` |
 | `std::map<K, V>` | `HashMap<K, V>` |
 
-For variable-length C arrays (`T*`) whose length is stored in another counter branch, use `Slice<T>`:
+For variable-length C arrays (`T*`) whose length is stored in another counter branch, use `Slice<T>`. Choose between the three array types based on when the length is known:
+
+- **`[T; N]`**: fixed-size C array `T[N]` known at compile time.
+- **`SizedSlice<T>`**: C array `T[n]` whose length `n` is known at runtime (passed to `SizedSlice::new(n)`).
+- **`Slice<T>`**: variable-length C array `T*` whose entry length comes from the basket framing.
 
 ```rust,no_run
 # let tree: oxyroot::ReaderTree = todo!();
@@ -310,6 +328,26 @@ let points = tree.branch("point").unwrap().get_basket(|r: &mut RBuffer| Point {
 
 ## Reading `TTree::GetUserInfo`
 
-If a tree carries metadata in `UserInfo`, access it via `tree.user_info()` (e.g. `TMap` or `TObjString` entries).
+If a tree carries metadata in `UserInfo`, access it via `tree.user_info()`, which returns `Option<&ReaderList>`. The user-info container types are re-exported directly at the crate root (`oxyroot::{ReaderList, TMap, TMapKey, TObjString}`):
+
+```rust,no_run
+use oxyroot::{ReaderList, RootFile, TMap, TMapKey, TObjString};
+
+let mut file = RootFile::open("tree_with_user_info.root")?;
+let tree = file.get_tree("tree")?;
+if let Some(info) = tree.user_info() {
+    let _: &ReaderList = info;
+    if let Some(map) = info.get::<TMap>(0) {
+        let key = TMapKey::String("key!".to_string());
+        if let Some(val) = map.get::<TObjString>(&key) {
+            println!("value = {val}");
+        }
+    }
+    if let Some(s) = info.get::<TObjString>(1) {
+        println!("info = {s}");
+    }
+}
+# Ok::<(), oxyroot::Error>(())
+```
 
 See also [`oxyroot/examples/read_tree.rs`](../oxyroot/examples/read_tree.rs) and [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs).

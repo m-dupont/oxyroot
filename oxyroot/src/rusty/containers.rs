@@ -3,9 +3,21 @@ use crate::rbytes::{Unmarshaler, UnmarshalerInto};
 use log::trace;
 use std::fmt::Debug;
 
-/// Represent a array of `T*` in C++
+/// Variable-length C-array slice (`T*`) read from a ROOT branch.
 ///
-/// To read branch with `int` (aka `i32` rust) in it
+/// Use `Slice<T>` when the element count is not known at compile time and the
+/// branch stores a variable-length C array (`T*`) whose basket framing carries
+/// each entry's byte length.
+///
+/// # Choosing between `[T; N]`, [`SizedSlice<T>`], and `Slice<T>`
+///
+/// | Rust type | C++ / ROOT layout | Length known |
+/// |---|---|---|
+/// | `[T; N]` | Fixed-size array `T[N]` | At compile time |
+/// | [`SizedSlice<T>`] | Array `T[n]` with runtime-known count `n` | At runtime (passed to [`SizedSlice::new`]) |
+/// | `Slice<T>` | Variable-length pointer/array `T*` | From the basket entry size |
+///
+/// To read a branch with `int16_t*` values:
 /// ```rust
 /// use oxyroot::RootFile;
 ///
@@ -100,6 +112,14 @@ where
     }
 }
 
+/// Runtime-sized array (`T[n]`) read from a ROOT branch via a custom
+/// [`RBuffer`] reader or `#[derive(ReadFromTree)]` when the length `n` is only
+/// known at runtime.
+///
+/// Unlike [`Slice<T>`] (which consumes all remaining bytes of a variable-length
+/// `T*` entry), `SizedSlice<T>` reads exactly `n` elements as requested via
+/// [`SizedSlice::new(n)`](Self::new). For compile-time fixed arrays `T[N]`,
+/// prefer `[T; N]` directly.
 #[derive(Default, Debug)]
 pub struct SizedSlice<T> {
     inner: Vec<T>,

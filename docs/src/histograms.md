@@ -24,16 +24,26 @@ let mut h = TH1D::new("h1", "Gaussian;x [GeV];Events", 10, -5.0, 5.0);
 h.fill(-1.2);
 h.fill_weight(0.5, 2.5); // automatically enables sumw2 because weight != 1.0
 
-// Write using h.name(), or a custom key name
+// Write using h.name(), or a custom key/path name
 h.write(&mut file)?;
 h.write_as(&mut file, "h1_copy")?;
-// Or via the generic RootFile::put API (including subdirectories, created automatically):
+// Equivalent generic API (also works on Directory handles via `dir.put`):
 file.put("h1_generic", &h)?;
 file.put("mc/jets/h1", &h)?;
 
+// Both `file.close()?` (`&mut self`) and `file.finish()?` (consumes `file`)
+// perform the same finalization; prefer `finish()` at the end of a scope.
 file.close()?;
 # Ok::<(), oxyroot::Error>(())
 ```
+
+### `TH1D::write` / `write_as` vs `RootFile::put` / `Directory::put`
+
+`TH1D::write(&mut file)` and `TH1D::write_as(&mut file, name)` are convenience wrappers around `file.put(self.name(), self)` and `file.put(name, self)`. Use `RootFile::put` when writing generically over `WritableObject` or into nested paths (missing parent directories are created automatically), and `Directory::put` when you already hold a `Directory` handle from `file.mkdir(...)`.
+
+### `RootFile::close` vs `RootFile::finish`
+
+Both flush directory keys, `TStreamerInfo` records, free segments, and the file header to disk. Use `close(&mut self)` when borrowing `&mut RootFile`, and `finish(self)` when transferring ownership at the end of a scope so nothing can write to the file afterward.
 
 ## Variable Binning, `sumw2`, and Axis Labels
 
