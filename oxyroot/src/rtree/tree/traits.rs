@@ -1,8 +1,13 @@
 use crate::error::Error::BranchNotFound;
 use crate::{BranchName, Marshaler, ReaderTree, Slice, UnmarshalerInto};
 
+/// Yielded by [`ReadFromTree::from_branch_tree`] and
+/// [`ReadFromTree::from_branch_tree_sliced`].
 pub enum ReadFromTreeResult<T> {
+    /// A single value decoded for the current entry.
     OneValue(T),
+    /// A slice of values decoded for the current entry (used with
+    /// `#[oxyroot(slicable = "...")]`).
     Slice(Slice<T>),
 }
 
@@ -72,7 +77,15 @@ pub trait ReadFromTree<'a> {
     }
 }
 
+/// Trait for writing Rust structs or values across one or more `TTree`
+/// branches.
+///
+/// Enable `features = ["derive"]` to derive `#[derive(WriteToTree)]` on
+/// structs with named fields. Types implementing `WriteToTree` can be written
+/// either from an iterator via [`WriterTree`](crate::WriterTree)
+/// ([`WriteToTree::to_tree`]) or row-by-row via [`TreeFiller`](crate::TreeFiller).
 pub trait WriteToTree {
+    /// Register branches on `tree` and write every item yielded by `it`.
     fn to_tree<'a>(
         it: impl IntoIterator<Item = Self, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
@@ -83,6 +96,8 @@ pub trait WriteToTree {
         Self::to_branch_tree(it, tree, None)
     }
 
+    /// Like [`to_tree`](Self::to_tree), prefixing child branch names with
+    /// `branch_name` when provided.
     fn to_branch_tree<'a>(
         it: impl IntoIterator<Item = Self, IntoIter: 'a>,
         tree: &mut crate::WriterTree<'a>,
@@ -143,7 +158,7 @@ where
             .map(|res| res.map(ReadFromTreeResult::OneValue)))
     }
 
-    /// this implementation exists to satisfy the compiler whcih need a concrete return type.
+    /// This implementation exists to satisfy the compiler, which needs a concrete return type.
     fn from_branch_tree_sliced(
         tree: &'a ReaderTree,
         branch_name: BranchName,

@@ -14,23 +14,6 @@ use crate::rtree::tree::tio_features::TioFeatures;
 use crate::{Marshaler, Named, RootFile, rbase};
 use log::trace;
 
-/*
-/// Write only Rust equivalent of [`TTree`](https://root.cern/doc/master/classTTree.html)
-///
-/// Mainly used to create [crate::Branch] with name with a provider of data.
-```
-use oxyroot::RootFile;
-use oxyroot::WriterTree;
-let s = "/tmp/simple.root";
-let mut file = RootFile::create(s).expect("Can not create file");
-let mut tree = WriterTree::new("mytree");
-let it = (0..15);
-tree.new_branch("it", it);
-tree.write(&mut file).expect("Can not write tree");
-file.close().expect("Can not close file");
-```
- */
-
 /// Context passed to row-mode writers registered by `#[derive(WriteToTree)]`,
 /// allowing each field to be written directly into its pre-registered branch
 /// without `Rc<RefCell>` channels.
@@ -67,6 +50,32 @@ impl<'a, 'b, 'f> RowWriteCtx<'a, 'b, 'f> {
 
 type RowWriterFn<'a> = Box<dyn FnMut(&mut RowWriteCtx<'a, '_, '_>) -> crate::Result<()> + 'a>;
 
+/// Write-only Rust equivalent of [`TTree`](https://root.cern/doc/master/classTTree.html)
+/// driven by column iterators.
+///
+/// Register columns via [`new_branch`](Self::new_branch) (or
+/// [`new_branch_with_split`](Self::new_branch_with_split) /
+/// [`new_branch_with_basket_size`](Self::new_branch_with_basket_size)), then
+/// call [`write`](Self::write) or [`write_at`](Self::write_at).
+///
+/// For event-by-event streaming writes where values are produced one row at a
+/// time (with optional incremental [`auto_save`](TreeFiller::auto_save)
+/// checkpoints), prefer [`TreeFiller`] or [`DynamicTreeFiller`].
+///
+/// ```rust
+/// use oxyroot::{Compression, RootFile, WriterTree};
+///
+/// let path = std::env::temp_dir().join("oxyroot_doctest_writer_tree.root");
+/// {
+///     let mut file = RootFile::create_with_compression(&path, Compression::None)?;
+///     let mut tree = WriterTree::new("mytree");
+///     tree.new_branch("it", 0..15_i32);
+///     tree.write(&mut file)?;
+///     file.close()?;
+/// }
+/// # std::fs::remove_file(&path).ok();
+/// # Ok::<(), oxyroot::Error>(())
+/// ```
 pub struct WriterTree<'a> {
     pub(in crate::rtree) tree: Tree<WBranchOrSplit<'a>>,
     row_writers: Vec<RowWriterFn<'a>>,

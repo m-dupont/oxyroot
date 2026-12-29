@@ -7,17 +7,25 @@ pub(crate) use crate::error::{Error, Result};
 /// [`RootFile::set_compression`](crate::RootFile::set_compression),
 /// [`RootFile::create_with_compression`](crate::RootFile::create_with_compression),
 /// and [`Compression::to_root_code`].
+///
+/// `Lzma`, `Lz4`, and `Zstd` are enabled by default via Cargo features of the same name.
+/// Disabling default features (`default-features = false`) leaves a 100 % pure-Rust build
+/// supporting `None` and `Zlib` (via `miniz_oxide`). When `features = ["parallel"]` is
+/// enabled, compressed baskets are compressed in parallel waves via `rayon`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Compression {
     /// No compression (`fCompress = 0`).
     None,
-    /// Zlib compression (`1..=9`, ROOT algorithm `1`).
+    /// Zlib compression (`1..=9`, ROOT algorithm `1`; uses `miniz_oxide` by default, or
+    /// `zlib-ng` when `features = ["zlib-ng"]` is enabled).
     Zlib(u8),
-    /// LZMA compression (`1..=9`, ROOT algorithm `2`).
+    /// LZMA compression (`1..=9`, ROOT algorithm `2`; requires default feature `lzma`).
     Lzma(u8),
-    /// LZ4 compression (`1..=9`, ROOT algorithm `4`).
+    /// LZ4 compression (`1..=9`, ROOT algorithm `4`; requires default feature `lz4`).
     Lz4(u8),
-    /// Zstandard compression (`1..=9`, ROOT algorithm `5`).
+    /// Zstandard compression (`1..=9`, ROOT algorithm `5`; requires default feature `zstd`).
+    ///
+    /// Following ROOT's `ZipZSTD.cxx`, the effective `libzstd` level is `2 * level`.
     Zstd(u8),
 }
 

@@ -37,10 +37,19 @@ use crate::rtypes::FactoryItemRead;
 use log::trace;
 
 /// Rust equivalent of [`TBranch`](https://root.cern/doc/master/classTBranch.html)
-/// or [`TBranchElement`](https://root.cern/doc/master/classTBranchElement.html) (ie column) of a TTree
+/// or [`TBranchElement`](https://root.cern/doc/master/classTBranchElement.html) (i.e. a column) of a `TTree`.
 ///
-/// Choice between `TBranch` or `TBranchElement` is done when Root file is read.
-/// [Branch] should not be constructed by user but accessed via [`ReaderTree::branch`](crate::ReaderTree::branch)
+/// The choice between `TBranch` and `TBranchElement` is made when the ROOT file is read.
+/// [`Branch`] values are obtained from [`ReaderTree::branch`](crate::ReaderTree::branch).
+///
+/// Main read entry points:
+/// - [`Branch::as_iter`] — entry-by-entry iterator yielding `Result<T>`
+/// - [`Branch::as_iter_range`] — direct basket-seeking slice over an entry range
+/// - [`Branch::as_batch_iter`] — batched chunks (`Vec<T>`) for scalars and fixed arrays
+/// - [`Branch::as_jagged_iter`] — contiguous [`JaggedBatch`] view for `Vec<T>` columns
+/// - [`Branch::as_string_batch_iter`] — contiguous [`StringBatch`] view for `String` columns
+/// - With `features = ["parallel"]`: `as_par_iter`, `as_par_iter_range`,
+///   `as_par_batch_iter`, and `par_collect` decode baskets concurrently via `rayon`.
 #[derive(Debug, Clone)]
 pub enum Branch {
     Base(TBranch),

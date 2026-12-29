@@ -350,9 +350,13 @@ fn expand_read_from_tree(input: DeriveInput) -> syn::Result<TokenStream> {
     ))
 }
 
-/// Derive `Marshaler` for a custom struct, making it writable as a single
-/// unsplit (`splitlevel = 0`) `TBranchElement` branch of a `TTree` with a
-/// ROOT-compliant `TStreamerInfo`.
+/// Derive `Marshaler` for a custom struct, making it writable as a
+/// `TBranchElement` hierarchy with ROOT-compliant `TStreamerInfo` metadata.
+///
+/// By default, `WriterTree::new_branch` writes a splittable struct as a split
+/// (columnar) hierarchy at `DEFAULT_SPLIT_LEVEL` (`99`, ROOT `Unroll`
+/// convention); pass `0` to `WriterTree::new_branch_with_split` to force an
+/// unsplit (`splitlevel = 0`) branch.
 ///
 /// Supported field types:
 /// - Rust primitives (`i8`..`i64`, `u8`..`u64`, `f32`, `f64`, `bool`)
@@ -385,17 +389,23 @@ pub fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStr
     marshaler::derive_marshaller(input)
 }
 
-/// Derive macro in order to write struct data into a `TTree`.
+/// Derive macro for writing struct fields across multiple `TTree` branches
+/// (`oxyroot::WriteToTree`).
 ///
-/// Branch names and types are deduced from fields.
+/// Branch names and types are deduced from named struct fields. Derived types
+/// work both with iterator-based `WriterTree` (`MyStruct::to_tree`) and with
+/// streaming push `TreeFiller` (`fill`, `fill_batch`, `fill_iter`,
+/// `auto_save`, `finish`).
+///
+/// ## Iterator-based writing (`WriterTree`)
 ///
 /// ```no_run
 /// use oxyroot::{RootFile, WriteToTree, WriterTree};
 ///
 /// #[derive(WriteToTree)]
 /// struct MyStruct {
-///     a: i32,     // will be written to branch "a" as a 32-bit integer
-///     s: String,  // will be written to branch "s" as a string
+///     a: i32,     // written to branch "a" as a 32-bit integer
+///     s: String,  // written to branch "s" as a string
 /// }
 ///
 /// let mut f = RootFile::create("out.root").unwrap();
@@ -406,6 +416,24 @@ pub fn derive_marshaller(input: proc_macro::TokenStream) -> proc_macro::TokenStr
 /// ].into_iter();
 /// MyStruct::to_tree(it, &mut tree).unwrap();
 /// tree.write(&mut f).unwrap();
+/// f.close().unwrap();
+/// ```
+///
+/// ## Streaming push writing (`TreeFiller`)
+///
+/// ```no_run
+/// use oxyroot::{RootFile, TreeFiller, WriteToTree};
+///
+/// #[derive(WriteToTree)]
+/// struct Event {
+///     id: i32,
+///     energy: f64,
+/// }
+///
+/// let mut f = RootFile::create("events.root").unwrap();
+/// let mut filler = TreeFiller::<Event>::new(&mut f, "events").unwrap();
+/// filler.fill(&Event { id: 0, energy: 12.5 }).unwrap();
+/// filler.finish().unwrap();
 /// f.close().unwrap();
 /// ```
 #[proc_macro_derive(WriteToTree)]

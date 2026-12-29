@@ -11,7 +11,9 @@ use crate::riofs::file::streamer_ctx::RootFileStreamerInfoContext;
 /// [`RootFile::get_th1d`], or [`RootFile::get`]), or construct a writer with
 /// [`RootFile::create`] or [`RootFile::create_with_compression`] (configure
 /// compression with [`RootFile::set_compression`], write objects via
-/// [`WriterTree::write`](crate::WriterTree::write) or [`RootFile::put`], and finalize
+/// [`WriterTree::write`](crate::WriterTree::write),
+/// [`TreeFiller`](crate::TreeFiller), [`DynamicTreeFiller`](crate::DynamicTreeFiller),
+/// or [`RootFile::put`], and finalize
 /// with [`RootFile::close`] or [`RootFile::finish`]). Dropping a writable `RootFile`
 /// also performs best-effort finalization, though calling `close` or `finish` explicitly
 /// is recommended to observe I/O errors.
