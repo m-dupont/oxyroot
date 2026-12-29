@@ -1,6 +1,5 @@
 use crate::rcompress::Compression;
 use crate::riofs::Result;
-use crate::riofs::consts;
 use crate::riofs::dir::TDirectoryFile;
 use crate::riofs::file::dir::Directory;
 use crate::riofs::file::paths::{split_dir_path, split_object_path};
@@ -89,8 +88,22 @@ impl RootFile {
         &self.dir
     }
 
+    pub(crate) fn big_file_threshold(&self) -> i64 {
+        self.big_file_threshold
+    }
+
     pub(crate) fn is_big_file(&self) -> bool {
-        self.end() > consts::kStartBigFile
+        self.end() > self.big_file_threshold
+    }
+
+    /// True when newly created keys must use 64-bit offsets (`rvers += 1000`, `key_len += 8`).
+    pub(crate) fn use_big_keys(&self) -> bool {
+        self.is_big_file() || self.dir_info().is_big_file()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_big_file_threshold(&mut self, threshold: i64) {
+        self.big_file_threshold = threshold;
     }
 
     pub(crate) fn title(&self) -> &str {

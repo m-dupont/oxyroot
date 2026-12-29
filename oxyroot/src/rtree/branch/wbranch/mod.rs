@@ -396,11 +396,13 @@ impl<'a> WBranch<'a> {
     }
 
     #[cfg(feature = "parallel")]
-    fn can_parallel_compress(file: &RootFile) -> bool {
+    fn can_parallel_compress(file: &RootFile, basket_size: i32) -> bool {
+        let margin = (i64::from(basket_size.max(32 * 1024)) * PAR_COMPRESS_WAVE as i64 * 2)
+            .max(64 * 1024 * 1024);
         file.raw_compression() % 100 != 0
             && rayon::current_num_threads() > 1
-            && (file.is_big_file()
-                || file.end() < crate::riofs::consts::kStartBigFile - 64 * 1024 * 1024)
+            && (file.use_big_keys()
+                || file.end().saturating_add(margin) < file.big_file_threshold())
     }
 
     #[cfg(feature = "parallel")]
@@ -419,7 +421,7 @@ impl<'a> WBranch<'a> {
             return Ok(());
         }
 
-        let is_big_file = file.is_big_file();
+        let is_big_file = file.use_big_keys();
         let raw_compression = file.raw_compression();
         let mut raws = Vec::with_capacity(pending.len());
         let mut adjusts = Vec::with_capacity(pending.len());
@@ -457,7 +459,7 @@ impl<'a> WBranch<'a> {
             return Err(err);
         }
         #[cfg(feature = "parallel")]
-        if Self::can_parallel_compress(file) {
+        if Self::can_parallel_compress(file, self.branch.tbranch().basket_size) {
             let Some(basket) = self.basket.take() else {
                 return Ok(());
             };
@@ -489,7 +491,7 @@ impl<'a> WBranch<'a> {
         trace!(";WBranch.flush.call:{:?}", true);
 
         #[cfg(feature = "parallel")]
-        if Self::can_parallel_compress(file) {
+        if Self::can_parallel_compress(file, self.branch.tbranch().basket_size) {
             if let Some(basket) = self.basket.take()
                 && !(basket.basket.nev_buf == 0 && self.branch.tbranch().write_basket > 0)
             {

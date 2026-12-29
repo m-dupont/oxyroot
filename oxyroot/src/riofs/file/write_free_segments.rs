@@ -2,7 +2,6 @@ use log::trace;
 
 use crate::rbytes::Marshaler;
 use crate::rbytes::wbuffer::WBuffer;
-use crate::riofs::consts::kStartBigFile;
 use crate::riofs::file::root::RootFile;
 use crate::riofs::key::Key;
 use crate::riofs::{Error, Result};
@@ -17,32 +16,31 @@ impl RootFile {
             )));
         }
 
+        let name = self.dir.dir().named().name.clone();
+        let title = self.dir.dir().named().title.clone();
+        let est_nbytes: i32 = self.spans.vec().iter().map(|s| s.size_of()).sum();
+        let est_key_len = Key::estimated_key_len(&name, &title, "TFile", true);
+        if self.is_big_file()
+            || self
+                .end()
+                .saturating_add(i64::from(est_key_len + est_nbytes + 8))
+                > self.big_file_threshold()
+        {
+            self.promote_trailing_free_span()?;
+        }
+
         let mut nbytes = 0;
         for span in self.spans.vec() {
             nbytes += span.size_of();
         }
         trace!(";RootFile.write_free_segments.nbytes:{}", nbytes);
 
-        let mut key = Key::new(
-            self.dir.dir().named().name.clone(),
-            self.dir.dir().named().title.clone(),
-            "TFile".to_string(),
-            nbytes,
-            self,
-        )?;
+        let mut key = Key::new(name, title, "TFile".to_string(), nbytes, self)?;
 
         if key.seek_key() == 0 {
             return Err(Error::Format(
                 "free-segment key must have a non-zero seek position".to_string(),
             ));
-        }
-
-        if !self.is_big_file() && self.end() > kStartBigFile {
-            return Err(Error::Format(format!(
-                "file end ({}) exceeds kStartBigFile ({}) but the file is not a big file",
-                self.end(),
-                kStartBigFile
-            )));
         }
 
         let nbytes = key.obj_len();

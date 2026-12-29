@@ -132,6 +132,10 @@ impl RootFile {
             subdir.n_bytes_name = key.key_len();
             subdir.seek_dir = key.seek_key();
             subdir.seek_parent = current_seek;
+            let threshold = self.big_file_threshold();
+            if self.is_big_file() || subdir.seek_dir > threshold || subdir.seek_parent > threshold {
+                subdir.promote_to_big_file();
+            }
 
             let mut buf = WBuffer::new(0);
             subdir.marshal(&mut buf)?;

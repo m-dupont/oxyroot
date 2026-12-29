@@ -227,7 +227,7 @@ impl Marshaler for Key {
         trace!(";KEY.marshal.{beg}.cycle:{:?}", self.cycle);
         w.write_i16(self.cycle)?;
 
-        if self.rvers > 1000 {
+        if rvers > 1000 {
             w.write_i64(self.seek_key)?;
             w.write_i64(self.seek_pdir)?;
         } else {
@@ -289,8 +289,9 @@ impl Key {
         f: &mut RootFile,
         seek_pdir: i64,
     ) -> Result<Self> {
+        let is_big = f.use_big_keys() || seek_pdir > f.big_file_threshold();
         let mut key = Key {
-            key_len: key_len_for(&name, &title, &class, f),
+            key_len: key_len_for(&name, &title, &class, is_big),
             name,
             title,
             class,
@@ -304,8 +305,8 @@ impl Key {
             key.seek_key = eof;
             f.set_end(key.seek_key + key.n_bytes as i64)?;
         }
-        if f.is_big_file() {
-            key.rvers += 1000
+        if is_big {
+            key.rvers += 1000;
         }
 
         key.seek_pdir = seek_pdir;
@@ -371,7 +372,8 @@ impl Key {
         let (obj_len, compressed) = payload;
         let indent = name.clone() + "-" + &name;
         trace!(";KEY.new_from_buffer.{indent}.f.end:{:?}", f.end());
-        let key_len = key_len_for(&name, &title, &class, f);
+        let is_big = f.use_big_keys() || seek_pdir > f.big_file_threshold();
+        let key_len = key_len_for(&name, &title, &class, is_big);
         let mut key = Key {
             key_len,
             name,
@@ -385,7 +387,7 @@ impl Key {
             ..Default::default()
         };
 
-        if f.is_big_file() {
+        if is_big {
             key.rvers += 1000;
         }
 
@@ -419,8 +421,9 @@ impl Key {
         f: &RootFile,
         seek_pdir: i64,
     ) -> Self {
+        let is_big = f.use_big_keys() || seek_pdir > f.big_file_threshold();
         let mut key = Key {
-            key_len: key_len_for(&name, &title, &class, f),
+            key_len: key_len_for(&name, &title, &class, is_big),
             name,
             title,
             class,
@@ -430,7 +433,7 @@ impl Key {
         };
         key.n_bytes = key.key_len;
 
-        if f.is_big_file() {
+        if is_big {
             key.rvers += 1000;
         }
 
@@ -453,7 +456,8 @@ impl Key {
         trace!(";KEY.new_from_object.title:{:?}", title);
         trace!(";KEY.new_from_object.class:{:?}", class);
 
-        let key_len = key_len_for(name, title, class, f);
+        let is_big = f.use_big_keys() || seek_pdir > f.big_file_threshold();
+        let key_len = key_len_for(name, title, class, is_big);
         trace!(";KEY.new_from_object.key_len:{:?}", key_len);
 
         let mut buf = WBuffer::new(key_len as u32);
@@ -475,7 +479,7 @@ impl Key {
             ..Default::default()
         };
 
-        if f.is_big_file() {
+        if is_big {
             key.rvers += 1000;
         }
         trace!(
@@ -692,12 +696,15 @@ impl Key {
     pub fn set_cycle(&mut self, cycle: i16) {
         self.cycle = cycle;
     }
+    pub(crate) fn estimated_key_len(name: &str, title: &str, class: &str, is_big: bool) -> i32 {
+        key_len_for(name, title, class, is_big)
+    }
 }
 
-fn key_len_for(name: &str, title: &str, class: &str, f: &RootFile) -> i32 {
+fn key_len_for(name: &str, title: &str, class: &str, is_big: bool) -> i32 {
     let mut nbytes = 22;
 
-    if f.dir_info().is_big_file() || f.is_big_file() {
+    if is_big {
         nbytes += 8;
     }
 

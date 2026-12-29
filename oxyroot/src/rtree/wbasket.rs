@@ -211,10 +211,10 @@ impl WBasket {
         );
         trace!(
             ";WBasket.write_to_file.file.is_big_fil:{:?}",
-            file.is_big_file()
+            file.use_big_keys()
         );
 
-        let (raw, adjust) = self.prepare_payload(file.is_big_file())?;
+        let (raw, adjust) = self.prepare_payload(file.use_big_keys())?;
         let obj_len = raw.len() as i32;
         let compressed = crate::rcompress::compress(raw, file.raw_compression())?;
         self.write_precompressed_to_file(file, obj_len, compressed, adjust)

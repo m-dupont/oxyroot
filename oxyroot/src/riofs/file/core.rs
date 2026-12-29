@@ -45,6 +45,7 @@ impl RootFile {
             dir: TDirectoryFile::default(),
             id: String::new(),
             closed: false,
+            big_file_threshold: consts::kStartBigFile,
         };
 
         f.read_header()?;
@@ -124,6 +125,10 @@ impl RootFile {
 
     /// Create a new writable ROOT file at `path` with the given [`Compression`] setting.
     ///
+    /// Files automatically promote to 64-bit offsets (`kStartBigFile`,
+    /// `fVersion >= 1_000_000`, `fUnits = 8`) when they exceed 2 GiB, matching
+    /// ROOT, uproot, and groot.
+    ///
     /// Validates `compression` before creating the file on disk so an invalid
     /// compression level leaves no partial file behind.
     ///
@@ -165,6 +170,7 @@ impl RootFile {
             dir,
             id: s.clone(),
             closed: false,
+            big_file_threshold: consts::kStartBigFile,
         };
 
         let name_len = f.dir.dir().named().size_of();

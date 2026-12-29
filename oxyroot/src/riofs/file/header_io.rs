@@ -84,21 +84,39 @@ impl RootFile {
         Ok(())
     }
 
-    pub(crate) fn set_end(&mut self, pos: i64) -> Result<()> {
-        trace!(";RootFile.set_end.pos:{:?}", pos);
-        self.header.end = pos;
+    pub(crate) fn promote_trailing_free_span(&mut self) -> Result<()> {
+        let end = self.header.end;
         let blk = self
             .spans
             .vec()
             .last_mut()
             .ok_or(Error::Format("empty free-segment span list".to_string()))?;
-        if blk.last != kStartBigFile {
+        blk.last = blk
+            .last
+            .max(end.max(kStartBigFile).saturating_add(kStartBigFile));
+        Ok(())
+    }
+
+    pub(crate) fn set_end(&mut self, pos: i64) -> Result<()> {
+        trace!(";RootFile.set_end.pos:{:?}", pos);
+        self.header.end = pos;
+        let is_big = self.is_big_file();
+        let blk = self
+            .spans
+            .vec()
+            .last_mut()
+            .ok_or(Error::Format("empty free-segment span list".to_string()))?;
+        if blk.last < kStartBigFile {
             return Err(Error::Format(format!(
-                "set_end: last free segment must end at kStartBigFile ({}), got {}",
+                "set_end: last free segment must end at or beyond kStartBigFile ({}), got {}",
                 kStartBigFile, blk.last
             )));
         }
         blk.first = pos;
+        let need_promote = is_big && (blk.last <= pos || blk.last <= kStartBigFile);
+        if need_promote {
+            self.promote_trailing_free_span()?;
+        }
         Ok(())
     }
 
@@ -107,10 +125,11 @@ impl RootFile {
 
         let mut w = WBuffer::new(self.begin() as u32);
 
+        let threshold = self.big_file_threshold();
         let mut version = self.version();
         if self.is_big_file()
-            || self.header.seek_free > kStartBigFile
-            || self.header.seek_info > kStartBigFile
+            || self.header.seek_free > threshold
+            || self.header.seek_info > threshold
         {
             if version < 1000000 {
                 version += 1000000;

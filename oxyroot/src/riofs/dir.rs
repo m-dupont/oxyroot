@@ -279,10 +279,6 @@ impl TDirectoryFile {
 
         let mut n_bytes = 4;
 
-        if file.is_big_file() {
-            n_bytes += 8;
-        }
-
         for (i, key) in self.keys.iter().enumerate() {
             trace!(
                 ";TDirectoryFile.save_keys.for_loop.0.{i}.name:{:?}",
@@ -322,7 +318,15 @@ impl TDirectoryFile {
                 buf.pos()
             );
         }
-        hdr.set_buffer(buf.buffer(), false);
+        let raw = buf.buffer();
+        if raw.len() != n_bytes as usize {
+            return Err(Error::Format(format!(
+                "TDirectoryFile::save_keys buffer length mismatch: marshalled {} bytes, expected {}",
+                raw.len(),
+                n_bytes
+            )));
+        }
+        hdr.set_buffer(raw, false);
 
         self.seek_keys = hdr.seek_key();
         trace!(";TDirectoryFile.save_keys.seek_keys:{:?}", self.seek_keys);
@@ -340,6 +344,14 @@ impl TDirectoryFile {
 
     fn write_header(&mut self, file: &mut RootFile) -> Result<()> {
         self.mtime = utils::now();
+        let threshold = file.big_file_threshold();
+        if file.is_big_file()
+            || self.seek_dir > threshold
+            || self.seek_parent > threshold
+            || self.seek_keys > threshold
+        {
+            self.promote_to_big_file();
+        }
 
         let n_bytes = Self::record_size(file.version()) as i32;
         trace!(";TDirectoryFile.write_header.n_bytes:{:?}", n_bytes);
@@ -439,6 +451,11 @@ impl TDirectoryFile {
     }
     pub(crate) fn is_big_file(&self) -> bool {
         self.dir.rvers > 1000
+    }
+    pub(crate) fn promote_to_big_file(&mut self) {
+        if self.dir.rvers <= 1000 {
+            self.dir.rvers += 1000;
+        }
     }
 }
 

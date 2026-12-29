@@ -631,3 +631,306 @@ fn root_file_writer_skips_seek_on_contiguous_writes() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(data, b"abXYefgh");
 }
+
+fn read_raw_disk_header(path: &std::path::Path) -> (i32, u8) {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).expect("open raw file");
+    let mut buf = [0u8; 76];
+    f.read_exact(&mut buf).expect("read raw header");
+    assert_eq!(&buf[0..4], b"root");
+    let version = i32::from_be_bytes([buf[4], buf[5], buf[6], buf[7]]);
+    let is_64 = version > 1_000_000;
+    // Offset of fUnits: magic(4) + vers(4) + begin(4) + end(4|8) + seek_free(4|8) + nbytes_free(4) + nfree(4) + nbytes_name(4)
+    let units_offset = if is_64 { 40 } else { 32 };
+    (version, buf[units_offset])
+}
+
+#[test]
+fn big_file_auto_promotion_round_trips_scalars_varlen_subdirs_and_th1d() {
+    use crate::{TH1D, WriterTree};
+
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_big_file_auto_promo_{}.root",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    let n = 4_000_usize;
+    let expected_f64: Vec<f64> = (0..n).map(|i| i as f64 * 1.25).collect();
+    let expected_i32: Vec<i32> = (0..n).map(|i| i as i32 * 3 - 7).collect();
+    let expected_str: Vec<String> = (0..n).map(|i| format!("entry_{i:06}_payload")).collect();
+    let expected_vec: Vec<Vec<f64>> = (0..n)
+        .map(|i| (0..(i % 5 + 1)).map(|j| (i * 10 + j) as f64).collect())
+        .collect();
+
+    {
+        let mut file = RootFile::create_with_compression(&path, Compression::None).expect("create");
+        // Force the 32->64-bit transition around 64 KiB (well below 2 GiB) so CI
+        // exercises the full promotion path including `TBasket` offset +8 shifting.
+        file.set_big_file_threshold(64 * 1024);
+
+        let mut h_before = TH1D::new("h_before", "Before;x;y", 4, 0.0, 4.0);
+        h_before.fill(1.5);
+        h_before.write(&mut file).expect("write h_before");
+
+        let mut tree = WriterTree::new("events");
+        tree.set_basket_size(4096);
+        tree.new_branch("x", expected_f64.iter().copied());
+        tree.new_branch("i", expected_i32.iter().copied());
+        tree.new_branch("s", expected_str.iter().cloned());
+        tree.new_branch("v", expected_vec.iter().cloned());
+        tree.write(&mut file).expect("write events");
+
+        let mut sub_tree = WriterTree::new("nested");
+        sub_tree.set_basket_size(4096);
+        sub_tree.new_branch("y", (0..1000_i32).map(|i| i * 2));
+        sub_tree
+            .write_at(&mut file, "sub/deep/nested")
+            .expect("write nested");
+
+        let mut h_after = TH1D::new("h_after", "After;x;y", 4, 0.0, 4.0);
+        h_after.fill(2.5);
+        h_after
+            .write_as(&mut file, "sub/h_after")
+            .expect("write h_after");
+
+        assert!(
+            file.is_big_file(),
+            "file must have auto-promoted past 64 KiB threshold"
+        );
+        file.finish().expect("finish");
+    }
+
+    let (disk_version, units) = read_raw_disk_header(&path);
+    assert!(
+        disk_version > 1_000_000,
+        "expected 64-bit disk version > 1_000_000, got {disk_version}"
+    );
+    assert_eq!(units, 8, "expected fUnits == 8 for promoted big file");
+
+    let mut reader = RootFile::open(&path).expect("reopen promoted big file");
+    assert!(
+        reader.dir_info().is_big_file(),
+        "root TDirectoryFile must be promoted to rvers > 1000"
+    );
+    let h_before = reader.get_th1d("h_before").expect("h_before");
+    assert_eq!(h_before.values(), &[0.0, 1.0, 0.0, 0.0]);
+    let h_after = reader.get_th1d("sub/h_after").expect("h_after");
+    assert_eq!(h_after.values(), &[0.0, 0.0, 1.0, 0.0]);
+
+    let tree = reader.get_tree("events").expect("events tree");
+    assert_eq!(tree.entries(), n as i64);
+    let got_f64: Vec<f64> = tree
+        .branch("x")
+        .expect("x")
+        .as_iter()
+        .expect("x iter")
+        .collect::<crate::Result<_>>()
+        .expect("x collect");
+    let got_i32: Vec<i32> = tree
+        .branch("i")
+        .expect("i")
+        .as_iter()
+        .expect("i iter")
+        .collect::<crate::Result<_>>()
+        .expect("i collect");
+    let got_str: Vec<String> = tree
+        .branch("s")
+        .expect("s")
+        .as_iter()
+        .expect("s iter")
+        .collect::<crate::Result<_>>()
+        .expect("s collect");
+    let got_vec: Vec<Vec<f64>> = tree
+        .branch("v")
+        .expect("v")
+        .as_iter()
+        .expect("v iter")
+        .collect::<crate::Result<_>>()
+        .expect("v collect");
+    assert_eq!(got_f64, expected_f64);
+    assert_eq!(got_i32, expected_i32);
+    assert_eq!(got_str, expected_str);
+    assert_eq!(got_vec, expected_vec);
+    drop(tree);
+
+    let nested = reader.get_tree("sub/deep/nested").expect("nested tree");
+    let got_y: Vec<i32> = nested
+        .branch("y")
+        .expect("y")
+        .as_iter()
+        .expect("y iter")
+        .collect::<crate::Result<_>>()
+        .expect("y collect");
+    assert_eq!(got_y, (0..1000_i32).map(|i| i * 2).collect::<Vec<_>>());
+    drop(nested);
+    drop(reader);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn big_file_auto_promotion_with_dynamic_filler_autosave() {
+    use crate::{DynamicTreeFiller, TH1D};
+
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_big_file_dynamic_filler_{}.root",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    let n = 1_500_usize;
+    {
+        let mut file = RootFile::create_with_compression(&path, Compression::None).expect("create");
+        file.set_big_file_threshold(32 * 1024);
+
+        let mut filler = DynamicTreeFiller::new_at(&mut file, "run/events")
+            .expect("filler")
+            .with_basket_size(4096);
+        let c_id = filler.add_column::<i32>("id").expect("id");
+        let c_msg = filler.add_column::<String>("msg").expect("msg");
+        let c_vec = filler.add_column::<Vec<f64>>("vals").expect("vals");
+
+        for i in 0..n {
+            let id = i as i32;
+            let msg = format!("row_{i}");
+            let vals = vec![i as f64, (i * 2) as f64];
+            filler.push(c_id, &id).expect("push id");
+            filler.push(c_msg, &msg).expect("push msg");
+            filler.push(c_vec, &vals).expect("push vals");
+            filler.end_row().expect("end_row");
+            if i == 750 {
+                filler.auto_save().expect("auto_save");
+            }
+        }
+        filler.finish().expect("finish filler");
+        assert!(file.is_big_file(), "expected auto-promotion past 32 KiB");
+
+        let mut h = TH1D::new("h", "H;x;y", 2, 0.0, 2.0);
+        h.fill(0.5);
+        h.write(&mut file).expect("write h");
+        file.finish().expect("finish file");
+    }
+
+    let (disk_version, units) = read_raw_disk_header(&path);
+    assert!(disk_version > 1_000_000, "got {disk_version}");
+    assert_eq!(units, 8);
+
+    let mut reader = RootFile::open(&path).expect("reopen");
+    assert!(reader.dir_info().is_big_file());
+    let tree = reader.get_tree("run/events").expect("tree");
+    assert_eq!(tree.entries(), n as i64);
+    let ids: Vec<i32> = tree
+        .branch("id")
+        .expect("id")
+        .as_iter()
+        .expect("id iter")
+        .collect::<crate::Result<_>>()
+        .expect("id collect");
+    assert_eq!(ids, (0..n as i32).collect::<Vec<_>>());
+    let msgs: Vec<String> = tree
+        .branch("msg")
+        .expect("msg")
+        .as_iter()
+        .expect("msg iter")
+        .collect::<crate::Result<_>>()
+        .expect("msg collect");
+    assert_eq!(msgs[0], "row_0");
+    assert_eq!(msgs[n - 1], format!("row_{}", n - 1));
+    let h = reader.get_th1d("h").expect("h");
+    assert_eq!(h.values(), &[1.0, 0.0]);
+    drop(tree);
+    drop(reader);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn big_file_free_segments_boundary_crossing_succeeds() {
+    let path = std::env::temp_dir().join(format!(
+        "oxyroot_test_big_file_free_boundary_{}.root",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+
+    {
+        let mut file = RootFile::create_with_compression(&path, Compression::None).expect("create");
+        // Set threshold just above current `end` so `write_free_segments` itself
+        // crosses the boundary when allocating its `TFile` key.
+        let threshold = file.end() + 16;
+        file.set_big_file_threshold(threshold);
+        assert!(!file.is_big_file());
+        file.finish().expect("finish across free-segment boundary");
+    }
+
+    let (disk_version, units) = read_raw_disk_header(&path);
+    assert!(disk_version > 1_000_000, "got {disk_version}");
+    assert_eq!(units, 8);
+
+    let reader = RootFile::open(&path).expect("reopen");
+    assert!(reader.dir_info().is_big_file());
+    drop(reader);
+
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn big_file_auto_promotion_across_compression_codecs() {
+    use crate::WriterTree;
+
+    let mut codecs = vec![("none", Compression::None), ("zlib", Compression::Zlib(1))];
+    #[cfg(feature = "lz4")]
+    codecs.push(("lz4", Compression::Lz4(1)));
+    #[cfg(feature = "zstd")]
+    codecs.push(("zstd", Compression::Zstd(1)));
+
+    let n = 6_000_usize;
+    let payload: Vec<String> = (0..n)
+        .map(|i| format!("codec_row_{i:06}_{:x}", i * 2654435761))
+        .collect();
+    let xs: Vec<f64> = (0..n).map(|i| i as f64 * 0.5).collect();
+
+    for (tag, comp) in codecs {
+        let path = std::env::temp_dir().join(format!(
+            "oxyroot_test_big_file_codec_{tag}_{}.root",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut file = RootFile::create_with_compression(&path, comp).expect("create");
+            file.set_big_file_threshold(16 * 1024);
+            let mut tree = WriterTree::new("t");
+            tree.set_basket_size(4096);
+            tree.new_branch("x", xs.iter().copied());
+            tree.new_branch("s", payload.iter().cloned());
+            tree.write(&mut file).expect("write");
+            assert!(file.is_big_file(), "codec {tag} should cross 16 KiB");
+            file.finish().expect("finish");
+        }
+        let (disk_version, units) = read_raw_disk_header(&path);
+        assert!(disk_version > 1_000_000, "codec {tag}: got {disk_version}");
+        assert_eq!(units, 8, "codec {tag}: expected units=8");
+
+        let mut reader = RootFile::open(&path).expect("reopen");
+        let tree = reader.get_tree("t").expect("tree");
+        let got_x: Vec<f64> = tree
+            .branch("x")
+            .expect("x")
+            .as_iter()
+            .expect("x iter")
+            .collect::<crate::Result<_>>()
+            .expect("x collect");
+        let got_s: Vec<String> = tree
+            .branch("s")
+            .expect("s")
+            .as_iter()
+            .expect("s iter")
+            .collect::<crate::Result<_>>()
+            .expect("s collect");
+        assert_eq!(got_x, xs, "codec {tag} f64 mismatch");
+        assert_eq!(got_s, payload, "codec {tag} String mismatch");
+        drop(tree);
+        drop(reader);
+        let _ = std::fs::remove_file(&path);
+    }
+}
