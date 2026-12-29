@@ -133,9 +133,34 @@ Constraints:
 - Child branch names follow ROOT's `Unroll` convention: a parent named `"hits"` produces bare children (`"id"`, `"pos[3]"`); a parent named `"hits."` (trailing dot) produces dotted children (`"hits.id"`, `"hits.pos[3]"`).
 - Child branches can have more than one basket; the tree's basket size applies per child.
 
-## Basket Size & Progress Callbacks
+## Basket Size
 
 - `tree.set_basket_size(64 * 1024)` or `WriterTree::new("T").with_basket_size(...)` configures the basket size for subsequent branches (clamped to ROOT's 100-byte minimum; default `32 * 1024`).
-- `tree.add_callback(Box::new(|state| { ... }))` notifies you before/after each entry and branch via `StateCallBack`.
 
-See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs), and [`oxyroot/examples/split_struct_marshaler.rs`](../oxyroot/examples/split_struct_marshaler.rs).
+## Streaming Push API (`TreeFiller` & `DynamicTreeFiller`)
+
+For event-by-event loops (such as Geant4 simulations) where entries are not known ahead of time as an iterator, use [`TreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.TreeFiller.html) (typed rows via `#[derive(WriteToTree)]`) or [`DynamicTreeFiller`](https://docs.rs/oxyroot/latest/oxyroot/struct.DynamicTreeFiller.html) (runtime schema):
+
+```rust
+use oxyroot::{DynamicTreeFiller, RootFile};
+
+let path = std::env::temp_dir().join("oxyroot_doc_dynamic_filler.root");
+let mut file = RootFile::create(&path)?;
+let mut filler = DynamicTreeFiller::new(&mut file, "events")?;
+let col_id = filler.add_column::<i32>("id")?;
+let col_e = filler.add_column::<f64>("energy")?;
+
+for id in 0..10_i32 {
+    filler.push(col_id, &id)?;
+    filler.push(col_e, &(f64::from(id) * 1.5))?;
+    filler.end_row()?;
+}
+
+filler.auto_save()?; // optional incremental TTree checkpoint
+filler.finish()?;
+file.close()?;
+let _ = std::fs::remove_file(&path);
+# Ok::<(), oxyroot::Error>(())
+```
+
+See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), [`oxyroot/examples/create_file_with_derive.rs`](../oxyroot/examples/create_file_with_derive.rs), [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs), and [`oxyroot/examples/split_struct_marshaler.rs`](../oxyroot/examples/split_struct_marshaler.rs).

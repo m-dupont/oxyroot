@@ -9,5 +9,7 @@ pub(crate) mod wbasket;
 
 pub use branch::Branch;
 pub use branch::{JaggedBatch, StringBatch};
+pub use tree::ColumnHandle;
+pub use tree::DynamicTreeFiller;
 pub use tree::RowWriteCtx;
-pub use tree::StateCallBack;
+pub use tree::TreeFiller;

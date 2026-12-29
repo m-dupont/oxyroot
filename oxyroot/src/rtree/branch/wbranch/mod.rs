@@ -81,7 +81,7 @@ impl<'a> WBranch<'a> {
     }
 
     /// Create a branch driven directly through [`push_item`](Self::push_item)
-    /// rather than a pull iterator (zero `Rc<RefCell>`, zero `StateCallBack`).
+    /// rather than a pull iterator (zero `Rc<RefCell>`).
     pub(crate) fn new_push<U>(name: &str, tree: &mut WriterTree<'a>) -> Self
     where
         U: Marshaler + 'a,
@@ -525,7 +525,6 @@ impl<'a> WBranch<'a> {
         let nev_buf = basket.basket.nev_buf;
         self.record_flushed_basket(&basket, written, entries_at_flush);
         self.retire_basket_metadata(nev_buf);
-        self.basket = Some(basket);
         Ok(())
     }
 }

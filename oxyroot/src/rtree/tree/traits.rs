@@ -92,7 +92,7 @@ pub trait WriteToTree {
         Self: Sized + 'a;
 
     /// Pre-register the column branches used for direct row-mode writing
-    /// (bypassing `Rc<RefCell>` channels and `StateCallBack` dispatch).
+    /// (bypassing `Rc<RefCell>` channels).
     #[doc(hidden)]
     fn register_row_branches<'a>(
         _tree: &mut crate::WriterTree<'a>,

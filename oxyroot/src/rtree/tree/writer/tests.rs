@@ -52,7 +52,7 @@ fn writer_tree_basket_size_default_clamp_and_propagation() {
 }
 
 #[test]
-fn writer_tree_borrows_non_static_iterators_and_callbacks() {
+fn writer_tree_borrows_non_static_iterators() {
     let path = std::env::temp_dir().join(format!(
         "oxyroot_test_non_static_writer_{}.root",
         std::process::id()
@@ -60,21 +60,16 @@ fn writer_tree_borrows_non_static_iterators_and_callbacks() {
     let _ = std::fs::remove_file(&path);
 
     let xs = vec![10_i32, 20, 30];
-    let mut callback_count = 0_usize;
 
     {
         let mut file = RootFile::create(&path).expect("create temp RootFile");
         let mut tree = WriterTree::new("borrowed");
         tree.new_branch("x", xs.iter().copied());
         tree.new_branch("half", xs.iter().map(|&v| v as f64 * 0.5));
-        tree.add_callback(Box::new(|_| {
-            callback_count += 1;
-        }));
         tree.write(&mut file).expect("write tree");
         file.finish().expect("finish file");
     }
 
-    assert!(callback_count > 0);
     // `xs` remained borrowed cleanly and is still owned/usable afterwards.
     assert_eq!(xs, vec![10, 20, 30]);
 
@@ -583,7 +578,7 @@ fn batched_write_accumulates_tree_tot_bytes() {
         let mut tree = WriterTree::new("t");
         tree.new_branch("v_f64", (0..N_F64).map(|i| i as f64 * 0.5));
         tree.new_branch("v_i32", (0..N_I32).map(|i| i as i32 * 13));
-        tree.add_callback(Box::new(|_| {}));
+        tree.set_force_per_entry(true);
         tree.write(&mut file).expect("write");
         file.finish().expect("finish");
         tot_per_entry = tree.tree.tot_bytes;
@@ -796,7 +791,7 @@ fn write_single_scalar(path: &std::path::Path, compression: crate::Compression, 
     let mut tree = WriterTree::new("t");
     tree.new_branch_with_basket_size("values", 0..N as i32, 256);
     if per_entry {
-        tree.add_callback(Box::new(|_| {}));
+        tree.set_force_per_entry(true);
     }
     tree.write(&mut file).expect("write scalar tree");
     file.finish().expect("finish scalar file");
@@ -850,7 +845,7 @@ fn write_multi_scalar(path: &std::path::Path, per_entry: bool) {
     tree.new_branch_with_basket_size("ints", 0..N as i32, 256);
     tree.new_branch_with_basket_size("floats", (0..N).map(|index| index as f64 * 0.5), 512);
     if per_entry {
-        tree.add_callback(Box::new(|_| {}));
+        tree.set_force_per_entry(true);
     }
     tree.write(&mut file).expect("write multi-scalar tree");
     file.finish().expect("finish multi-scalar file");
@@ -914,7 +909,7 @@ fn write_mixed(path: &std::path::Path, per_entry: bool) {
     );
     tree.new_branch_with_basket_size("string", (0..N).map(|index| format!("row-{index}")), 1024);
     if per_entry {
-        tree.add_callback(Box::new(|_| {}));
+        tree.set_force_per_entry(true);
     }
     tree.write(&mut file).expect("write mixed tree");
     file.finish().expect("finish mixed file");
@@ -1095,4 +1090,283 @@ fn writer_tree_parallel_compression_roundtrip_lz4_and_zstd() {
         assert_eq!(got_f64, f64s, "f64 parity mismatch for {tag}");
         assert_eq!(got_i32, i32s, "i32 parity mismatch for {tag}");
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct TestEvent {
+    id: i32,
+    energy: f64,
+    label: String,
+    hits: Vec<f64>,
+}
+
+impl crate::WriteToTree for TestEvent {
+    fn to_branch_tree<'a>(
+        it: impl IntoIterator<Item = Self, IntoIter: 'a>,
+        tree: &mut WriterTree<'a>,
+        branch_name: Option<&str>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        let mut layout = Vec::new();
+        Self::register_row_branches(tree, branch_name, &mut layout)?;
+        let mut it = it.into_iter();
+        tree.add_row_writer(move |ctx| {
+            for row in it.by_ref() {
+                let mut cursor = 0;
+                Self::write_row(&row, &layout, &mut cursor, ctx)?;
+                ctx.record_entry();
+            }
+            Ok(())
+        });
+        Ok(())
+    }
+
+    fn register_row_branches<'a>(
+        tree: &mut WriterTree<'a>,
+        branch_name: Option<&str>,
+        layout: &mut Vec<usize>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        let prefix = branch_name.unwrap_or("");
+        <i32 as crate::WriteToTree>::register_row_branches(
+            tree,
+            Some(&format!("{prefix}id")),
+            layout,
+        )?;
+        <f64 as crate::WriteToTree>::register_row_branches(
+            tree,
+            Some(&format!("{prefix}energy")),
+            layout,
+        )?;
+        <String as crate::WriteToTree>::register_row_branches(
+            tree,
+            Some(&format!("{prefix}label")),
+            layout,
+        )?;
+        <Vec<f64> as crate::WriteToTree>::register_row_branches(
+            tree,
+            Some(&format!("{prefix}hits")),
+            layout,
+        )?;
+        Ok(())
+    }
+
+    fn write_row<'a>(
+        &self,
+        layout: &[usize],
+        cursor: &mut usize,
+        ctx: &mut RowWriteCtx<'a, '_, '_>,
+    ) -> crate::Result<()>
+    where
+        Self: Sized + 'a,
+    {
+        <i32 as crate::WriteToTree>::write_row(&self.id, layout, cursor, ctx)?;
+        <f64 as crate::WriteToTree>::write_row(&self.energy, layout, cursor, ctx)?;
+        <String as crate::WriteToTree>::write_row(&self.label, layout, cursor, ctx)?;
+        <Vec<f64> as crate::WriteToTree>::write_row(&self.hits, layout, cursor, ctx)?;
+        Ok(())
+    }
+}
+
+fn sample_events(n: usize) -> Vec<TestEvent> {
+    (0..n)
+        .map(|i| TestEvent {
+            id: i as i32,
+            energy: i as f64 * 0.5 + 1.25,
+            label: format!("evt_{i}"),
+            hits: vec![i as f64, i as f64 + 0.25],
+        })
+        .collect()
+}
+
+fn read_test_events(path: &std::path::Path, tree_path: &str) -> Vec<TestEvent> {
+    let mut file = RootFile::open(path).expect("open");
+    let tree = file.get_tree(tree_path).expect("get tree");
+    let ids: Vec<i32> = tree
+        .branch("id")
+        .unwrap()
+        .as_iter::<i32>()
+        .unwrap()
+        .collect::<crate::Result<_>>()
+        .unwrap();
+    let energies: Vec<f64> = tree
+        .branch("energy")
+        .unwrap()
+        .as_iter::<f64>()
+        .unwrap()
+        .collect::<crate::Result<_>>()
+        .unwrap();
+    let labels: Vec<String> = tree
+        .branch("label")
+        .unwrap()
+        .as_iter::<String>()
+        .unwrap()
+        .collect::<crate::Result<_>>()
+        .unwrap();
+    let hits: Vec<Vec<f64>> = tree
+        .branch("hits")
+        .unwrap()
+        .as_iter::<Vec<f64>>()
+        .unwrap()
+        .collect::<crate::Result<_>>()
+        .unwrap();
+    ids.into_iter()
+        .zip(energies)
+        .zip(labels)
+        .zip(hits)
+        .map(|(((id, energy), label), hits)| TestEvent {
+            id,
+            energy,
+            label,
+            hits,
+        })
+        .collect()
+}
+
+#[test]
+fn tree_filler_fill_batch_and_iter_roundtrip() {
+    let expected = sample_events(4_000);
+    let mut comps = vec![("none", crate::Compression::None)];
+    if cfg!(feature = "lz4") {
+        comps.push(("lz4", crate::Compression::Lz4(4)));
+    }
+    if cfg!(feature = "zstd") {
+        comps.push(("zstd", crate::Compression::Zstd(5)));
+    }
+
+    for (tag, comp) in comps {
+        let output = TestRootFile::new(&format!("tree_filler_{tag}"));
+        {
+            let mut file = RootFile::create_with_compression(output.path(), comp).expect("create");
+            let mut filler = TreeFiller::<TestEvent>::new_with_basket_size(&mut file, "t", 2048)
+                .expect("new");
+            for ev in &expected[..1_000] {
+                filler.fill(ev).expect("fill");
+            }
+            filler.fill_batch(&expected[1_000..3_000]).expect("fill_batch");
+            filler
+                .fill_iter(expected[3_000..].iter().cloned())
+                .expect("fill_iter");
+            assert_eq!(filler.entries(), expected.len() as i64);
+            filler.finish().expect("finish");
+            file.close().expect("close");
+        }
+        assert_eq!(read_test_events(output.path(), "t"), expected, "case {tag}");
+    }
+}
+
+#[test]
+fn tree_filler_auto_save_cycles_and_resume() {
+    let expected = sample_events(3_000);
+    let output = TestRootFile::new("tree_filler_autosave");
+    {
+        let mut file =
+            RootFile::create_with_compression(output.path(), crate::Compression::None)
+                .expect("create");
+        let mut filler = TreeFiller::<TestEvent>::new_with_basket_size(&mut file, "t", 4096)
+            .expect("new")
+            .with_auto_save_bytes(8 * 1024);
+        filler.fill_batch(&expected[..1_500]).expect("first half");
+        filler.auto_save().expect("explicit auto_save");
+        filler.fill_batch(&expected[1_500..]).expect("second half");
+        assert_eq!(filler.entries(), expected.len() as i64);
+        filler.finish().expect("finish");
+        file.close().expect("close");
+    }
+
+    let mut file = RootFile::open(output.path()).expect("open");
+    let cycles: Vec<i16> = file
+        .keys()
+        .iter()
+        .filter(|k| k.name() == "t")
+        .map(|k| k.cycle())
+        .collect();
+    assert!(cycles.len() >= 2, "expected multiple TTree cycles, got {cycles:?}");
+    let tree = file.get_tree("t").expect("get tree");
+    assert_eq!(tree.entries(), expected.len() as i64);
+    drop(tree);
+    drop(file);
+
+    assert_eq!(read_test_events(output.path(), "t"), expected);
+}
+
+#[test]
+fn tree_filler_new_at_subdirectory() {
+    let expected = sample_events(128);
+    let output = TestRootFile::new("tree_filler_subdir");
+    {
+        let mut file =
+            RootFile::create_with_compression(output.path(), crate::Compression::None)
+                .expect("create");
+        let mut filler =
+            TreeFiller::<TestEvent>::new_at(&mut file, "sim/hits/events").expect("new_at");
+        filler.fill_batch(&expected).expect("fill_batch");
+        filler.finish().expect("finish");
+        file.close().expect("close");
+    }
+    assert_eq!(read_test_events(output.path(), "sim/hits/events"), expected);
+}
+
+#[test]
+fn dynamic_tree_filler_roundtrip_autosave_and_guards() {
+    let expected = sample_events(500);
+    let output = TestRootFile::new("dynamic_tree_filler");
+    {
+        let mut file =
+            RootFile::create_with_compression(output.path(), crate::Compression::None)
+                .expect("create");
+        let mut filler = DynamicTreeFiller::new_at(&mut file, "dyn/events")
+            .expect("new_at")
+            .with_basket_size(2048);
+
+        assert!(filler.end_row().is_err(), "end_row with no columns must fail");
+
+        let c_id = filler.add_column::<i32>("id").expect("col id");
+        let c_energy = filler.add_column::<f64>("energy").expect("col energy");
+        let c_label = filler.add_column::<String>("label").expect("col label");
+        let c_hits = filler.add_column::<Vec<f64>>("hits").expect("col hits");
+
+        for (i, ev) in expected.iter().enumerate() {
+            filler.push(c_id, &ev.id).expect("push id");
+            if i == 0 {
+                assert!(
+                    filler.add_column::<i32>("late").is_err(),
+                    "add_column after push must fail"
+                );
+                assert!(
+                    filler.push(c_id, &ev.id).is_err(),
+                    "duplicate push in same row must fail"
+                );
+                assert!(filler.end_row().is_err(), "incomplete end_row must fail");
+                assert!(filler.auto_save().is_err(), "auto_save mid-row must fail");
+            }
+            filler.push(c_energy, &ev.energy).expect("push energy");
+            filler.push(c_label, &ev.label).expect("push label");
+            filler.push(c_hits, &ev.hits).expect("push hits");
+            filler.end_row().expect("end_row");
+            if i == 250 {
+                filler.auto_save().expect("mid-stream auto_save");
+            }
+        }
+        assert_eq!(filler.entries(), expected.len() as i64);
+        filler.finish().expect("finish");
+        file.close().expect("close");
+    }
+
+    assert_eq!(read_test_events(output.path(), "dyn/events"), expected);
+
+    // Partial row must be rejected by finish().
+    let partial_out = TestRootFile::new("dynamic_tree_filler_partial");
+    let mut file =
+        RootFile::create_with_compression(partial_out.path(), crate::Compression::None)
+            .expect("create");
+    let mut filler = DynamicTreeFiller::new(&mut file, "t").expect("new");
+    let c_id = filler.add_column::<i32>("id").expect("col id");
+    let _c_x = filler.add_column::<f64>("x").expect("col x");
+    filler.push(c_id, &1).expect("push id");
+    assert!(filler.finish().is_err(), "finish mid-row must fail");
 }

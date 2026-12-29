@@ -1,6 +1,9 @@
+mod filler;
 mod serialization;
 #[cfg(test)]
 mod tests;
+
+pub use filler::{ColumnHandle, DynamicTreeFiller, TreeFiller};
 
 use crate::rdict::StreamerInfo;
 use crate::riofs::file::RootFileStreamerInfoContext;
@@ -30,7 +33,7 @@ file.close().expect("Can not close file");
 
 /// Context passed to row-mode writers registered by `#[derive(WriteToTree)]`,
 /// allowing each field to be written directly into its pre-registered branch
-/// without `Rc<RefCell>` channels or `StateCallBack` dispatch.
+/// without `Rc<RefCell>` channels.
 #[doc(hidden)]
 pub struct RowWriteCtx<'a, 'b, 'f> {
     tree_name: &'b str,
@@ -66,11 +69,12 @@ type RowWriterFn<'a> = Box<dyn FnMut(&mut RowWriteCtx<'a, '_, '_>) -> crate::Res
 
 pub struct WriterTree<'a> {
     pub(in crate::rtree) tree: Tree<WBranchOrSplit<'a>>,
-    callbacks: Vec<Box<dyn FnMut(StateCallBack) + 'a>>,
     row_writers: Vec<RowWriterFn<'a>>,
     row_branch_indices: Vec<usize>,
     /// Default basket size (in bytes) assigned to newly created branches.
     basket_size: i32,
+    #[cfg(test)]
+    force_per_entry: bool,
 }
 
 /// Default split level used by [`WriterTree::new_branch`] when the provider
@@ -105,17 +109,6 @@ fn batch_entries_for_basket_size(basket_size: i32) -> usize {
     ((basket_size.max(0) as usize) / 8).clamp(MIN_BATCH_ENTRIES, MAX_BATCH_ENTRIES)
 }
 
-/// Argument for callbacks called before and during writing branches. Callbacks are mainly used to
-/// monitor the writing process and by the derive [WriteToTree macro](../derive.WriteToTree.html).
-#[derive(Debug)]
-pub enum StateCallBack {
-    Before,
-    /// Before writing branches, called once per entry
-    Branch(String),
-    /// Before writing a branch, called once per entry with name of the branch
-    After,
-}
-
 impl<'a> WriterTree<'a> {
     /// Create a new WriterTree with a name. The name is used to identify the TTree in the file.
     pub fn new<S>(name: S) -> Self
@@ -139,10 +132,27 @@ impl<'a> WriterTree<'a> {
                 sinfos: Some(RootFileStreamerInfoContext::new()),
                 ..Default::default()
             },
-            callbacks: Vec::new(),
             row_writers: Vec::new(),
             row_branch_indices: Vec::new(),
             basket_size: DEFAULT_BASKET_SIZE,
+            #[cfg(test)]
+            force_per_entry: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_force_per_entry(&mut self, enabled: bool) {
+        self.force_per_entry = enabled;
+    }
+
+    fn is_force_per_entry(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.force_per_entry
+        }
+        #[cfg(not(test))]
+        {
+            false
         }
     }
 
@@ -150,17 +160,8 @@ impl<'a> WriterTree<'a> {
         self.tree.iobits
     }
 
-    /// Register callback to be called before and after writing branches. See [StateCallBack](enum.StateCallBack.html) and
-    /// [write](#method.write) method for more information.
-    pub fn add_callback<F>(&mut self, f: Box<F>)
-    where
-        F: FnMut(StateCallBack) + 'a,
-    {
-        self.callbacks.push(f);
-    }
-
     /// Register a branch driven directly through [`RowWriteCtx::push_item`]
-    /// (no iterator, no `Rc<RefCell>`, no `StateCallBack`).
+    /// (no iterator, no `Rc<RefCell>`).
     #[doc(hidden)]
     pub fn add_push_branch<T>(&mut self, name: &str) -> usize
     where
@@ -474,11 +475,9 @@ impl<'a> WriterTree<'a> {
 
     /// Effectively write the tree to the file.
     ///
-    /// The branches are written until all provided iterator are exhausted. The branches are written all
-    /// at the same time, the method jump from one iterator to another. During the writing, the callback
-    /// registered with [add_callback](#method.add_callback) are called for each new entry:
-    /// - Before writing branches with the argument [StateCallBack::Before](enum.StateCallBack.html)
-    /// - Before writing each branch with the argument [StateCallBack::Branch](enum.StateCallBack.html)
+    /// The branches are written until all provided iterators are exhausted.
+    /// For event-by-event streaming writes, prefer [`TreeFiller`] or
+    /// [`DynamicTreeFiller`].
     pub fn write(&mut self, file: &mut RootFile) -> crate::Result<()> {
         self.write_in_dir(file, &[], None)
     }
@@ -544,7 +543,7 @@ impl<'a> WriterTree<'a> {
         let mut iter_entries = 0i64;
         if branchs_done.iter().all(|d| *d) {
             // All branches were populated by row writers (no pull iterators left).
-        } else if self.callbacks.is_empty() {
+        } else if !self.is_force_per_entry() {
             // Batched write path (no registered callback): every branch
             // fills up to `BATCH_ENTRIES` entries per round through
             // `WBranchOrSplit::write_batch` — ONE virtual dispatch per
@@ -602,34 +601,14 @@ impl<'a> WriterTree<'a> {
             }
             iter_entries = branch_totals.iter().max().copied().unwrap_or(0);
         } else {
-            // Per-entry round-robin path: callbacks are documented as
-            // called once per entry (`StateCallBack::Before` / `Branch`),
-            // so the original loop is kept verbatim whenever at least one
-            // callback is registered — 100% callback fidelity.
+            // Per-entry round-robin reference path (exercised by tests to
+            // assert exact structural/byte parity against the batched writer).
             loop {
                 let mut tot = 0;
                 let zip = 0;
-                for f in self.callbacks.iter_mut() {
-                    f(StateCallBack::Before);
-                }
                 for (b, d) in branches.iter_mut().zip(branchs_done.iter_mut()) {
                     if *d {
                         continue;
-                    }
-                    // The callback branch name is only consumed by registered
-                    // callbacks: build it (a per-entry heap allocation) ONLY when
-                    // at least one callback is registered, so the hot write path
-                    // performs zero string allocation per branch when there are
-                    // none (the common case). When callbacks ARE registered the
-                    // name and its per-callback clone are unchanged.
-                    if !self.callbacks.is_empty() {
-                        // Read the branch name up front: the mutable borrow below
-                        // lives for the whole `write` call (the `writer_mut` borrow
-                        // of `b` must be released before the next iteration).
-                        let name = b.branch().name().to_string();
-                        for f in self.callbacks.iter_mut() {
-                            f(StateCallBack::Branch(name.clone()));
-                        }
                     }
                     match b.writer_mut().write(self, file, seek_pdir)? {
                         None => *d = true,

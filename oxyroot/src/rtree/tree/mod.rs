@@ -14,6 +14,8 @@ pub mod base;
 // pub type WriterTree<T> = Tree<WBranch<T>>;
 
 pub use reader::ReaderTree;
+pub use writer::ColumnHandle;
+pub use writer::DynamicTreeFiller;
 pub use writer::RowWriteCtx;
-pub use writer::StateCallBack;
+pub use writer::TreeFiller;
 pub use writer::WriterTree;

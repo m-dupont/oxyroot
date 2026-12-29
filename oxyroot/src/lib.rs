@@ -324,7 +324,9 @@ pub use error::VersionTooLowError;
 #[cfg_attr(doc_cfg, doc(cfg(feature = "derive")))]
 pub use oxyroot_derive::{Marshaler, ReadFromTree, WriteToTree};
 
-pub use rtree::tree::StateCallBack;
+pub use rtree::tree::ColumnHandle;
+pub use rtree::tree::DynamicTreeFiller;
+pub use rtree::tree::TreeFiller;
 pub use rtree::tree::branch_name::BranchName;
 
 #[cfg(doctest)]
