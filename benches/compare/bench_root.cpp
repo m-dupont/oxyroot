@@ -133,6 +133,7 @@ static double bench_slice_tail(const fs::path& path) {
 static double bench_write_scalars(
     const fs::path& out_path,
     int compression,
+    int bufsize,
     const std::vector<double>& f64s,
     const std::vector<int32_t>& i32s
 ) {
@@ -140,8 +141,8 @@ static double bench_write_scalars(
     TTree t("bench", "bench");
     double v_f64 = 0.0;
     int32_t v_i32 = 0;
-    t.Branch("v_f64", &v_f64, "v_f64/D");
-    t.Branch("v_i32", &v_i32, "v_i32/I");
+    t.Branch("v_f64", &v_f64, "v_f64/D", bufsize);
+    t.Branch("v_i32", &v_i32, "v_i32/I", bufsize);
     const size_t n = f64s.size();
     for (size_t i = 0; i < n; ++i) {
         v_f64 = f64s[i];
@@ -238,20 +239,38 @@ int main(int argc, char** argv) {
     const int comp_lz4 = ROOT::CompressionSettings(ROOT::RCompressionSetting::EAlgorithm::kLZ4, 4);
     const int comp_zstd = ROOT::CompressionSettings(ROOT::RCompressionSetting::EAlgorithm::kZSTD, 5);
 
-    auto out_none = workdir / "out_root_none.root";
-    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_none, comp_none, f64s, i32s); }, cs);
-    fs::remove(out_none);
-    emit_json("ROOT TTree::Fill", "write_scalars_none", ms, cs);
+    const int buf_32k = 32 * 1024;
+    const int buf_256k = 256 * 1024;
 
-    auto out_lz4 = workdir / "out_root_lz4.root";
-    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_lz4, comp_lz4, f64s, i32s); }, cs);
-    fs::remove(out_lz4);
-    emit_json("ROOT TTree::Fill", "write_scalars_lz4", ms, cs);
+    auto out_none_32k = workdir / "out_root_none_32k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_none_32k, comp_none, buf_32k, f64s, i32s); }, cs);
+    fs::remove(out_none_32k);
+    emit_json("ROOT TTree::Fill (32KiB)", "write_scalars_none", ms, cs);
 
-    auto out_zstd = workdir / "out_root_zstd.root";
-    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_zstd, comp_zstd, f64s, i32s); }, cs);
-    fs::remove(out_zstd);
-    emit_json("ROOT TTree::Fill", "write_scalars_zstd", ms, cs);
+    auto out_none_256k = workdir / "out_root_none_256k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_none_256k, comp_none, buf_256k, f64s, i32s); }, cs);
+    fs::remove(out_none_256k);
+    emit_json("ROOT TTree::Fill (256KiB)", "write_scalars_none", ms, cs);
+
+    auto out_lz4_32k = workdir / "out_root_lz4_32k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_lz4_32k, comp_lz4, buf_32k, f64s, i32s); }, cs);
+    fs::remove(out_lz4_32k);
+    emit_json("ROOT TTree::Fill (32KiB)", "write_scalars_lz4", ms, cs);
+
+    auto out_lz4_256k = workdir / "out_root_lz4_256k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_lz4_256k, comp_lz4, buf_256k, f64s, i32s); }, cs);
+    fs::remove(out_lz4_256k);
+    emit_json("ROOT TTree::Fill (256KiB)", "write_scalars_lz4", ms, cs);
+
+    auto out_zstd_32k = workdir / "out_root_zstd_32k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_zstd_32k, comp_zstd, buf_32k, f64s, i32s); }, cs);
+    fs::remove(out_zstd_32k);
+    emit_json("ROOT TTree::Fill (32KiB)", "write_scalars_zstd", ms, cs);
+
+    auto out_zstd_256k = workdir / "out_root_zstd_256k.root";
+    ms = run_timed(warmup, runs, [&]() { return bench_write_scalars(out_zstd_256k, comp_zstd, buf_256k, f64s, i32s); }, cs);
+    fs::remove(out_zstd_256k);
+    emit_json("ROOT TTree::Fill (256KiB)", "write_scalars_zstd", ms, cs);
 
     return 0;
 }

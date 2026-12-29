@@ -396,7 +396,7 @@ def run_local(args: argparse.Namespace) -> int:
     print(f"- taskset: {'-c ' + args.taskset if args.taskset else 'none'}")
     print(
         "- settings: shared ROOT 6.40 fixtures, pre-allocated write inputs, "
-        "reused 4T pools, 32 KiB baskets (uproot also shown with 1-basket), "
+        "reused 4T pools, 32 KiB and 256 KiB baskets (uproot also shown with 1-basket), "
         "Zstd(5) == libzstd level 10\n"
     )
     print("| Case | Description | Engine | Median | Throughput | Checksum | Status |")

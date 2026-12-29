@@ -131,9 +131,15 @@ fn read_slice_tail(path: &Path) -> f64 {
     sum
 }
 
-fn write_scalars(path: &Path, comp: Compression, f64s: &[f64], i32s: &[i32]) -> f64 {
+fn write_scalars(
+    path: &Path,
+    comp: Compression,
+    basket_size: i32,
+    f64s: &[f64],
+    i32s: &[i32],
+) -> f64 {
     let mut file = RootFile::create_with_compression(path, comp).expect("create");
-    let mut tree = WriterTree::new("bench");
+    let mut tree = WriterTree::new("bench").with_basket_size(basket_size);
     tree.new_branch("v_f64", black_box(f64s.iter().copied()));
     tree.new_branch("v_i32", black_box(i32s.iter().copied()));
     tree.write(&mut file).expect("write");
@@ -147,9 +153,9 @@ struct Row {
     v_i32: i32,
 }
 
-fn write_derive(path: &Path, comp: Compression, rows: &[Row]) -> f64 {
+fn write_derive(path: &Path, comp: Compression, basket_size: i32, rows: &[Row]) -> f64 {
     let mut file = RootFile::create_with_compression(path, comp).expect("create");
-    let mut tree = WriterTree::new("bench");
+    let mut tree = WriterTree::new("bench").with_basket_size(basket_size);
     Row::to_tree(black_box(rows.iter().copied()), &mut tree).expect("to_tree");
     tree.write(&mut file).expect("write");
     file.close().expect("close");
@@ -232,14 +238,24 @@ fn main() {
         ("write_scalars_lz4", Compression::Lz4(4)),
         ("write_scalars_zstd", Compression::Zstd(5)),
     ] {
-        let out = workdir.join(format!("out_oxyroot_{case}.root"));
-        let (ms, cs) = run_timed(warmup, runs, || write_scalars(&out, comp, &f64s, &i32s));
-        let _ = std::fs::remove_file(&out);
-        emit_json("oxyroot new_branch", case, ms, cs);
+        let out_32k = workdir.join(format!("out_oxyroot_32k_{case}.root"));
+        let (ms, cs) =
+            run_timed(warmup, runs, || write_scalars(&out_32k, comp, 32 * 1024, &f64s, &i32s));
+        let _ = std::fs::remove_file(&out_32k);
+        emit_json("oxyroot new_branch (32KiB)", case, ms, cs);
 
-        let out_derive = workdir.join(format!("out_oxyroot_derive_{case}.root"));
-        let (ms, cs) = run_timed(warmup, runs, || write_derive(&out_derive, comp, &rows));
+        let out_256k = workdir.join(format!("out_oxyroot_256k_{case}.root"));
+        let (ms, cs) = run_timed(warmup, runs, || {
+            write_scalars(&out_256k, comp, 256 * 1024, &f64s, &i32s)
+        });
+        let _ = std::fs::remove_file(&out_256k);
+        emit_json("oxyroot new_branch (256KiB)", case, ms, cs);
+
+        let out_derive = workdir.join(format!("out_oxyroot_derive_256k_{case}.root"));
+        let (ms, cs) = run_timed(warmup, runs, || {
+            write_derive(&out_derive, comp, 256 * 1024, &rows)
+        });
         let _ = std::fs::remove_file(&out_derive);
-        emit_json("oxyroot WriteToTree", case, ms, cs);
+        emit_json("oxyroot WriteToTree (256KiB)", case, ms, cs);
     }
 }
