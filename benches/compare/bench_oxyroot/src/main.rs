@@ -236,12 +236,10 @@ fn main() {
         let (ms, cs) = run_timed(warmup, runs, || write_scalars(&out, comp, &f64s, &i32s));
         let _ = std::fs::remove_file(&out);
         emit_json("oxyroot new_branch", case, ms, cs);
-    }
 
-    let out_derive = workdir.join("out_oxyroot_derive_none.root");
-    let (ms, cs) = run_timed(warmup, runs, || {
-        write_derive(&out_derive, Compression::None, &rows)
-    });
-    let _ = std::fs::remove_file(&out_derive);
-    emit_json("oxyroot WriteToTree", "write_scalars_none", ms, cs);
+        let out_derive = workdir.join(format!("out_oxyroot_derive_{case}.root"));
+        let (ms, cs) = run_timed(warmup, runs, || write_derive(&out_derive, comp, &rows));
+        let _ = std::fs::remove_file(&out_derive);
+        emit_json("oxyroot WriteToTree", case, ms, cs);
+    }
 }

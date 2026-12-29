@@ -44,13 +44,15 @@ def run_timed(warmup: int, runs: int, fn):
     return statistics.median(times), cs
 
 
-def read_f64(path: Path, threads: int = 1) -> float:
-    if threads > 1:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=threads) as exe:
-            with uproot.open(path, decompression_executor=exe) as f:
-                arr = f["bench"]["v_f64"].array(library="np")
-    else:
-        with uproot.open(path) as f:
+def read_f64(
+    path: Path, exe: concurrent.futures.ThreadPoolExecutor | None = None
+) -> float:
+    with uproot.open(path) as f:
+        if exe is not None:
+            # Pass executor to array() rather than open() so uproot does not
+            # shut down the shared pool when exiting the context manager.
+            arr = f["bench"]["v_f64"].array(library="np", decompression_executor=exe)
+        else:
             arr = f["bench"]["v_f64"].array(library="np")
     return float(arr.sum())
 
@@ -109,20 +111,26 @@ def main() -> int:
     ms, cs = run_timed(args.warmup, args.runs, lambda: read_slice_tail(p_slice))
     emit("uproot (1T)", "read_slice_tail", ms, cs)
 
-    # 4T decompression executor (fresh pool per open because uproot shuts it down on exit)
-    for case, path in [
-        ("read_f64_128mb_4t", p_128),
-        ("read_f64_32mb_lz4_4t", p_lz4),
-        ("read_f64_32mb_zstd_4t", p_zstd),
-    ]:
-        ms, cs = run_timed(args.warmup, args.runs, lambda p=path: read_f64(p, threads=4))
-        emit("uproot (4T)", case, ms, cs)
+    # 4T decompression executor (reused across runs; passed to array() so
+    # uproot.open() exit does not shut it down).
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as exe:
+        for case, path in [
+            ("read_f64_128mb_4t", p_128),
+            ("read_f64_32mb_lz4_4t", p_lz4),
+            ("read_f64_32mb_zstd_4t", p_zstd),
+        ]:
+            ms, cs = run_timed(
+                args.warmup, args.runs, lambda p=path: read_f64(p, exe=exe)
+            )
+            emit("uproot (4T)", case, ms, cs)
 
     # Writes (500k f64 + i32). Use f.mktree(...) so uproot writes a real
     # TTree (f["bench"] = ... would create an RNTuple in uproot >= 5.x).
-    # uproot writes 1 basket per branch and passes ZSTD(5) as libzstd
-    # level 5 directly, unlike ROOT/oxyroot's 2 * level across ~32 KiB baskets.
+    # ROOT (kZSTD, 5) and oxyroot (Compression::Zstd(5)) both call libzstd
+    # with 2 * level = 10 (per ROOT's ZipZSTD.cxx), so use uproot.ZSTD(10)
+    # to match the actual compression level.
     n_write = 500_000
+    chunk_size = 4096  # 4096 * 8B = 32 KiB baskets for f64, matching ROOT/oxyroot/groot
     idx = np.arange(n_write, dtype=np.int64)
     f64s = idx.astype(np.float64) * 0.5 + 1.25
     i32s = ((idx * 13) % 997).astype(np.int32)
@@ -130,23 +138,42 @@ def main() -> int:
     for case, comp in [
         ("write_scalars_none", None),
         ("write_scalars_lz4", uproot.LZ4(4)),
-        ("write_scalars_zstd", uproot.ZSTD(5)),
+        ("write_scalars_zstd", uproot.ZSTD(10)),
     ]:
-        out_path = args.workdir / f"out_uproot_{case}.root"
+        out_chunked = args.workdir / f"out_uproot_32k_{case}.root"
 
-        def do_write(op=out_path, c=comp) -> float:
+        def do_write_chunked(op=out_chunked, c=comp) -> float:
+            with uproot.recreate(op, compression=c) as f:
+                tree = f.mktree("bench", {"v_f64": np.float64, "v_i32": np.int32})
+                for start in range(0, n_write, chunk_size):
+                    end = start + chunk_size
+                    tree.extend({"v_f64": f64s[start:end], "v_i32": i32s[start:end]})
+            return float(n_write)
+
+        try:
+            ms, cs = run_timed(args.warmup, args.runs, do_write_chunked)
+            emit("uproot mktree (32KiB)", case, ms, cs)
+        except Exception as exc:
+            emit("uproot mktree (32KiB)", case, None, 0.0, f"N/A: {exc}")
+        finally:
+            if out_chunked.exists():
+                os.remove(out_chunked)
+
+        out_single = args.workdir / f"out_uproot_1b_{case}.root"
+
+        def do_write_single(op=out_single, c=comp) -> float:
             with uproot.recreate(op, compression=c) as f:
                 f.mktree("bench", {"v_f64": f64s, "v_i32": i32s})
             return float(n_write)
 
         try:
-            ms, cs = run_timed(args.warmup, args.runs, do_write)
-            emit("uproot mktree", case, ms, cs)
+            ms, cs = run_timed(args.warmup, args.runs, do_write_single)
+            emit("uproot mktree (1-basket)", case, ms, cs)
         except Exception as exc:
-            emit("uproot mktree", case, None, 0.0, f"N/A: {exc}")
+            emit("uproot mktree (1-basket)", case, None, 0.0, f"N/A: {exc}")
         finally:
-            if out_path.exists():
-                os.remove(out_path)
+            if out_single.exists():
+                os.remove(out_single)
 
     return 0
 

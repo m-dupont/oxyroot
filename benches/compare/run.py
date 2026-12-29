@@ -393,7 +393,12 @@ def run_local(args: argparse.Namespace) -> int:
     # 7. Print Markdown table
     print("\n# Cross-engine benchmark comparison\n")
     print(f"- warmup: {args.warmup}, runs: {args.runs} (median)")
-    print(f"- taskset: {'-c ' + args.taskset if args.taskset else 'none'}\n")
+    print(f"- taskset: {'-c ' + args.taskset if args.taskset else 'none'}")
+    print(
+        "- settings: shared ROOT 6.40 fixtures, pre-allocated write inputs, "
+        "reused 4T pools, 32 KiB baskets (uproot also shown with 1-basket), "
+        "Zstd(5) == libzstd level 10\n"
+    )
     print("| Case | Description | Engine | Median | Throughput | Checksum | Status |")
     print("| --- | --- | --- | ---: | ---: | ---: | --- |")
 
