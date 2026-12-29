@@ -251,6 +251,13 @@ fn main() {
         let _ = std::fs::remove_file(&out_256k);
         emit_json("oxyroot new_branch (256KiB)", case, ms, cs);
 
+        let out_derive_32k = workdir.join(format!("out_oxyroot_derive_32k_{case}.root"));
+        let (ms, cs) = run_timed(warmup, runs, || {
+            write_derive(&out_derive_32k, comp, 32 * 1024, &rows)
+        });
+        let _ = std::fs::remove_file(&out_derive_32k);
+        emit_json("oxyroot WriteToTree (32KiB)", case, ms, cs);
+
         let out_derive = workdir.join(format!("out_oxyroot_derive_256k_{case}.root"));
         let (ms, cs) = run_timed(warmup, runs, || {
             write_derive(&out_derive, comp, 256 * 1024, &rows)
