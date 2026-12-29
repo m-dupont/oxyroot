@@ -334,11 +334,44 @@ impl Key {
         f: &mut RootFile,
         seek_pdir: i64,
     ) -> Result<Self> {
+        let obj_len = buf.len() as i32;
+        let compressed = rcompress::compress(buf, f.raw_compression())?;
+        Self::new_from_precompressed_buffer_in_dir(
+            name,
+            title,
+            class,
+            cycle,
+            (obj_len, compressed),
+            f,
+            seek_pdir,
+        )
+    }
+
+    pub(crate) fn new_from_precompressed_buffer(
+        name: String,
+        title: String,
+        class: String,
+        cycle: i16,
+        payload: (i32, Vec<u8>),
+        f: &mut RootFile,
+    ) -> Result<Self> {
+        let seek_pdir = f.dir_info().seek_dir;
+        Self::new_from_precompressed_buffer_in_dir(name, title, class, cycle, payload, f, seek_pdir)
+    }
+
+    pub(crate) fn new_from_precompressed_buffer_in_dir(
+        name: String,
+        title: String,
+        class: String,
+        cycle: i16,
+        payload: (i32, Vec<u8>),
+        f: &mut RootFile,
+        seek_pdir: i64,
+    ) -> Result<Self> {
+        let (obj_len, compressed) = payload;
         let indent = name.clone() + "-" + &name;
         trace!(";KEY.new_from_buffer.{indent}.f.end:{:?}", f.end());
-        // trace!(";KEY.new_from_buffer.{indent}.buf.value:{:?}", &buf);
         let key_len = key_len_for(&name, &title, &class, f);
-        let obj_len = buf.len() as i32;
         let mut key = Key {
             key_len,
             name,
@@ -356,11 +389,7 @@ impl Key {
             key.rvers += 1000;
         }
 
-        key.buffer = rcompress::compress(buf, f.raw_compression())?;
-        // trace!(
-        //     ";KEY.new_from_buffer.{indent}.buf.after_compression:{:?}",
-        //     key.buffer
-        // );
+        key.buffer = compressed;
         key.n_bytes = key.key_len + key.buffer.len() as i32;
         f.set_end(key.seek_key + key.n_bytes as i64)?;
 

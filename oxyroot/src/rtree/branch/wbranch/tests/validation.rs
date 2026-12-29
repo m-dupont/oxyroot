@@ -455,7 +455,7 @@ fn split_basket_nev_size_stays_exact_for_large_entries() {
     // `fEntryOffsetLen`), NOT the clobbered maximum entry byte size
     // (1511 = 1500 + the 11-byte >254 framing), and `fNevBuf == 3`.
     let (bufsize, nevbufsize, nevbuf) = read_single_basket_header(&path, "label");
-    assert_eq!(bufsize, 256 * 1024, "basket fBufferSize (tree default)");
+    assert_eq!(bufsize, 32768, "basket fBufferSize (tree default)");
     assert_eq!(
         nevbufsize, 1000,
         "basket fNevBufSize must stay at fEntryOffsetLen (1000), \

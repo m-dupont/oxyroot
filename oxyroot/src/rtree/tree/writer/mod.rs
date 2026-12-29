@@ -411,9 +411,9 @@ impl<'a> WriterTree<'a> {
     ///
     /// See [`with_basket_size`](#method.with_basket_size) and
     /// [`set_basket_size`](#method.set_basket_size) to change it. The default
-    /// is `DEFAULT_BASKET_SIZE` (`256 * 1024` bytes), larger than ROOT's
-    /// 32 KiB default to reduce per-basket overhead and improve compression
-    /// throughput while keeping multi-threaded reads well-balanced.
+    /// is `DEFAULT_BASKET_SIZE` (`32 * 1024` bytes), matching ROOT's default
+    /// so baskets stay in L1 cache and preserve LZ4/Zstd throughput and
+    /// multi-threaded read balance.
     pub fn basket_size(&self) -> i32 {
         self.basket_size
     }

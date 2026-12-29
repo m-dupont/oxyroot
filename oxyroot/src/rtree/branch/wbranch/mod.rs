@@ -19,10 +19,21 @@ mod split_child;
 
 use iter::{MarshalerIter, TypedMarshalerIter};
 
+#[cfg(feature = "parallel")]
+const PAR_COMPRESS_WAVE: usize = 16;
+
+#[cfg(feature = "parallel")]
+pub(super) struct PendingBasket {
+    basket: WBasket,
+    entries_at_flush: i64,
+}
+
 pub struct WBranch<'a> {
     pub(super) branch: Branch,
     pub(super) iterator: Box<dyn MarshalerIter + 'a>,
     pub(super) basket: Option<WBasket>,
+    #[cfg(feature = "parallel")]
+    pub(super) pending_baskets: Vec<PendingBasket>,
     /// Deferred `rdict` error captured at branch creation when the
     /// `TStreamerInfo` builder rejects the branch type's `Marshaler`
     /// metadata (unsupported field type, array length overflow, ...).
@@ -204,6 +215,8 @@ impl<'a> WBranch<'a> {
             branch,
             iterator: Box::new(TypedMarshalerIter { iter: it }),
             basket: None,
+            #[cfg(feature = "parallel")]
+            pending_baskets: Vec::new(),
             init_error,
         };
         branch.branch.tbranch_mut().leaves.push(leaf);
@@ -270,7 +283,7 @@ impl<'a> WBranch<'a> {
                 }
 
                 if sz_new + n as usize >= tbranch.basket_size as usize {
-                    self.flush(file)?;
+                    self.flush_mid_stream(file)?;
                     self.basket = Some(self.create_new_basket(tree, file, seek_pdir));
                 }
 
@@ -349,6 +362,124 @@ impl<'a> WBranch<'a> {
         );
     }
 
+    fn record_flushed_basket(
+        &mut self,
+        basket: &WBasket,
+        written: BasketBytesWritten,
+        entries_at_flush: i64,
+    ) {
+        trace!(";WBranch.flush.basket_bytes_writter:{:?}", written);
+        let BasketBytesWritten {
+            tot_bytes,
+            zip_bytes,
+        } = written;
+        let tbranch = self.branch.tbranch_mut();
+        tbranch.tot_bytes += tot_bytes;
+        tbranch.zip_bytes += zip_bytes;
+        tbranch.basket_bytes.push(basket.basket.key().n_bytes());
+        tbranch.basket_entry.push(entries_at_flush);
+        tbranch.basket_seek.push(basket.basket.key().seek_key());
+
+        trace!(";WBranch.flush.basket_bytes:{:?}", tbranch.basket_bytes);
+        trace!(";WBranch.flush.basket_entry:{:?}", tbranch.basket_entry);
+        trace!(";WBranch.flush.basket_seek:{:?}", tbranch.basket_seek);
+    }
+
+    fn retire_basket_metadata(&mut self, nev_buf: i32) {
+        let tbranch = self.branch.tbranch_mut();
+        tbranch.write_basket += 1;
+
+        // ROOT-faithful `fEntryOffsetLen` shrink (Lot 7c-1).
+        if tbranch.entry_offset_len > 10 && 4 * nev_buf < tbranch.entry_offset_len {
+            tbranch.entry_offset_len = if nev_buf < 3 { 10 } else { 4 * nev_buf };
+        }
+    }
+
+    #[cfg(feature = "parallel")]
+    fn can_parallel_compress(file: &RootFile) -> bool {
+        file.raw_compression() % 100 != 0
+            && rayon::current_num_threads() > 1
+            && (file.is_big_file()
+                || file.end() < crate::riofs::consts::kStartBigFile - 64 * 1024 * 1024)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn drain_pending_baskets(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        use rayon::prelude::*;
+
+        let mut pending = std::mem::take(&mut self.pending_baskets);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        if pending.len() == 1 {
+            if let Some(mut item) = pending.pop() {
+                let written = item.basket.write_to_file(file)?;
+                self.record_flushed_basket(&item.basket, written, item.entries_at_flush);
+            }
+            return Ok(());
+        }
+
+        let is_big_file = file.is_big_file();
+        let raw_compression = file.raw_compression();
+        let mut raws = Vec::with_capacity(pending.len());
+        let mut adjusts = Vec::with_capacity(pending.len());
+        for item in &mut pending {
+            let (raw, adjust) = item.basket.prepare_payload(is_big_file)?;
+            raws.push(raw);
+            adjusts.push(adjust);
+        }
+
+        let compressed: crate::rcompress::Result<Vec<(i32, Vec<u8>)>> = raws
+            .into_par_iter()
+            .map(|raw| {
+                let obj_len = raw.len() as i32;
+                let buf = crate::rcompress::compress(raw, raw_compression)?;
+                Ok((obj_len, buf))
+            })
+            .collect();
+
+        for ((mut item, adjust), (obj_len, buf)) in
+            pending.into_iter().zip(adjusts).zip(compressed?)
+        {
+            let written = item
+                .basket
+                .write_precompressed_to_file(file, obj_len, buf, adjust)?;
+            self.record_flushed_basket(&item.basket, written, item.entries_at_flush);
+        }
+        Ok(())
+    }
+
+    /// Flush the current basket mid-stream, queueing it for parallel
+    /// compression when the `parallel` feature and a multi-threaded Rayon
+    /// pool are active on a compressed file well below the 2 GiB boundary.
+    pub(crate) fn flush_mid_stream(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
+        if let Some(err) = self.init_error.take() {
+            return Err(err);
+        }
+        #[cfg(feature = "parallel")]
+        if Self::can_parallel_compress(file) {
+            let Some(basket) = self.basket.take() else {
+                return Ok(());
+            };
+            if basket.basket.nev_buf == 0 && self.branch.tbranch().write_basket > 0 {
+                trace!(";WBranch.flush.skip_empty_trailing_basket:{:?}", true);
+                return Ok(());
+            }
+            let nev_buf = basket.basket.nev_buf;
+            let entries_at_flush = self.branch.tbranch().entries();
+            self.retire_basket_metadata(nev_buf);
+            self.pending_baskets.push(PendingBasket {
+                basket,
+                entries_at_flush,
+            });
+            if self.pending_baskets.len() >= PAR_COMPRESS_WAVE {
+                self.drain_pending_baskets(file)?;
+            }
+            return Ok(());
+        }
+        self.flush(file)
+    }
+
     pub(crate) fn flush(&mut self, file: &mut RootFile) -> crate::riofs::Result<()> {
         // Surface a deferred streamer-builder error captured at branch
         // creation (see `init_error`), same as in `write`.
@@ -356,9 +487,29 @@ impl<'a> WBranch<'a> {
             return Err(err);
         }
         trace!(";WBranch.flush.call:{:?}", true);
+
+        #[cfg(feature = "parallel")]
+        if Self::can_parallel_compress(file) {
+            if let Some(basket) = self.basket.take()
+                && !(basket.basket.nev_buf == 0 && self.branch.tbranch().write_basket > 0)
+            {
+                let nev_buf = basket.basket.nev_buf;
+                let entries_at_flush = self.branch.tbranch().entries();
+                self.retire_basket_metadata(nev_buf);
+                self.pending_baskets.push(PendingBasket {
+                    basket,
+                    entries_at_flush,
+                });
+            }
+            return self.drain_pending_baskets(file);
+        }
+
+        #[cfg(feature = "parallel")]
+        self.drain_pending_baskets(file)?;
+
         // A branch with no basket has nothing to flush: skip it instead of
         // unwrapping (mirrors the zero-entry branch case of `write`).
-        let Some(basket) = self.basket.as_mut() else {
+        let Some(mut basket) = self.basket.take() else {
             return Ok(());
         };
 
@@ -369,53 +520,12 @@ impl<'a> WBranch<'a> {
             return Ok(());
         }
 
-        let b = basket.write_to_file(file)?;
-        trace!(";WBranch.flush.basket_bytes_writter:{:?}", b);
-        let BasketBytesWritten {
-            tot_bytes,
-            zip_bytes,
-        } = b;
-        self.branch.tbranch_mut().tot_bytes += tot_bytes;
-        self.branch.tbranch_mut().zip_bytes += zip_bytes;
-
-        self.branch
-            .tbranch_mut()
-            .basket_bytes
-            .push(basket.basket.key().n_bytes());
-
-        let n = self.branch.tbranch_mut().entries();
-        self.branch.tbranch_mut().basket_entry.push(n);
-        self.branch
-            .tbranch_mut()
-            .basket_seek
-            .push(basket.basket.key().seek_key());
-
-        trace!(
-            ";WBranch.flush.basket_bytes:{:?}",
-            self.branch.tbranch_mut().basket_bytes
-        );
-
-        trace!(
-            ";WBranch.flush.basket_entry:{:?}",
-            self.branch.tbranch_mut().basket_entry
-        );
-
-        trace!(
-            ";WBranch.flush.basket_seek:{:?}",
-            self.branch.tbranch_mut().basket_seek
-        );
-
-        self.branch.tbranch_mut().write_basket += 1;
-
-        // ROOT-faithful `fEntryOffsetLen` shrink (Lot 7c-1).
-        let tbranch = self.branch.tbranch_mut();
-        if tbranch.entry_offset_len > 10 && 4 * basket.basket.nev_buf < tbranch.entry_offset_len {
-            tbranch.entry_offset_len = if basket.basket.nev_buf < 3 {
-                10
-            } else {
-                4 * basket.basket.nev_buf
-            };
-        }
+        let written = basket.write_to_file(file)?;
+        let entries_at_flush = self.branch.tbranch().entries();
+        let nev_buf = basket.basket.nev_buf;
+        self.record_flushed_basket(&basket, written, entries_at_flush);
+        self.retire_basket_metadata(nev_buf);
+        self.basket = Some(basket);
         Ok(())
     }
 }

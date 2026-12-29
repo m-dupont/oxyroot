@@ -85,7 +85,7 @@ impl<'a> WBranch<'a> {
         seek_pdir: i64,
         basket_size: usize,
     ) -> crate::riofs::Result<()> {
-        self.flush(file)?;
+        self.flush_mid_stream(file)?;
         let mut basket = self.create_new_basket_for_tree_name(tree_name, file, seek_pdir);
         basket.wbuf.reserve(basket_size.saturating_add(64));
         self.basket = Some(basket);
@@ -174,7 +174,7 @@ impl<'a> WBranch<'a> {
             self.apply_fixed_batch(result.entries as i32, result.max_entry_size);
         }
         if result.should_flush {
-            self.flush(file)?;
+            self.flush_mid_stream(file)?;
             self.basket = Some(self.create_new_basket(tree, file, seek_pdir));
         }
         Ok((result.entries, result.bytes_written))
@@ -238,7 +238,7 @@ impl<'a> WBranch<'a> {
                 // produces an empty trailing basket that `flush` skips).
                 let sz_new = info.sz_old + info.n as usize;
                 if sz_new + info.n as usize >= basket_size {
-                    self.flush(file)?;
+                    self.flush_mid_stream(file)?;
                     // `flush` clears the buffer but retains basket counters,
                     // so every threshold flush must install a fresh basket
                     // before returning, including at the entry cap.

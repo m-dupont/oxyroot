@@ -16,6 +16,8 @@ impl WBranch<'_> {
             branch,
             iterator: Box::new(NeverMarshalerIter),
             basket: None,
+            #[cfg(feature = "parallel")]
+            pending_baskets: Vec::new(),
             init_error: None,
         }
     }
@@ -204,7 +206,7 @@ impl WBranch<'_> {
         if sz_new + offset_term + (n as usize) >= self.branch.tbranch().basket_size as usize {
             let key = self.split_child_basket_key(split, file, seek_pdir);
             let offset_len = self.branch.tbranch().entry_offset_len;
-            self.flush(file)?;
+            self.flush_mid_stream(file)?;
             let basket = self.create_new_basket_with_key(key, offset_len);
             self.basket = Some(basket);
         }

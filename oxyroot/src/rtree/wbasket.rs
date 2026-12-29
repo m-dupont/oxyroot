@@ -112,18 +112,8 @@ impl WBasket {
         Ok(())
     }
 
-    pub(crate) fn write_to_file(&mut self, file: &mut RootFile) -> Result<BasketBytesWritten> {
-        trace!(";WBasket.write_to_file.call:{:?}", true);
-        trace!(
-            ";WBasket.write_to_file.basket.key.rvers:{:?}",
-            self.basket.key().rvers()
-        );
-        trace!(
-            ";WBasket.write_to_file.file.is_big_fil:{:?}",
-            file.is_big_file()
-        );
-
-        let adjust = self.basket.key().rvers() <= 1000 && file.is_big_file();
+    pub(crate) fn prepare_payload(&mut self, is_big_file: bool) -> Result<(Vec<u8>, bool)> {
+        let adjust = self.basket.key().rvers() <= 1000 && is_big_file;
         trace!(";WBasket.write_to_file.adjust:{:?}", adjust);
         trace!(
             ";WBasket.write_to_file.key.rvers:{:?}",
@@ -131,7 +121,7 @@ impl WBasket {
         );
         trace!(
             ";WBasket.write_to_file.file.is_big_file:{:?}",
-            file.is_big_file()
+            is_big_file
         );
         trace!(
             ";WBasket.write_to_file.basket.key().key_len():{:?}",
@@ -152,16 +142,26 @@ impl WBasket {
             self.wbuf.write_i32(0)?;
         }
 
+        Ok((self.wbuf.take_buf(), adjust))
+    }
+
+    pub(crate) fn write_precompressed_to_file(
+        &mut self,
+        file: &mut RootFile,
+        obj_len: i32,
+        compressed: Vec<u8>,
+        adjust: bool,
+    ) -> Result<BasketBytesWritten> {
         let key = self.basket.key();
         trace!(";WBasket.write_to_file.key.name:{:?}", key.name());
         trace!(";WBasket.write_to_file.key.title:{:?}", key.title());
 
-        let key = Key::new_from_buffer(
+        let key = Key::new_from_precompressed_buffer(
             key.name().to_string(),
             key.title().to_string(),
             self.basket.class().to_string(),
             key.cycle() as i16,
-            self.wbuf.take_buf(),
+            (obj_len, compressed),
             file,
         )?;
 
@@ -201,6 +201,23 @@ impl WBasket {
         };
 
         Ok(ret)
+    }
+
+    pub(crate) fn write_to_file(&mut self, file: &mut RootFile) -> Result<BasketBytesWritten> {
+        trace!(";WBasket.write_to_file.call:{:?}", true);
+        trace!(
+            ";WBasket.write_to_file.basket.key.rvers:{:?}",
+            self.basket.key().rvers()
+        );
+        trace!(
+            ";WBasket.write_to_file.file.is_big_fil:{:?}",
+            file.is_big_file()
+        );
+
+        let (raw, adjust) = self.prepare_payload(file.is_big_file())?;
+        let obj_len = raw.len() as i32;
+        let compressed = crate::rcompress::compress(raw, file.raw_compression())?;
+        self.write_precompressed_to_file(file, obj_len, compressed, adjust)
     }
 }
 

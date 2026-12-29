@@ -29,7 +29,7 @@ fn writer_tree_basket_size_default_clamp_and_propagation() {
 
     // propagation to branches: default vs per-branch override, and no
     // mutation of previously created branches
-    let mut tree = WriterTree::new("t"); // default 256 * 1024
+    let mut tree = WriterTree::new("t"); // default 32 * 1024
     tree.new_branch("v_default", 0..10i32);
     tree.set_basket_size(256);
     tree.new_branch("v_after_set", 0..10i32);
@@ -989,20 +989,20 @@ fn batched_mixed_branch_structural_and_readback_parity() {
     }
 }
 
-/// A fresh `WriterTree` defaults to 256 KiB baskets: writing 100_000 `f64`
-/// entries (~800 KiB raw) produces far fewer baskets than 32 KiB (~4 vs ~25)
-/// and round-trips identically through `as_iter`, `as_batch_iter`, and
-/// `as_par_batch_iter` (when `parallel` is enabled).
+/// An explicit 256 KiB basket size writes 100_000 `f64` entries (~800 KiB raw)
+/// into far fewer baskets than the 32 KiB default (~4 vs ~25) and round-trips
+/// identically through `as_iter`, `as_batch_iter`, and `as_par_batch_iter`
+/// (when `parallel` is enabled).
 #[test]
-fn writer_tree_default_256k_basket_roundtrip_and_count() {
+fn writer_tree_explicit_256k_basket_roundtrip_and_count() {
     const N: usize = 100_000;
-    let output = TestRootFile::new("default_256k_baskets");
+    let output = TestRootFile::new("explicit_256k_baskets");
     let expected: Vec<f64> = (0..N).map(|i| i as f64 * 0.5 + 1.25).collect();
 
     {
         let mut file = RootFile::create_with_compression(output.path(), crate::Compression::None)
             .expect("create");
-        let mut tree = WriterTree::new("t");
+        let mut tree = WriterTree::new("t").with_basket_size(256 * 1024);
         assert_eq!(tree.basket_size(), 256 * 1024);
         tree.new_branch("v", expected.iter().copied());
         tree.write(&mut file).expect("write");
@@ -1044,5 +1044,55 @@ fn writer_tree_default_256k_basket_roundtrip_and_count() {
             .flat_map(|b| b.expect("par batch"))
             .collect();
         assert_eq!(got_par, expected);
+    }
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn writer_tree_parallel_compression_roundtrip_lz4_and_zstd() {
+    const N: usize = 100_000;
+    let f64s: Vec<f64> = (0..N).map(|i| i as f64 * 0.5 + 1.25).collect();
+    let i32s: Vec<i32> = (0..N).map(|i| ((i as i32) * 13) % 997).collect();
+
+    for (tag, comp) in [
+        ("par_comp_lz4", crate::Compression::Lz4(4)),
+        ("par_comp_zstd", crate::Compression::Zstd(5)),
+    ] {
+        let output = TestRootFile::new(tag);
+        {
+            let mut file =
+                RootFile::create_with_compression(output.path(), comp).expect("create");
+            let mut tree = WriterTree::new("t");
+            tree.new_branch("v_f64", f64s.iter().copied());
+            tree.new_branch("v_i32", i32s.iter().copied());
+            tree.write(&mut file).expect("write");
+            file.close().expect("close");
+        }
+
+        let snap = snapshot_tree(output.path());
+        assert_eq!(snap.entries, N as i64);
+        assert!(
+            snap.branches[0].basket_bytes.len() > 16,
+            "expected >16 baskets to exercise PAR_COMPRESS_WAVE for {tag}"
+        );
+
+        let mut file = RootFile::open(output.path()).expect("open");
+        let tree = file.get_tree("t").expect("tree");
+        let got_f64: Vec<f64> = tree
+            .branch("v_f64")
+            .expect("v_f64")
+            .as_iter::<f64>()
+            .expect("iter f64")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("collect f64");
+        let got_i32: Vec<i32> = tree
+            .branch("v_i32")
+            .expect("v_i32")
+            .as_iter::<i32>()
+            .expect("iter i32")
+            .collect::<crate::Result<Vec<_>>>()
+            .expect("collect i32");
+        assert_eq!(got_f64, f64s, "f64 parity mismatch for {tag}");
+        assert_eq!(got_i32, i32s, "i32 parity mismatch for {tag}");
     }
 }
