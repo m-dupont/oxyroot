@@ -592,7 +592,7 @@ mod tests {
         {
             let mut file = RootFile::create_with_compression(&path, Compression::None)
                 .expect("create fixture");
-            let mut tree = WriterTree::new("t");
+            let mut tree = WriterTree::new("t").with_basket_size(32 * 1024);
             // 20_000 f64 = 160 KB -> multiple 32 KB baskets on disk.
             tree.new_branch("x", (0..20_000).map(|i| i as f64));
             tree.write(&mut file).expect("write tree");

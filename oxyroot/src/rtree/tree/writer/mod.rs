@@ -90,17 +90,20 @@ pub struct WriterTree<'a> {
 /// (always unsplit), to force the unsplit layout for a splittable struct.
 pub const DEFAULT_SPLIT_LEVEL: i32 = 99;
 
-/// Maximum number of entries one [`WBranchOrSplit::write_batch`] round
+/// Bounds on the number of entries one [`WBranchOrSplit::write_batch`] round
 /// pulls into a branch (the batched write path of
-/// [`WriterTree::write_in_dir`]). One basket is ~32 KiB by default
-/// (`DEFAULT_BASKET_SIZE`), so 4096 entries of any supported leaf type
-/// (up to 8 bytes for a primitive) fill at least one basket and usually
-/// several: the batch amortizes the per-basket virtual dispatch and the
-/// `WBuffer` reallocations while keeping the round-robin basket
-/// interleaving across branches. The per-entry flush threshold inside
+/// [`WriterTree::write_in_dir`]). Scaled from `basket_size` assuming up to
+/// 8 bytes per scalar entry so a 256 KiB default basket fills in a single
+/// `write_batch` call (`32_768` entries), while a 32 KiB basket stays at
+/// `4096` entries. The per-entry flush threshold inside
 /// `WBranch::write_batch` still splits the batch across baskets exactly
 /// where the per-entry path would.
-const BATCH_ENTRIES: usize = 4096;
+const MIN_BATCH_ENTRIES: usize = 4096;
+const MAX_BATCH_ENTRIES: usize = 32_768;
+
+fn batch_entries_for_basket_size(basket_size: i32) -> usize {
+    ((basket_size.max(0) as usize) / 8).clamp(MIN_BATCH_ENTRIES, MAX_BATCH_ENTRIES)
+}
 
 /// Argument for callbacks called before and during writing branches. Callbacks are mainly used to
 /// monitor the writing process and by the derive [WriteToTree macro](../derive.WriteToTree.html).
@@ -408,8 +411,9 @@ impl<'a> WriterTree<'a> {
     ///
     /// See [`with_basket_size`](#method.with_basket_size) and
     /// [`set_basket_size`](#method.set_basket_size) to change it. The default
-    /// is `DEFAULT_BASKET_SIZE` (`32 * 1024` bytes), the same value ROOT's
-    /// `TBranch` constructors use.
+    /// is `DEFAULT_BASKET_SIZE` (`256 * 1024` bytes), larger than ROOT's
+    /// 32 KiB default to reduce per-basket overhead and improve compression
+    /// throughput while keeping multi-threaded reads well-balanced.
     pub fn basket_size(&self) -> i32 {
         self.basket_size
     }
@@ -557,6 +561,7 @@ impl<'a> WriterTree<'a> {
             // branch's own total is accumulated across rounds (the
             // per-entry loop bumps the tree counter once per round, so
             // a branch that stays active for N rounds contributes N).
+            let batch_entries = batch_entries_for_basket_size(self.basket_size);
             let mut branch_totals = vec![0i64; branches.len()];
             loop {
                 let mut any_written = false;
@@ -567,7 +572,7 @@ impl<'a> WriterTree<'a> {
                     }
                     let (written, nbytes) =
                         b.writer_mut()
-                            .write_batch(self, file, seek_pdir, BATCH_ENTRIES)?;
+                            .write_batch(self, file, seek_pdir, batch_entries)?;
                     if written == 0 {
                         *d = true;
                     } else {

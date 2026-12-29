@@ -16,7 +16,7 @@ pub(crate) use projection::{
     MultiLeafFieldKind, MultiLeafProjection, MultiLeafSchemaEntry, extract_dynamic_count_name,
 };
 
-pub(crate) const DEFAULT_BASKET_SIZE: i32 = 32 * 1024;
+pub(crate) const DEFAULT_BASKET_SIZE: i32 = 256 * 1024;
 // pub(crate) const DEFAULT_SPLIT_LEVEL: i32 = 99;
 pub(crate) const DEFAULT_MAX_BASKETS: i32 = 10;
 

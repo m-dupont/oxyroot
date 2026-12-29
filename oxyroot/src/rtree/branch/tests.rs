@@ -833,7 +833,7 @@ fn as_iter_range_reads_only_overlapping_baskets() {
     {
         let mut file =
             RootFile::create_with_compression(&path, Compression::None).expect("create fixture");
-        let mut tree = WriterTree::new("t");
+        let mut tree = WriterTree::new("t").with_basket_size(32 * 1024);
         tree.new_branch("x", (0..N).map(|i| i as f64 * 1.5));
         tree.write(&mut file).expect("write tree");
         file.close().expect("close file");

@@ -105,7 +105,13 @@ where
         // reservation covers the flush threshold (`max_bytes`) plus one
         // entry of overshoot headroom (an entry may cross the threshold
         // by its own size, exactly like `write`).
-        w.reserve(max_bytes.saturating_add(max_bytes));
+        let target = max_bytes.saturating_add(64);
+        let reserve = if w.len() == 0 {
+            target.min(32 * 1024 + 64)
+        } else {
+            target.saturating_sub(w.len())
+        };
+        w.reserve(reserve);
         let mut entries = Vec::with_capacity(max_entries.min(1024));
         // Monomorphized hot loop: ONE virtual call (this method) fills up
         // to a full basket. The loop stops on the entry cap, iterator
@@ -147,7 +153,13 @@ where
         max_entries: usize,
         max_bytes: usize,
     ) -> crate::rbytes::Result<FixedBatchResult> {
-        w.reserve(max_bytes.saturating_add(max_bytes));
+        let target = max_bytes.saturating_add(64);
+        let reserve = if w.len() == 0 {
+            target.min(32 * 1024 + 64)
+        } else {
+            target.saturating_sub(w.len())
+        };
+        w.reserve(reserve);
         let direct_primitive = leaf.is_direct_primitive_write();
         let mut result = FixedBatchResult {
             entries: 0,

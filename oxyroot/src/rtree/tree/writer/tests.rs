@@ -29,7 +29,7 @@ fn writer_tree_basket_size_default_clamp_and_propagation() {
 
     // propagation to branches: default vs per-branch override, and no
     // mutation of previously created branches
-    let mut tree = WriterTree::new("t"); // default 32 * 1024
+    let mut tree = WriterTree::new("t"); // default 256 * 1024
     tree.new_branch("v_default", 0..10i32);
     tree.set_basket_size(256);
     tree.new_branch("v_after_set", 0..10i32);
@@ -986,5 +986,63 @@ fn batched_mixed_branch_structural_and_readback_parity() {
         assert_eq!(batched.tot_bytes, per_entry.tot_bytes);
         assert_eq!(batched.basket_bytes.len(), per_entry.basket_bytes.len());
         assert_eq!(batched.basket_entry, per_entry.basket_entry);
+    }
+}
+
+/// A fresh `WriterTree` defaults to 256 KiB baskets: writing 100_000 `f64`
+/// entries (~800 KiB raw) produces far fewer baskets than 32 KiB (~4 vs ~25)
+/// and round-trips identically through `as_iter`, `as_batch_iter`, and
+/// `as_par_batch_iter` (when `parallel` is enabled).
+#[test]
+fn writer_tree_default_256k_basket_roundtrip_and_count() {
+    const N: usize = 100_000;
+    let output = TestRootFile::new("default_256k_baskets");
+    let expected: Vec<f64> = (0..N).map(|i| i as f64 * 0.5 + 1.25).collect();
+
+    {
+        let mut file = RootFile::create_with_compression(output.path(), crate::Compression::None)
+            .expect("create");
+        let mut tree = WriterTree::new("t");
+        assert_eq!(tree.basket_size(), 256 * 1024);
+        tree.new_branch("v", expected.iter().copied());
+        tree.write(&mut file).expect("write");
+        file.close().expect("close");
+    }
+
+    let snap = snapshot_tree(output.path());
+    assert_eq!(snap.entries, N as i64);
+    assert_eq!(snap.branches.len(), 1);
+    let basket_count = snap.branches[0].basket_bytes.len();
+    assert!(
+        (3..=5).contains(&basket_count),
+        "expected ~4 baskets at 256 KiB for 800 KiB of f64, got {basket_count}"
+    );
+
+    let mut file = RootFile::open(output.path()).expect("open");
+    let tree = file.get_tree("t").expect("tree");
+    let branch = tree.branch("v").expect("branch");
+
+    let got_iter: Vec<f64> = branch
+        .as_iter::<f64>()
+        .expect("as_iter")
+        .collect::<crate::Result<Vec<_>>>()
+        .expect("collect iter");
+    assert_eq!(got_iter, expected);
+
+    let got_batch: Vec<f64> = branch
+        .as_batch_iter::<f64>(4096)
+        .expect("as_batch_iter")
+        .flat_map(|b| b.expect("batch"))
+        .collect();
+    assert_eq!(got_batch, expected);
+
+    #[cfg(feature = "parallel")]
+    {
+        let got_par: Vec<f64> = branch
+            .as_par_batch_iter::<f64>(4096)
+            .expect("as_par_batch_iter")
+            .flat_map(|b| b.expect("par batch"))
+            .collect();
+        assert_eq!(got_par, expected);
     }
 }

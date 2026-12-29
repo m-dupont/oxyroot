@@ -65,8 +65,11 @@ impl<'a> WBranch<'a> {
             ));
         }
         if self.basket.is_none() {
+            const INITIAL_BASKET_RESERVE: usize = 32 * 1024;
             let mut basket = self.create_new_basket_for_tree_name(tree_name, file, seek_pdir);
-            let reserve = (self.branch.tbranch().basket_size as usize).saturating_add(64);
+            let reserve = (self.branch.tbranch().basket_size as usize)
+                .min(INITIAL_BASKET_RESERVE)
+                .saturating_add(64);
             basket.wbuf.reserve(reserve);
             self.basket = Some(basket);
         }

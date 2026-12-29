@@ -135,7 +135,7 @@ Constraints:
 
 ## Basket Size & Progress Callbacks
 
-- `tree.set_basket_size(64 * 1024)` or `WriterTree::new("T").with_basket_size(...)` configures the basket size for subsequent branches (clamped to ROOT's 100-byte minimum; default `32 * 1024`).
+- `tree.set_basket_size(64 * 1024)` or `WriterTree::new("T").with_basket_size(...)` configures the basket size for subsequent branches (clamped to ROOT's 100-byte minimum; default `256 * 1024`, i.e. 256 KiB).
 - `tree.add_callback(Box::new(|state| { ... }))` notifies you before/after each entry and branch via `StateCallBack`.
 
 See [`oxyroot/examples/write_tree.rs`](../oxyroot/examples/write_tree.rs), [`oxyroot/examples/derive_tree.rs`](../oxyroot/examples/derive_tree.rs), [`oxyroot/examples/custom_struct_marshaler.rs`](../oxyroot/examples/custom_struct_marshaler.rs), and [`oxyroot/examples/split_struct_marshaler.rs`](../oxyroot/examples/split_struct_marshaler.rs).
