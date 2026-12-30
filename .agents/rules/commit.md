@@ -7,6 +7,7 @@ description: Apply when creating git commits, staging changes, or writing commit
 
 1. **Inspect before staging**
    - Run `git status`, `git diff`, and `git diff --cached` (never rely on memory).
+   - For any change touching Rust files, run `cargo fmt --all -- --check` before staging (run `cargo fmt --all` first if it reports diffs) so CI lint never fails on formatting.
    - Never stage changes you did not make or do not understand, unrelated edits, generated files, or sensitive data (e.g. `.env`).
 
 2. **Separate logical changes**
