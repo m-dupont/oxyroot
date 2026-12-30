@@ -1055,8 +1055,7 @@ fn writer_tree_parallel_compression_roundtrip_lz4_and_zstd() {
     ] {
         let output = TestRootFile::new(tag);
         {
-            let mut file =
-                RootFile::create_with_compression(output.path(), comp).expect("create");
+            let mut file = RootFile::create_with_compression(output.path(), comp).expect("create");
             let mut tree = WriterTree::new("t");
             tree.new_branch("v_f64", f64s.iter().copied());
             tree.new_branch("v_i32", i32s.iter().copied());
@@ -1242,12 +1241,14 @@ fn tree_filler_fill_batch_and_iter_roundtrip() {
         let output = TestRootFile::new(&format!("tree_filler_{tag}"));
         {
             let mut file = RootFile::create_with_compression(output.path(), comp).expect("create");
-            let mut filler = TreeFiller::<TestEvent>::new_with_basket_size(&mut file, "t", 2048)
-                .expect("new");
+            let mut filler =
+                TreeFiller::<TestEvent>::new_with_basket_size(&mut file, "t", 2048).expect("new");
             for ev in &expected[..1_000] {
                 filler.fill(ev).expect("fill");
             }
-            filler.fill_batch(&expected[1_000..3_000]).expect("fill_batch");
+            filler
+                .fill_batch(&expected[1_000..3_000])
+                .expect("fill_batch");
             filler
                 .fill_iter(expected[3_000..].iter().cloned())
                 .expect("fill_iter");
@@ -1264,9 +1265,8 @@ fn tree_filler_auto_save_cycles_and_resume() {
     let expected = sample_events(3_000);
     let output = TestRootFile::new("tree_filler_autosave");
     {
-        let mut file =
-            RootFile::create_with_compression(output.path(), crate::Compression::None)
-                .expect("create");
+        let mut file = RootFile::create_with_compression(output.path(), crate::Compression::None)
+            .expect("create");
         let mut filler = TreeFiller::<TestEvent>::new_with_basket_size(&mut file, "t", 4096)
             .expect("new")
             .with_auto_save_bytes(8 * 1024);
@@ -1285,7 +1285,10 @@ fn tree_filler_auto_save_cycles_and_resume() {
         .filter(|k| k.name() == "t")
         .map(|k| k.cycle())
         .collect();
-    assert!(cycles.len() >= 2, "expected multiple TTree cycles, got {cycles:?}");
+    assert!(
+        cycles.len() >= 2,
+        "expected multiple TTree cycles, got {cycles:?}"
+    );
     let tree = file.get_tree("t").expect("get tree");
     assert_eq!(tree.entries(), expected.len() as i64);
     drop(tree);
@@ -1299,9 +1302,8 @@ fn tree_filler_new_at_subdirectory() {
     let expected = sample_events(128);
     let output = TestRootFile::new("tree_filler_subdir");
     {
-        let mut file =
-            RootFile::create_with_compression(output.path(), crate::Compression::None)
-                .expect("create");
+        let mut file = RootFile::create_with_compression(output.path(), crate::Compression::None)
+            .expect("create");
         let mut filler =
             TreeFiller::<TestEvent>::new_at(&mut file, "sim/hits/events").expect("new_at");
         filler.fill_batch(&expected).expect("fill_batch");
@@ -1316,14 +1318,16 @@ fn dynamic_tree_filler_roundtrip_autosave_and_guards() {
     let expected = sample_events(500);
     let output = TestRootFile::new("dynamic_tree_filler");
     {
-        let mut file =
-            RootFile::create_with_compression(output.path(), crate::Compression::None)
-                .expect("create");
+        let mut file = RootFile::create_with_compression(output.path(), crate::Compression::None)
+            .expect("create");
         let mut filler = DynamicTreeFiller::new_at(&mut file, "dyn/events")
             .expect("new_at")
             .with_basket_size(2048);
 
-        assert!(filler.end_row().is_err(), "end_row with no columns must fail");
+        assert!(
+            filler.end_row().is_err(),
+            "end_row with no columns must fail"
+        );
 
         let c_id = filler.add_column::<i32>("id").expect("col id");
         let c_energy = filler.add_column::<f64>("energy").expect("col energy");
@@ -1361,9 +1365,8 @@ fn dynamic_tree_filler_roundtrip_autosave_and_guards() {
 
     // Partial row must be rejected by finish().
     let partial_out = TestRootFile::new("dynamic_tree_filler_partial");
-    let mut file =
-        RootFile::create_with_compression(partial_out.path(), crate::Compression::None)
-            .expect("create");
+    let mut file = RootFile::create_with_compression(partial_out.path(), crate::Compression::None)
+        .expect("create");
     let mut filler = DynamicTreeFiller::new(&mut file, "t").expect("new");
     let c_id = filler.add_column::<i32>("id").expect("col id");
     let _c_x = filler.add_column::<f64>("x").expect("col x");

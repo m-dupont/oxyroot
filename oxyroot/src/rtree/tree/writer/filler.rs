@@ -17,7 +17,11 @@ struct PushTreeState<'f> {
 }
 
 impl<'f> PushTreeState<'f> {
-    fn new_in_dir(file: &'f mut RootFile, path: &str, basket_size: Option<i32>) -> crate::Result<Self> {
+    fn new_in_dir(
+        file: &'f mut RootFile,
+        path: &str,
+        basket_size: Option<i32>,
+    ) -> crate::Result<Self> {
         let (dir_path, leaf_name) = split_object_path(path)?;
         let seek_pdir = file.ensure_dir_path(&dir_path)?;
         let mut tree = WriterTree::new(leaf_name);
@@ -111,11 +115,7 @@ impl<'f, R: WriteToTree + 'static> TreeFiller<'f, R> {
         Self::build(file, name, Some(basket_size))
     }
 
-    fn build(
-        file: &'f mut RootFile,
-        path: &str,
-        basket_size: Option<i32>,
-    ) -> crate::Result<Self> {
+    fn build(file: &'f mut RootFile, path: &str, basket_size: Option<i32>) -> crate::Result<Self> {
         let mut state = PushTreeState::new_in_dir(file, path, basket_size)?;
         let mut layout = Vec::new();
         R::register_row_branches(&mut state.tree, None, &mut layout)?;

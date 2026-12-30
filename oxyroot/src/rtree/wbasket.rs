@@ -119,10 +119,7 @@ impl WBasket {
             ";WBasket.write_to_file.key.rvers:{:?}",
             self.basket.key().rvers()
         );
-        trace!(
-            ";WBasket.write_to_file.file.is_big_file:{:?}",
-            is_big_file
-        );
+        trace!(";WBasket.write_to_file.file.is_big_file:{:?}", is_big_file);
         trace!(
             ";WBasket.write_to_file.basket.key().key_len():{:?}",
             self.basket.key().key_len()
