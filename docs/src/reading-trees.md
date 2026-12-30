@@ -43,6 +43,8 @@ let mut file = RootFile::from_reader(Cursor::new(bytes))?;
 | `branch.as_par_*` / `par_collect::<T>()` | Parallel wave iterators / `Result<Vec<T>>` | Yes | Multi-threaded decoding (`features = ["parallel"]`) |
 | `branch.get_basket(\|r\| ...)` | `impl Iterator<Item = T>` (panics on error) | No | Low-level manual decoding of custom unsplit C++ structs via `RBuffer` |
 | `MyStruct::from_tree(&tree)` | `Result<impl Iterator<Item = Result<MyStruct>>>` | Yes | Reading multiple branches directly into a typed struct (`#[derive(ReadFromTree)]`) |
+| `MyStruct::from_tree_range(&tree, start..end)` | `Result<impl Iterator<Item = Result<MyStruct>>>` | Yes | Range-sliced typed struct reading skipping unrelated baskets |
+| `Chain::new(paths, "tree")` | `iter_branch`, `iter_branch_range`, `iter_rows`, `iter_rows_range` | Yes | Lazy multi-file reading (1 open file at a time, schema check) |
 
 ## Reading Individual Branches (`as_iter`)
 
@@ -325,6 +327,35 @@ let points = tree.branch("point").unwrap().get_basket(|r: &mut RBuffer| Point {
 });
 # Ok::<(), oxyroot::Error>(())
 ```
+
+## Reading Across Multiple Files (`Chain`)
+
+When a dataset is split across many `.root` files (style `TChain` / `uproot.iterate`), use `Chain`. It opens **at most one file at a time**, checks branch type consistency across files, and supports global `[start..end)` range slicing while skipping files outside the range:
+
+```rust
+use oxyroot::Chain;
+
+let mut chain = Chain::new(
+    [
+        "examples/from_uproot/data/simple.root",
+        "examples/from_uproot/data/simple.root",
+    ],
+    "tree",
+);
+assert_eq!(chain.entries()?, 8);
+
+let all: Vec<i32> = chain
+    .iter_branch::<i32>("one")?
+    .collect::<oxyroot::Result<_>>()?;
+let slice: Vec<i32> = chain
+    .iter_branch_range::<i32>("one", 3..6)?
+    .collect::<oxyroot::Result<_>>()?;
+assert_eq!(all.len(), 8);
+assert_eq!(slice, vec![4, 1, 2]);
+# Ok::<(), oxyroot::Error>(())
+```
+
+With `features = ["derive"]`, use `chain.iter_rows::<MyStruct>()` and `chain.iter_rows_range::<MyStruct>(start..end)`.
 
 ## Reading `TTree::GetUserInfo`
 
