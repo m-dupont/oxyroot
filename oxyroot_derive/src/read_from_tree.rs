@@ -116,6 +116,47 @@ pub(crate) fn write_func_for_readtotree_sliced(
     quote!(#(#branch_names)* Ok(Self { #(#recurse)* }))
 }
 
+pub(crate) fn write_func_for_readtotree_range(
+    fields: &[(&Ident, &syn::Field)],
+    opts_by_fields: &OptionByField,
+) -> TokenStream {
+    let branch_names = build_branch_names(fields, opts_by_fields);
+    let recurse = fields.iter().map(|(field_name, f)| {
+        let field_type = &f.ty;
+        let branch_name_ident = format_ident!("bn_{field_name}");
+
+        match opts_by_fields.slicables.get(*field_name) {
+            None => {
+                quote_spanned! {
+                    f.span() => #field_name: Box::new(<#field_type>::from_branch_tree_range(tree, #branch_name_ident.into(), range.clone())?),
+                }
+            }
+            Some(ty) => {
+                quote_spanned! {
+                    f.span() => #field_name: Box::new(<#ty>::from_branch_tree_sliced_range(tree, #branch_name_ident.into(), range.clone())?),
+                }
+            }
+        }
+    });
+    quote!(#(#branch_names)* Ok(Self { #(#recurse)* }))
+}
+
+pub(crate) fn write_func_for_readtotree_sliced_range(
+    fields: &[(&Ident, &syn::Field)],
+    opts_by_fields: &OptionByField,
+) -> TokenStream {
+    let branch_names = build_branch_names(fields, opts_by_fields);
+    let recurse = fields.iter().map(|(field_name, f)| {
+        let field_type = &f.ty;
+        let branch_name_ident = format_ident!("bn_{field_name}");
+
+        quote_spanned! {
+            f.span() => #field_name: Box::new(<Slice<#field_type>>::from_branch_tree_range(tree, #branch_name_ident.into(), range.clone())?),
+        }
+    });
+    quote!(#(#branch_names)* Ok(Self { #(#recurse)* }))
+}
+
 pub(crate) fn write_next_for_readtotree(
     fields: &[(&Ident, &syn::Field)],
     opts_by_fields: &OptionByField,

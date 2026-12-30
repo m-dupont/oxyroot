@@ -75,6 +75,67 @@ pub trait ReadFromTree<'a> {
         Ok(Self::from_branch_tree(tree, BranchName::default())?
             .map(|res| res.and_then(ReadFromTreeResult::try_unwrap)))
     }
+
+    /// Stream entries in `range` (`start..end`) of `branch_name` from `tree`.
+    ///
+    /// Used by `#[derive(ReadFromTree)]` to propagate range slicing down to
+    /// every branch leaf (`Branch::as_iter_range`). Prefer
+    /// [`from_tree_range`](Self::from_tree_range) for user code.
+    #[doc(hidden)]
+    fn from_branch_tree_range(
+        tree: &'a crate::ReaderTree,
+        branch_name: BranchName,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        let skip = usize::try_from(range.start).unwrap_or(usize::MAX);
+        let take = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
+        Ok(Self::from_branch_tree(tree, branch_name)?
+            .skip(skip)
+            .take(take))
+    }
+
+    /// Stream entries in `range` (`start..end`) of `branch_name` in sliced mode.
+    ///
+    /// Used by `#[derive(ReadFromTree)]` for `#[oxyroot(slicable = "...")]`
+    /// fields. Prefer [`from_tree_range`](Self::from_tree_range) for user code.
+    #[doc(hidden)]
+    fn from_branch_tree_sliced_range(
+        tree: &'a crate::ReaderTree,
+        branch_name: BranchName,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        let skip = usize::try_from(range.start).unwrap_or(usize::MAX);
+        let take = usize::try_from(range.end.saturating_sub(range.start)).unwrap_or(usize::MAX);
+        Ok(Self::from_branch_tree_sliced(tree, branch_name)?
+            .skip(skip)
+            .take(take))
+    }
+
+    /// Stream entries in `range` (`start..end`) from `tree`, seeking directly
+    /// to overlapping baskets via `fBasketEntry` instead of reading and
+    /// decompressing earlier entries.
+    ///
+    /// Out-of-bounds `end` values are clamped to `tree.entries()`. Prefer
+    /// `from_tree_range` over `from_tree(tree)?.skip(start).take(len)` when
+    /// slicing into the middle or tail of a large tree.
+    fn from_tree_range(
+        tree: &'a crate::ReaderTree,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<Self>>>
+    where
+        Self: Sized,
+    {
+        Ok(
+            Self::from_branch_tree_range(tree, BranchName::default(), range)?
+                .map(|res| res.and_then(ReadFromTreeResult::try_unwrap)),
+        )
+    }
 }
 
 /// Trait for writing Rust structs or values across one or more `TTree`
@@ -173,6 +234,42 @@ where
                 name: final_branch_name,
             })?
             .as_iter::<T>()?
+            .map(|res| res.map(ReadFromTreeResult::OneValue)))
+    }
+
+    fn from_branch_tree_range(
+        tree: &'a ReaderTree,
+        branch_name: BranchName,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        let final_branch_name = branch_name.final_name();
+        Ok(tree
+            .branch(&final_branch_name)
+            .ok_or(BranchNotFound {
+                name: final_branch_name,
+            })?
+            .as_iter_range::<T>(range)?
+            .map(|res| res.map(ReadFromTreeResult::OneValue)))
+    }
+
+    fn from_branch_tree_sliced_range(
+        tree: &'a ReaderTree,
+        branch_name: BranchName,
+        range: std::ops::Range<u64>,
+    ) -> crate::Result<impl Iterator<Item = crate::Result<ReadFromTreeResult<Self>>>>
+    where
+        Self: Sized,
+    {
+        let final_branch_name = branch_name.final_name();
+        Ok(tree
+            .branch(&final_branch_name)
+            .ok_or(BranchNotFound {
+                name: final_branch_name,
+            })?
+            .as_iter_range::<T>(range)?
             .map(|res| res.map(ReadFromTreeResult::OneValue)))
     }
 }

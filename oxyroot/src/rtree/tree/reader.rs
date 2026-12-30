@@ -58,6 +58,13 @@ impl ReaderTree {
         self.tree.entries
     }
 
+    pub(crate) fn first_branch_basket_bounds(&self) -> &[i64] {
+        self.tree
+            .branches
+            .first()
+            .map_or(&[], |b| b.basket_entry_bounds())
+    }
+
     /// Get all (recursively) branches in this tree
     pub fn branches_r(&self) -> Vec<&Branch> {
         let mut v = Vec::new();

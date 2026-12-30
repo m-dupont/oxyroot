@@ -13,7 +13,8 @@ mod write_to_tree;
 
 use common::{named_fields, reject_generics, require_named_struct};
 use read_from_tree::{
-    write_func_for_readtotree, write_func_for_readtotree_sliced, write_next_for_readtotree,
+    write_func_for_readtotree, write_func_for_readtotree_range, write_func_for_readtotree_sliced,
+    write_func_for_readtotree_sliced_range, write_next_for_readtotree,
     write_next_for_readtotree_sliced, write_struct_for_readtotree,
     write_struct_for_readtotree_sliced,
 };
@@ -237,7 +238,9 @@ fn expand_read_from_tree(input: DeriveInput) -> syn::Result<TokenStream> {
     let slicable = opts.slicable.unwrap_or(false);
 
     let func = write_func_for_readtotree(&fields, &opts_by_fields);
+    let func_range = write_func_for_readtotree_range(&fields, &opts_by_fields);
     let func_sliced = write_func_for_readtotree_sliced(&fields, &opts_by_fields);
+    let func_sliced_range = write_func_for_readtotree_sliced_range(&fields, &opts_by_fields);
     let stru = write_struct_for_readtotree(&fields, &opts_by_fields);
     let stru_sliced = write_struct_for_readtotree_sliced(&fields);
 
@@ -275,10 +278,45 @@ fn expand_read_from_tree(input: DeriveInput) -> syn::Result<TokenStream> {
         quote!()
     };
 
+    let iterator_range = if slicable {
+        quote!(
+            use oxyroot::Slice;
+            struct #iterator_name_sliced<'a> {
+                #stru_sliced
+            }
+
+            impl<'a> #iterator_name_sliced<'a> {
+                fn new(
+                    tree: &'a oxyroot::ReaderTree,
+                    branch_name: oxyroot::BranchName,
+                    range: std::ops::Range<u64>,
+                ) -> oxyroot::Result<Self> {
+                    use oxyroot::ReadFromTree;
+                    #func_sliced_range
+                }
+            }
+
+            impl Iterator for #iterator_name_sliced<'_> {
+                type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                fn next(&mut self) -> Option<Self::Item> {
+                    #next_sliced
+                }
+            }
+        )
+    } else {
+        quote!()
+    };
+
     let ok = if slicable {
         quote!(#iterator_name_sliced::new(tree, branch_name))
     } else {
         quote!(#iterator_name::new(tree, branch_name))
+    };
+
+    let ok_range = if slicable {
+        quote!(#iterator_name_sliced::new(tree, branch_name, range))
+    } else {
+        quote!(#iterator_name::new(tree, branch_name, range))
     };
 
     Ok(quote!(
@@ -345,6 +383,74 @@ fn expand_read_from_tree(input: DeriveInput) -> syn::Result<TokenStream> {
                 #iterator
 
                 #ok
+            }
+
+            fn from_branch_tree_range(
+                tree: &'a oxyroot::ReaderTree,
+                branch_name: oxyroot::BranchName,
+                range: std::ops::Range<u64>,
+            ) -> oxyroot::Result<
+                impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> + 'a,
+            > {
+                use oxyroot::ReadFromTreeResult;
+                struct #iterator_name<'a> {
+                    #stru
+                }
+
+                impl<'a> #iterator_name<'a> {
+                    fn new(
+                        tree: &'a oxyroot::ReaderTree,
+                        branch_name: oxyroot::BranchName,
+                        range: std::ops::Range<u64>,
+                    ) -> oxyroot::Result<Self> {
+                        use oxyroot::ReadFromTree;
+                        #func_range
+                    }
+                }
+
+                impl Iterator for #iterator_name<'_> {
+                    type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                    fn next(&mut self) -> Option<Self::Item> {
+                        Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
+                    }
+                }
+
+                #iterator_name::new(tree, branch_name, range)
+            }
+
+            fn from_branch_tree_sliced_range(
+                tree: &'a oxyroot::ReaderTree,
+                branch_name: oxyroot::BranchName,
+                range: std::ops::Range<u64>,
+            ) -> oxyroot::Result<
+                impl Iterator<Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>> + 'a,
+            > {
+                use oxyroot::ReadFromTreeResult;
+                struct #iterator_name<'a> {
+                    #stru
+                }
+
+                impl<'a> #iterator_name<'a> {
+                    fn new(
+                        tree: &'a oxyroot::ReaderTree,
+                        branch_name: oxyroot::BranchName,
+                        range: std::ops::Range<u64>,
+                    ) -> oxyroot::Result<Self> {
+                        use oxyroot::ReadFromTree;
+                        #func_range
+                    }
+                }
+
+                impl Iterator for #iterator_name<'_> {
+                    type Item = oxyroot::Result<oxyroot::ReadFromTreeResult<#name>>;
+                    fn next(&mut self) -> Option<Self::Item> {
+                        Some(Ok(oxyroot::ReadFromTreeResult::OneValue(#name { #next })))
+                    }
+                }
+
+                #iterator_range
+
+                #ok_range
             }
         }
     ))

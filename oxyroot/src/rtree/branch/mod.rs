@@ -93,6 +93,10 @@ impl Branch {
         }
     }
 
+    pub(crate) fn basket_entry_bounds(&self) -> &[i64] {
+        &self.tbranch().basket_entry
+    }
+
     /// Mutable access to the underlying [`TBranch`] (Lot 7a split writing):
     /// used by the split writer to attach the finalized child branches to the
     /// parent `fBranches` so the tree-level `fLeaves` entries and the child

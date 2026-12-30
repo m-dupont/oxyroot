@@ -25,7 +25,8 @@ The default build enables the C compression backends (`lzma`, `lz4`, `zstd`) for
   - [`Branch::as_batch_iter`] yields fixed-size chunks (`Vec<T>`) for scalars and fixed arrays `[T; N]`.
   - [`Branch::as_jagged_iter`] yields contiguous [`JaggedBatch`] buffers (offsets + flat values) for `Vec<T>` branches.
   - [`Branch::as_string_batch_iter`] yields contiguous [`StringBatch`] buffers (offsets + UTF-8 bytes) for `String` branches.
-- **Range slicing**: [`Branch::as_iter_range`] seeks directly to the baskets overlapping an entry range in `O(log B)`.
+- **Range slicing**: [`Branch::as_iter_range`] and [`ReadFromTree::from_tree_range`] seek directly to the baskets overlapping an entry range in `O(log B)`.
+- **Multi-file chains**: [`Chain`] lazily reads a `TTree` split across multiple `.root` files (keeping at most one file open at a time) with schema checks and global range slicing.
 - **Parallel reading** (`features = ["parallel"]`): `Branch::as_par_iter`, `Branch::as_par_iter_range`, `Branch::as_par_batch_iter`, and `Branch::par_collect` decode baskets concurrently with `rayon`.
 - **Typed structs**: [`ReadFromTree`] (derivable with `features = ["derive"]`) reads multiple branches directly into a Rust struct.
 
@@ -356,6 +357,7 @@ pub use riofs::file::RootFile;
 pub use riofs::{Directory, ReadableObject, WritableObject};
 pub use rtree::branch::Branch;
 pub use rtree::branch::{JaggedBatch, StringBatch};
+pub use rtree::chain::Chain;
 pub use rtree::tree::reader::ReaderTree;
 
 pub use rtree::tree::traits::ReadFromTree;
